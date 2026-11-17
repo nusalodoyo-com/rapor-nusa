@@ -166,56 +166,56 @@ export default function ProfilGuruModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl border-3 border-retro-border shadow-retro-xl max-w-2xl w-full overflow-hidden my-auto">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden my-auto animate-in fade-in zoom-in-95">
         
         {/* Header Modal */}
-        <div className="p-4 sm:p-5 border-b-2 border-retro-border bg-[#06330b] text-white flex items-center justify-between">
+        <div className="p-4 sm:p-5 border-b border-emerald-700 bg-emerald-800 text-white flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-retro-yellow text-retro-black flex items-center justify-center border-2 border-retro-border shadow-retro-sm">
+            <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center border border-emerald-600 shadow-sm">
               <UserCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-black uppercase tracking-wider">
-                Pengaturan Profil & Akun Guru
+              <h3 className="text-sm sm:text-base font-bold uppercase tracking-wider">
+                Pengaturan Profil &amp; Akun Guru
               </h3>
-              <p className="text-[11px] text-emerald-200 font-bold">
-                ID Pengguna: <span className="font-mono text-retro-yellow">@{currentUser.username}</span> • {currentUser.nama_user}
+              <p className="text-xs text-emerald-200 font-medium">
+                ID Pengguna: <span className="font-mono text-white">@{currentUser.username}</span> &bull; {currentUser.nama_user}
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition border border-white/20"
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
             title="Tutup Modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tab Nav Retro */}
-        <div className="flex border-b-2 border-retro-border bg-retro-cream p-1.5 gap-2">
+        {/* Tab Nav Clean */}
+        <div className="flex border-b border-slate-200 bg-slate-100 p-1.5 gap-2">
           <button
             type="button"
             onClick={() => { setActiveTab("biodata"); setFeedback(null); }}
-            className={`flex-1 py-2 px-3 text-xs font-black rounded-lg transition-all flex items-center justify-center gap-2 ${
+            className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${
               activeTab === "biodata"
-                ? "bg-brand-500 text-white shadow-retro-sm"
-                : "text-retro-black hover:bg-slate-200/70"
+                ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <GraduationCap className="w-4 h-4" />
-            <span>1. Identitas & Biodata Guru</span>
+            <span>1. Identitas &amp; Biodata Guru</span>
           </button>
 
           <button
             type="button"
             onClick={() => { setActiveTab("password"); setFeedback(null); }}
-            className={`flex-1 py-2 px-3 text-xs font-black rounded-lg transition-all flex items-center justify-center gap-2 ${
+            className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${
               activeTab === "password"
-                ? "bg-retro-yellow text-retro-black shadow-retro-sm"
-                : "text-retro-black hover:bg-slate-200/70"
+                ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <KeyRound className="w-4 h-4" />

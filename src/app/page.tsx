@@ -551,20 +551,20 @@ export default function HomePage() {
     const activeCfg = schoolConfig || getSchoolConfig(selectedMadrasah);
 
     return (
-      <main className="min-h-screen bg-[#07130a] retro-dark-grid flex items-center justify-center p-3 sm:p-6 relative">
-        <div className="w-full max-w-md bg-white rounded-2xl border-3 border-retro-border shadow-[8px_8px_0px_0px_#121814] overflow-hidden my-auto">
-          {/* Header Box Retro */}
-          <div className="p-5 sm:p-6 text-center text-white relative bg-[#06330b] border-b-3 border-retro-border">
+      <main className="min-h-screen bg-slate-900 retro-dark-grid flex items-center justify-center p-3 sm:p-6 relative">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden my-auto">
+          {/* Header Box Clean Madrasah */}
+          <div className="p-6 text-center text-white relative bg-emerald-800 border-b border-emerald-700">
             <button
               onClick={() => handleSwitchMadrasah()}
-              className="absolute top-4 left-4 btn-retro bg-white text-retro-black px-2.5 py-1 text-[11px] flex items-center gap-1 shadow-retro-sm"
+              className="absolute top-4 left-4 px-2.5 py-1 text-xs rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium flex items-center gap-1 transition"
               title="Ganti Lembaga"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
               <span>Ganti</span>
             </button>
 
-            <div className="w-16 h-16 rounded-xl bg-white p-1.5 flex items-center justify-center mx-auto mb-3 border-2 border-retro-border shadow-retro-sm">
+            <div className="w-16 h-16 rounded-xl bg-white p-1.5 flex items-center justify-center mx-auto mb-3 shadow-md border border-emerald-600">
               <img
                 src={isMts ? "/logo-mts.png" : "/logo-ma.png"}
                 alt={isMts ? "Logo MTs" : "Logo MA"}
@@ -572,47 +572,47 @@ export default function HomePage() {
               />
             </div>
             
-            <span className="badge-retro bg-retro-yellow text-retro-black mb-1.5">
-              {activeCfg.jenjang} • KMA 1503/2025
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-400 text-slate-900 mb-1.5">
+              {activeCfg.jenjang} &bull; KMA 1503/2025
             </span>
             
-            <h2 className="text-base sm:text-lg font-black tracking-tight uppercase text-white leading-tight">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight uppercase text-white leading-tight">
               {activeCfg.nama_madrasah}
             </h2>
-            <p className="text-[11px] text-brand-200 font-bold mt-0.5">
+            <p className="text-xs text-emerald-200 font-medium mt-0.5">
               {activeCfg.nama_yayasan}
             </p>
           </div>
 
           {/* Form Box */}
-          <div className="p-5 sm:p-6 space-y-4 bg-retro-cream">
+          <div className="p-6 space-y-4 bg-white">
             {loginError && (
-              <div className="p-3 rounded-lg bg-red-100 border-2 border-red-600 text-red-900 text-xs font-black shadow-retro-sm flex items-start gap-2">
-                <span>⚠️</span>
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-semibold shadow-xs flex items-start gap-2">
+                <span className="text-red-600">⚠️</span>
                 <span>{loginError}</span>
               </div>
             )}
 
             <form onSubmit={handleLogin} className="space-y-3.5">
               <div>
-                <label className="text-xs font-black text-retro-black uppercase block mb-1">
+                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
                   Username / Email / No. WhatsApp:
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Isikan username, email, atau nomor WhatsApp"
+                  placeholder="Isikan username, email, atau no. WhatsApp"
                   value={usernameInput}
                   onChange={e => setUsernameInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border-2 border-retro-border bg-white text-xs font-bold text-retro-black shadow-retro-sm focus:outline-none focus:border-brand-500 focus:shadow-retro transition"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                 />
-                <p className="text-[10px] text-slate-500 font-bold mt-1">
-                  💡 Bisa masuk memakai Username, Email, atau Nomor WhatsApp yang terdaftar di profil.
+                <p className="text-[11px] text-slate-500 font-normal mt-1">
+                  💡 Anda dapat masuk memakai Username, Email, atau No. WhatsApp profil.
                 </p>
               </div>
 
               <div>
-                <label className="text-xs font-black text-retro-black uppercase block mb-1">
+                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
                   Kata Sandi:
                 </label>
                 <div className="relative">
@@ -622,12 +622,12 @@ export default function HomePage() {
                     placeholder="Masukkan kata sandi"
                     value={passwordInput}
                     onChange={e => setPasswordInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 pr-10 rounded-lg border-2 border-retro-border bg-white text-xs font-bold text-retro-black shadow-retro-sm focus:outline-none focus:border-brand-500 focus:shadow-retro transition"
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(prev => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-retro-black focus:outline-none"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 focus:outline-none"
                     title={showPassword ? "Sembunyikan kata sandi" : "Intip kata sandi"}
                     aria-label={showPassword ? "Sembunyikan kata sandi" : "Intip kata sandi"}
                   >
@@ -643,7 +643,7 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={isLoggingIn}
-                className="w-full py-3 btn-retro-primary text-xs font-black uppercase tracking-wider disabled:opacity-50 mt-2 flex items-center justify-center gap-2 shadow-retro-sm"
+                className="w-full py-2.5 btn-primary text-xs font-bold uppercase tracking-wider disabled:opacity-50 mt-2 flex items-center justify-center gap-2 shadow-sm"
               >
                 {isLoggingIn ? (
                   <>
@@ -657,14 +657,14 @@ export default function HomePage() {
             </form>
 
             {/* Security & Assistance Note */}
-            <div className="pt-3 border-t-2 border-dashed border-slate-300 text-center space-y-1.5">
-              <p className="text-[11px] text-slate-500 font-bold">
+            <div className="pt-3 border-t border-slate-100 text-center space-y-1.5">
+              <p className="text-xs text-slate-500 font-normal">
                 Akses khusus Pendidik &amp; Tenaga Kependidikan {activeCfg.nama_madrasah}.
               </p>
               <button
                 type="button"
                 onClick={() => handleSwitchMadrasah()}
-                className="text-[11px] font-black text-brand-700 hover:text-brand-900 underline inline-flex items-center gap-1"
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline inline-flex items-center gap-1"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Pilih Lembaga Lain</span>
@@ -681,7 +681,7 @@ export default function HomePage() {
   const isDualRole = currentUser.role === "guru_walikelas" || Boolean(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-");
 
   return (
-    <div className={`min-h-screen bg-retro-bg retro-grid-pattern flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
+    <div className={`min-h-screen bg-slate-50 flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
       <div className="no-print">
         <Navbar
           currentUser={currentUser}
@@ -695,45 +695,51 @@ export default function HomePage() {
           onOpenCetakRapor={() => handleOpenCetakRapor()}
           onOpenSearch={() => setIsSearchOpen(true)}
           isWali={currentUser.role === "wali_kelas" || currentUser.role === "guru_walikelas" || isDualRole}
+          dualRoleMode={dualRoleMode}
+          onToggleDualRole={isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" ? mode => setDualRoleMode(mode) : undefined}
+          kelasDiampu={currentUser.kelas_diampu}
         />
       </div>
 
-      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5 sm:space-y-6">
-        {/* DUAL ROLE SWITCHER PILL (Guru Mapel vs Wali Kelas) */}
-        {isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" && (
-          <div className="card-retro p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 no-print bg-retro-cream">
-            <div className="flex items-center space-x-2">
-              <span className="badge-retro bg-brand-500 text-white">PENUGASAN GANDA</span>
-              <span className="text-xs font-black text-retro-black hidden sm:inline">
-                Pilih mode pengerjaan:
-              </span>
-            </div>
-            <div className="flex items-center bg-white p-1 rounded-xl border-2 border-retro-border shadow-retro-sm">
+      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+        {/* Breadcrumb Context Navigation */}
+        <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span>{activeCfg.nama_madrasah}</span>
+            <span>&rsaquo;</span>
+            <span className="font-semibold text-slate-800">
+              {currentUser.role === "admin"
+                ? "Portal Administrator"
+                : currentUser.role === "kamad"
+                ? "Dashboard Kepala Madrasah"
+                : dualRoleMode === "guru"
+                ? "Ruang Guru (Penilaian Mapel)"
+                : `Ruang Wali Kelas (${currentUser.kelas_diampu || "Binaan"})`}
+            </span>
+          </div>
+          {isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" && (
+            <div className="flex md:hidden items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
               <button
                 type="button"
                 onClick={() => setDualRoleMode("guru")}
-                className={`px-3 sm:px-4 py-1.5 text-xs font-black rounded-lg transition-all ${
-                  dualRoleMode === "guru"
-                    ? "bg-brand-500 text-white shadow-retro-sm"
-                    : "text-retro-black hover:bg-slate-100"
+                className={`px-2 py-1 text-[11px] font-bold rounded ${
+                  dualRoleMode === "guru" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
                 }`}
               >
-                👨‍🏫 Guru Mapel
+                Guru
               </button>
               <button
                 type="button"
                 onClick={() => setDualRoleMode("wali")}
-                className={`px-3 sm:px-4 py-1.5 text-xs font-black rounded-lg transition-all ${
-                  dualRoleMode === "wali"
-                    ? "bg-retro-yellow text-retro-black shadow-retro-sm"
-                    : "text-retro-black hover:bg-slate-100"
+                className={`px-2 py-1 text-[11px] font-bold rounded ${
+                  dualRoleMode === "wali" ? "bg-white text-teal-800 shadow-xs" : "text-slate-600"
                 }`}
               >
-                📋 Wali Kelas ({currentUser.kelas_diampu})
+                Wali
               </button>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* 1. VIEW ADMIN / OPERATOR */}
         {currentUser.role === "admin" && (

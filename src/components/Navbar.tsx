@@ -2,7 +2,18 @@
 
 import React from "react";
 import { User, SchoolConfig, AcademicPeriod } from "@/types";
-import { LogOut, User as UserIcon, ShieldCheck, ArrowLeftRight, BarChart3, Printer, Search, Calendar } from "lucide-react";
+import {
+  LogOut,
+  User as UserIcon,
+  ShieldCheck,
+  ArrowLeftRight,
+  BarChart3,
+  Printer,
+  Search,
+  Calendar,
+  Layers,
+  ChevronDown
+} from "lucide-react";
 
 interface Props {
   currentUser: User | null;
@@ -16,6 +27,9 @@ interface Props {
   onOpenCetakRapor?: () => void;
   onOpenSearch?: () => void;
   isWali?: boolean;
+  dualRoleMode?: "guru" | "wali";
+  onToggleDualRole?: (mode: "guru" | "wali") => void;
+  kelasDiampu?: string;
 }
 
 export default function Navbar({
@@ -30,44 +44,75 @@ export default function Navbar({
   onOpenCetakRapor,
   onOpenSearch,
   isWali,
+  dualRoleMode,
+  onToggleDualRole,
+  kelasDiampu,
 }: Props) {
   const isMts = currentConfig.id === "mts";
   const logoSrc = isMts ? "/logo-mts.png" : "/logo-ma.png";
 
   return (
-    <header className="bg-retro-cream border-b-2 border-retro-border sticky top-0 z-30 no-print shadow-[0_4px_0_0_#121814]">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+    <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print shadow-xs">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2">
         {/* Brand & Madrasah Badge */}
         <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-white p-1 border-2 border-retro-border shadow-retro-sm flex items-center justify-center overflow-hidden flex-shrink-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-50 p-1 border border-slate-200 shadow-xs flex items-center justify-center overflow-hidden shrink-0">
             <img src={logoSrc} alt={isMts ? "Logo MTs" : "Logo MA"} className="w-full h-full object-contain" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center space-x-1.5 sm:space-x-2">
-              <span className="font-black text-base sm:text-xl text-retro-black tracking-tight uppercase">
+              <span className="font-extrabold text-sm sm:text-base text-slate-900 tracking-tight uppercase">
                 RAPOR NUSA
               </span>
-              <span className="badge-retro bg-brand-500 text-white text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5">
+              <span className="inline-flex items-center px-2 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {currentConfig.jenjang}
               </span>
             </div>
-            <p className="text-[10px] sm:text-xs text-retro-black font-extrabold truncate">
+            <p className="text-[11px] text-slate-500 font-medium truncate max-w-[180px] sm:max-w-xs">
               {currentConfig.nama_madrasah}
             </p>
           </div>
         </div>
 
+        {/* Center: Segmented Switcher Ruang Guru vs Ruang Wali Kelas (Tampil jika Peran Ganda) */}
+        {currentUser && onToggleDualRole && (
+          <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() => onToggleDualRole("guru")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                dualRoleMode === "guru"
+                  ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <span>👨‍🏫 Ruang Guru (Nilai Mapel)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleDualRole("wali")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                dualRoleMode === "wali"
+                  ? "bg-white text-teal-800 shadow-sm border border-slate-200"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <span>📋 Ruang Wali ({kelasDiampu || "Binaan"})</span>
+            </button>
+          </div>
+        )}
+
         {/* Right side controls */}
         {currentUser && (
-          <div className="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0">
+          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
             {/* Selector Tahun Ajaran & Semester Aktif */}
             {academicPeriods && activePeriod && onSelectPeriod && (
-              <div className="flex items-center gap-1 bg-white border-2 border-retro-border rounded-lg px-2 py-1 shadow-retro-sm">
-                <Calendar className="w-3.5 h-3.5 text-brand-600 hidden xs:inline" />
+              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 shadow-xs">
+                <Calendar className="w-3.5 h-3.5 text-emerald-600 hidden xs:inline shrink-0" />
                 <select
                   value={activePeriod.id}
                   onChange={e => onSelectPeriod(e.target.value)}
-                  className="text-[11px] sm:text-xs font-black text-retro-black bg-transparent outline-none cursor-pointer"
+                  className="text-xs font-semibold text-slate-700 bg-transparent outline-none cursor-pointer"
                   title="Pilih Tahun Ajaran & Semester Aktif"
                 >
                   {academicPeriods.map(p => (
@@ -84,47 +129,47 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="btn-retro bg-retro-yellow text-retro-black hover:bg-amber-300 px-2.5 sm:px-3 py-1.5 text-xs flex items-center gap-1.5 shadow-retro-sm"
-                title="Pencarian Siswa & Guru (Ctrl+K)"
+                className="btn-secondary px-2.5 sm:px-3 py-1.5 text-xs flex items-center gap-1.5"
+                title="Pencarian Cepat Siswa & Guru (Ctrl+K)"
               >
-                <Search className="w-3.5 h-3.5 text-retro-black stroke-[2.5]" />
-                <span className="hidden sm:inline font-black">Cari</span>
+                <Search className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline font-semibold">Cari</span>
               </button>
             )}
 
-            {/* Tombol menu Wali Kelas (Mobile & Desktop) */}
+            {/* Tombol menu Wali Kelas (Legger & Cetak Rapor) */}
             {isWali && (
-              <div className="hidden md:flex items-center space-x-2">
+              <div className="hidden lg:flex items-center space-x-1.5">
                 <button
                   type="button"
                   onClick={onOpenLegger}
-                  className="btn-retro bg-white text-retro-black hover:bg-slate-50 px-3 py-1.5 text-xs flex items-center gap-1.5"
+                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
                 >
-                  <BarChart3 className="w-3.5 h-3.5 text-brand-600" />
+                  <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Legger</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenCetakRapor}
-                  className="btn-retro bg-white text-retro-black hover:bg-slate-50 px-3 py-1.5 text-xs flex items-center gap-1.5"
+                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
                 >
-                  <Printer className="w-3.5 h-3.5" />
+                  <Printer className="w-3.5 h-3.5 text-slate-600" />
                   <span>Cetak Rapor</span>
                 </button>
               </div>
             )}
 
             {/* Profile badge */}
-            <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l-2 border-retro-border">
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-white flex items-center justify-center text-retro-black border-2 border-retro-border shadow-retro-sm flex-shrink-0">
-                <UserIcon className="w-4 h-4" />
+            <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-slate-200">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-800 flex items-center justify-center border border-emerald-200 font-bold shrink-0 text-xs">
+                {currentUser.nama_user?.charAt(0) || "U"}
               </div>
-              <div className="text-left hidden lg:block">
-                <p className="text-xs font-black text-retro-black leading-tight truncate max-w-[150px]">
+              <div className="text-left hidden xl:block">
+                <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[130px]">
                   {currentUser.nama_user}
                 </p>
                 <div className="flex items-center space-x-1">
-                  <span className="badge-retro bg-brand-100 text-brand-900 border-none text-[9px] py-0 px-1 font-bold">
+                  <span className="text-[10px] text-slate-500 font-medium">
                     {currentUser.role.replace(/_/g, " ")} {currentUser.kelas_diampu ? `(${currentUser.kelas_diampu})` : ""}
                   </span>
                 </div>
@@ -134,7 +179,7 @@ export default function Navbar({
             {/* Switch Madrasah Button */}
             <button
               onClick={onSwitchMadrasah}
-              className="btn-retro bg-white hover:bg-slate-50 text-retro-black p-2 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1"
+              className="btn-secondary p-2 sm:px-2.5 sm:py-1.5 text-xs flex items-center gap-1 text-slate-600"
               title="Ganti Lembaga Madrasah"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -144,7 +189,7 @@ export default function Navbar({
             {/* Logout Button */}
             <button
               onClick={onLogout}
-              className="btn-retro bg-retro-orange text-white hover:bg-red-600 p-2 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1"
+              className="btn-secondary hover:bg-red-50 hover:text-red-700 hover:border-red-200 p-2 sm:px-2.5 sm:py-1.5 text-xs flex items-center gap-1 text-slate-600 transition"
               title="Keluar / Logout"
             >
               <LogOut className="w-3.5 h-3.5" />

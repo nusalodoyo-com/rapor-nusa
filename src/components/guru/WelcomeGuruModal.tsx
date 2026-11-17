@@ -457,32 +457,32 @@ export default function WelcomeGuruModal({
   const IconComp = active.icon;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-retro-black/60 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-3xl bg-white border-3 border-retro-border rounded-2xl shadow-retro-xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+      <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
         
-        {/* ================= HEADER RETRO ================= */}
-        <div className="bg-brand-500 text-white p-4 sm:p-5 border-b-3 border-retro-border flex items-center justify-between">
+        {/* ================= HEADER CLEAN MADRASAH ================= */}
+        <div className="bg-emerald-800 text-white p-4 sm:p-5 border-b border-emerald-700 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl ${active.color} border-2 border-retro-border flex items-center justify-center shadow-retro-sm`}>
+            <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white border border-emerald-600 flex items-center justify-center shadow-sm">
               <IconComp className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-black tracking-wide uppercase">
-                  PANDUAN & PETUNJUK APLIKASI
+                <h3 className="text-base sm:text-lg font-bold tracking-wide uppercase">
+                  PANDUAN &amp; PETUNJUK APLIKASI
                 </h3>
-                <span className="badge-retro bg-retro-yellow text-retro-black text-[10px] font-black uppercase">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-900 uppercase">
                   LANGKAH {currentStep === 0 ? "AWAL" : `${currentStep} / ${steps.length - 1}`}
                 </span>
               </div>
-              <p className="text-xs text-white/90 font-medium">
+              <p className="text-xs text-emerald-100 font-medium">
                 {active.subtitle} &bull; {config.nama_madrasah}
               </p>
             </div>
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-lg bg-white/20 hover:bg-white text-white hover:text-retro-black border border-white/40 transition-colors shadow-retro-sm"
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
             title="Tutup Panduan"
           >
             <X className="w-5 h-5" />
@@ -490,7 +490,7 @@ export default function WelcomeGuruModal({
         </div>
 
         {/* ================= STEP INDICATOR BAR ================= */}
-        <div className="bg-slate-100 border-b-2 border-retro-border p-2 px-4 flex items-center justify-between gap-1 overflow-x-auto scrollbar-thin">
+        <div className="bg-slate-100 border-b border-slate-200 p-2 px-4 flex items-center justify-between gap-1 overflow-x-auto scrollbar-thin">
           {steps.map((st, idx) => {
             const isCurrent = idx === currentStep;
             const isCompleted = idx < currentStep;
@@ -499,18 +499,18 @@ export default function WelcomeGuruModal({
                 key={st.id}
                 type="button"
                 onClick={() => setCurrentStep(idx)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-black transition-all shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all shrink-0 ${
                   isCurrent
-                    ? "bg-brand-500 text-white shadow-retro-xs border border-retro-border"
+                    ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
                     : isCompleted
-                    ? "bg-emerald-100 text-emerald-900 hover:bg-emerald-200"
-                    : "bg-white text-slate-600 hover:bg-slate-200"
+                    ? "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : "bg-slate-50 text-slate-600 hover:bg-slate-200"
                 }`}
               >
                 {isCompleted ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                 ) : (
-                  <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 text-[10px] flex items-center justify-center">
+                  <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[10px] flex items-center justify-center font-bold">
                     {idx}
                   </span>
                 )}
@@ -523,10 +523,10 @@ export default function WelcomeGuruModal({
         {/* ================= STEP CONTENT BODY ================= */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar bg-slate-50">
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="text-sm sm:text-base font-black text-retro-black uppercase">
+            <h4 className="text-sm sm:text-base font-bold text-slate-900 uppercase">
               {active.title}
             </h4>
-            <span className="text-[11px] font-bold text-slate-500">
+            <span className="text-[11px] font-medium text-slate-500">
               {currentStep + 1} dari {steps.length} bagian
             </span>
           </div>
@@ -535,16 +535,16 @@ export default function WelcomeGuruModal({
         </div>
 
         {/* ================= FOOTER CONTROLS ================= */}
-        <div className="p-3 sm:p-4 bg-white border-t-3 border-retro-border flex flex-wrap items-center justify-between gap-3">
+        <div className="p-3 sm:p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
           {/* Checkbox: Jangan tampilkan lagi */}
           <label className="flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={dontShowAgain}
               onChange={e => setDontShowAgain(e.target.checked)}
-              className="w-4 h-4 rounded border-2 border-retro-border text-brand-600 focus:ring-brand-500"
+              className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
             />
-            <span className="text-xs text-slate-600 font-bold">
+            <span className="text-xs text-slate-600 font-medium">
               Sudah paham, jangan tampilkan otomatis saat login
             </span>
           </label>
@@ -555,7 +555,7 @@ export default function WelcomeGuruModal({
               <button
                 type="button"
                 onClick={() => setCurrentStep(prev => Math.max(0, prev - 1))}
-                className="btn-retro bg-white text-slate-700 hover:bg-slate-100 text-xs px-3.5 py-2 flex items-center gap-1"
+                className="btn-secondary text-xs px-3.5 py-2 flex items-center gap-1"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Sebelumnya</span>
@@ -566,7 +566,7 @@ export default function WelcomeGuruModal({
               <button
                 type="button"
                 onClick={() => setCurrentStep(prev => Math.min(steps.length - 1, prev + 1))}
-                className="btn-retro bg-brand-500 hover:bg-brand-600 text-white text-xs px-4 py-2 flex items-center gap-1.5 font-black shadow-retro-sm"
+                className="btn-primary text-xs px-4 py-2 flex items-center gap-1.5"
               >
                 <span>Lanjut</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -575,10 +575,10 @@ export default function WelcomeGuruModal({
               <button
                 type="button"
                 onClick={handleClose}
-                className="btn-retro-primary text-xs px-5 py-2 flex items-center gap-1.5 shadow-retro-sm"
+                className="btn-primary text-xs px-5 py-2 flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>MULAI MENGGUNAKAN APLIKASI</span>
+                <span>Mulai Menggunakan Aplikasi</span>
               </button>
             )}
           </div>

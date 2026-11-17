@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, memo } from "react";
+import React, { useState, useEffect, useMemo, memo, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
-import { NilaiMapelItem, BobotNilai, MadrasahId, KKTPConfig } from "@/types";
+import { NilaiMapelItem, BobotNilai, MadrasahId, KKTPConfig, StatusKirimNilai } from "@/types";
 import {
   Sparkles,
   Lock,
@@ -12,22 +12,38 @@ import {
   CheckCircle2,
   AlertTriangle,
   Info,
-  HelpCircle,
-  BookOpen
+  BookOpen,
+  Send,
+  Unlock,
+  Eye,
+  ListFilter,
+  ArrowDown,
+  Check,
+  AlertCircle,
+  Clock,
+  RotateCcw,
+  RefreshCw,
+  X,
+  FileSpreadsheet
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
+import HelpTooltip from "@/components/ui/HelpTooltip";
 
 // Lazy loading modal KKTP untuk meringankan bundle utama
 const KelolaKKTPModal = dynamic(() => import("./guru/KelolaKKTPModal"), {
   ssr: false,
 });
 
-// Debounced score input cell untuk mencegah re-render berat
+// Debounced score input cell dengan navigasi keyboard spreadsheet & inline validation
 interface ScoreInputProps {
   value: number;
   disabled?: boolean;
   onChange: (val: number) => void;
   className?: string;
+  cellId?: string;
+  onNavigateDown?: () => void;
+  onNavigateUp?: () => void;
+  inputRefCallback?: (el: HTMLInputElement | null) => void;
 }
 
 const DebouncedScoreInput = memo(function DebouncedScoreInput({
@@ -35,37 +51,89 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
   disabled,
   onChange,
   className = "",
+  cellId,
+  onNavigateDown,
+  onNavigateUp,
+  inputRefCallback,
 }: ScoreInputProps) {
   const [val, setVal] = useState<string>(value ? String(value) : "");
+  const [isInvalid, setIsInvalid] = useState(false);
 
   useEffect(() => {
     setVal(value ? String(value) : "");
+    setIsInvalid(false);
   }, [value]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     setVal(next);
+
+    const num = Number(next);
+    if (next !== "" && (isNaN(num) || num < 0 || num > 100)) {
+      setIsInvalid(true);
+    } else {
+      setIsInvalid(false);
+    }
   };
 
   const handleBlur = () => {
-    const num = Number(val) || 0;
+    if (val === "") {
+      if (value !== 0) onChange(0);
+      setIsInvalid(false);
+      return;
+    }
+    const num = Number(val);
+    if (isNaN(num)) {
+      setVal(value ? String(value) : "");
+      setIsInvalid(false);
+      return;
+    }
     const clamped = Math.min(100, Math.max(0, num));
+    setVal(String(clamped));
+    setIsInvalid(false);
     if (clamped !== value) {
       onChange(clamped);
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === "ArrowDown") {
+      e.preventDefault();
+      handleBlur();
+      onNavigateDown?.();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      handleBlur();
+      onNavigateUp?.();
+    }
+  };
+
   return (
-    <input
-      type="number"
-      min={0}
-      max={100}
-      disabled={disabled}
-      value={val}
-      onChange={handleChange}
-      onBlur={handleBlur}
-      className={`w-14 text-center font-black py-1 rounded-lg border-2 border-retro-border bg-white shadow-retro-sm disabled:bg-slate-100 disabled:text-slate-400 ${className}`}
-    />
+    <div className="relative inline-block">
+      <input
+        ref={inputRefCallback}
+        id={cellId}
+        type="number"
+        min={0}
+        max={100}
+        disabled={disabled}
+        value={val}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        onFocus={e => e.target.select()}
+        className={`w-14 text-center font-bold text-sm py-1.5 px-1 rounded-md border transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400 ${
+          isInvalid
+            ? "border-red-400 bg-red-50 text-red-900 focus:ring-red-400"
+            : "border-slate-200 bg-white text-slate-800"
+        } ${className}`}
+      />
+      {isInvalid && (
+        <span className="absolute -bottom-4 left-1/2 -translate-x-1/2 text-[9px] font-bold text-red-600 whitespace-nowrap bg-red-50 px-1 rounded border border-red-200 z-20">
+          0-100
+        </span>
+      )}
+    </div>
   );
 });
 
@@ -76,6 +144,8 @@ interface TextInputProps {
   onChange: (val: string) => void;
   placeholder?: string;
   className?: string;
+  onNavigateDown?: () => void;
+  onNavigateUp?: () => void;
 }
 
 const DebouncedTextInput = memo(function DebouncedTextInput({
@@ -84,6 +154,8 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
   onChange,
   placeholder = "",
   className = "",
+  onNavigateDown,
+  onNavigateUp,
 }: TextInputProps) {
   const [val, setVal] = useState(value || "");
 
@@ -97,6 +169,14 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleBlur();
+      onNavigateDown?.();
+    }
+  };
+
   return (
     <input
       type="text"
@@ -104,8 +184,9 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
       value={val}
       onChange={e => setVal(e.target.value)}
       onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
       placeholder={placeholder}
-      className={`w-full text-xs px-2.5 py-1.5 rounded-lg border-2 border-retro-border bg-white shadow-retro-sm font-semibold disabled:bg-slate-100 disabled:text-slate-400 ${className}`}
+      className={`w-full text-xs px-3 py-1.5 rounded-md border border-slate-200 bg-white text-slate-800 font-medium transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400 ${className}`}
     />
   );
 });
@@ -113,6 +194,8 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
 interface Props {
   initialData: NilaiMapelItem[];
   onSave: (data: NilaiMapelItem[]) => void;
+  onKirimNilai?: () => void;
+  onBatalKirim?: () => void;
   isSaving: boolean;
   bobot?: BobotNilai;
   readOnly?: boolean;
@@ -122,11 +205,14 @@ interface Props {
   kelas?: string;
   tahun?: string;
   semester?: string;
+  statusKirim?: StatusKirimNilai;
 }
 
 export default function NilaiMapelTable({
   initialData,
   onSave,
+  onKirimNilai,
+  onBatalKirim,
   isSaving,
   bobot,
   readOnly = false,
@@ -136,6 +222,7 @@ export default function NilaiMapelTable({
   kelas = "",
   tahun = "2026/2027",
   semester = "1",
+  statusKirim,
 }: Props) {
   const [data, setData] = useState<NilaiMapelItem[]>([]);
   const [materi1, setMateri1] = useState("");
@@ -143,11 +230,42 @@ export default function NilaiMapelTable({
   const [materi3, setMateri3] = useState("");
   const [materi4, setMateri4] = useState("");
 
+  // Mode Tampilan: 'lengkap' (Semua H1-H4, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
+  const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
+
+  // Status Penyimpanan: 'saved' | 'saving' | 'unsaved' | 'offline'
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "offline">("saved");
+  const [lastSavedTime, setLastSavedTime] = useState<string>("");
+  const [isDirty, setIsDirty] = useState(false);
+
+  // Modal Konfirmasi Kirim Nilai
+  const [isConfirmKirimOpen, setIsConfirmKirimOpen] = useState(false);
+
   // Modal KKTP State
   const [isKKTPModalOpen, setIsKKTPModalOpen] = useState(false);
   const [kktpConfig, setKktpConfig] = useState<KKTPConfig>(() =>
     getKKTPConfig(madrasahId, kodeMapel, kelas, tahun, semester, namaMapel)
   );
+
+  // Input references map untuk navigasi keyboard panah & enter
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Muat preferensi view mode dari localStorage
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedMode = localStorage.getItem("rapor_view_mode_mapel");
+      if (savedMode === "ringkas" || savedMode === "lengkap") {
+        setViewMode(savedMode);
+      }
+    }
+  }, []);
+
+  const handleToggleViewMode = (mode: "lengkap" | "ringkas") => {
+    setViewMode(mode);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("rapor_view_mode_mapel", mode);
+    }
+  };
 
   // Deteksi Language Development Program (MA)
   const isLanguageDevProgram = useMemo(() => {
@@ -198,6 +316,94 @@ export default function NilaiMapelTable({
     }
   }, [initialData, isLanguageDevProgram, isEDP, isADP]);
 
+  // Update status auto-save saat isSaving berubah
+  useEffect(() => {
+    if (isSaving) {
+      setSaveStatus("saving");
+    } else if (isDirty) {
+      setSaveStatus("unsaved");
+    } else {
+      setSaveStatus("saved");
+      if (!lastSavedTime) {
+        const now = new Date();
+        setLastSavedTime(
+          `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+        );
+      }
+    }
+  }, [isSaving, isDirty, lastSavedTime]);
+
+  // Peringatan keluar halaman jika ada perubahan yang belum disimpan
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = "Anda memiliki perubahan nilai yang belum disimpan!";
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
+
+  // Hitung progres kelengkapan nilai
+  const progressStats = useMemo(() => {
+    const total = data.length;
+    if (total === 0) return { total: 0, filled: 0, percent: 0, firstUnfilledNis: null };
+
+    let filled = 0;
+    let firstUnfilledNis: string | null = null;
+
+    data.forEach(item => {
+      const isFilled =
+        viewMode === "ringkas"
+          ? (item.nilai_akhir || 0) > 0
+          : (item.nilai_harian_1 || 0) > 0 ||
+            (item.nilai_uts || 0) > 0 ||
+            (item.nilai_uas || 0) > 0 ||
+            (item.nilai_akhir || 0) > 0;
+
+      if (isFilled) {
+        filled++;
+      } else if (!firstUnfilledNis) {
+        firstUnfilledNis = item.nis;
+      }
+    });
+
+    const percent = Math.round((filled / total) * 100);
+    return { total, filled, percent, firstUnfilledNis };
+  }, [data, viewMode]);
+
+  // Hitung statistik KKTP
+  const kktpStats = useMemo(() => {
+    let tuntas = 0;
+    let remedial = 0;
+    data.forEach(s => {
+      const na = s.nilai_akhir || 0;
+      if (evaluateStudentKKTP(na, kktpConfig).isTuntas) {
+        tuntas++;
+      } else {
+        remedial++;
+      }
+    });
+    return { tuntas, remedial };
+  }, [data, kktpConfig]);
+
+  // Tombol Lompat ke Siswa yang Belum Terisi
+  const handleJumpToUnfilled = () => {
+    if (progressStats.firstUnfilledNis) {
+      const targetInput =
+        inputRefs.current[`${progressStats.firstUnfilledNis}-h1`] ||
+        inputRefs.current[`${progressStats.firstUnfilledNis}-na`] ||
+        inputRefs.current[`${progressStats.firstUnfilledNis}-sts`];
+
+      if (targetInput) {
+        targetInput.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetInput.focus();
+        targetInput.select();
+      }
+    }
+  };
+
   const handleMateriChange = (idx: 1 | 2 | 3 | 4, value: string) => {
     if (readOnly) return;
     if (idx === 1) setMateri1(value);
@@ -205,6 +411,7 @@ export default function NilaiMapelTable({
     if (idx === 3) setMateri3(value);
     if (idx === 4) setMateri4(value);
 
+    setIsDirty(true);
     setData(prev =>
       prev.map(row => ({
         ...row,
@@ -219,6 +426,9 @@ export default function NilaiMapelTable({
     val: string | number
   ) => {
     if (readOnly) return;
+    setIsDirty(true);
+    setSaveStatus("unsaved");
+
     setData(prev =>
       prev.map(row => {
         if (row.nis !== nis) return row;
@@ -240,11 +450,15 @@ export default function NilaiMapelTable({
         const uts = Number(field === "nilai_uts" ? val : updated.nilai_uts) || 0;
         const uas = Number(field === "nilai_uas" ? val : updated.nilai_uas) || 0;
 
-        const na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
+        // Jika mengubah nilai akhir secara manual di mode ringkas:
+        let na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
+        if (field === "nilai_akhir") {
+          na = Number(val) || 0;
+        }
+
         const predikat: "A" | "B" | "C" | "D" =
           na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
 
-        // Simpan juga sub_skills jika Language Development Program atau ada nilai h1-h4
         const sub_skills = {
           reading: h1,
           speaking: h2,
@@ -264,6 +478,7 @@ export default function NilaiMapelTable({
 
   const handleAutoGenerateDeskripsi = () => {
     if (readOnly) return;
+    setIsDirty(true);
     setData(prev =>
       prev.map(row => {
         const scores = [
@@ -302,7 +517,7 @@ export default function NilaiMapelTable({
     );
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = useCallback(() => {
     const payload = data.map(item => ({
       ...item,
       materi_1: materi1,
@@ -317,7 +532,13 @@ export default function NilaiMapelTable({
       },
     }));
     onSave(payload);
-  };
+    setIsDirty(false);
+    setSaveStatus("saved");
+    const now = new Date();
+    setLastSavedTime(
+      `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+    );
+  }, [data, materi1, materi2, materi3, materi4, onSave]);
 
   const handleSaveKKTP = (newConfig: KKTPConfig) => {
     saveKKTPConfig(madrasahId, newConfig);
@@ -330,9 +551,22 @@ export default function NilaiMapelTable({
     setKktpConfig(def);
   };
 
+  // Navigasi vertikal antar siswa di kolom yang sama
+  const navigateVertical = (currentIndex: number, columnKey: string, direction: "up" | "down") => {
+    const targetIndex = direction === "down" ? currentIndex + 1 : currentIndex - 1;
+    if (targetIndex >= 0 && targetIndex < data.length) {
+      const targetNis = data[targetIndex].nis;
+      const targetInput = inputRefs.current[`${targetNis}-${columnKey}`];
+      if (targetInput) {
+        targetInput.focus();
+        targetInput.select();
+      }
+    }
+  };
+
   if (!data || data.length === 0) {
     return (
-      <div className="card-retro p-8 text-center bg-white text-slate-500 font-bold">
+      <div className="card-retro p-8 text-center bg-white border border-slate-200 rounded-xl text-slate-500 font-medium">
         Belum ada data peserta didik untuk kelas dan mata pelajaran ini.
       </div>
     );
@@ -341,57 +575,67 @@ export default function NilaiMapelTable({
   // Label Pendekatan KKTP untuk Header
   const getPendekatanLabel = (p: string) => {
     if (p === "deskripsi_kriteria") return "Deskripsi Kriteria";
-    if (p === "rubrik") return "Rubrik Penilaian (4 Level)";
-    return "Interval Nilai (0%–100%)";
+    if (p === "rubrik") return "Rubrik Penilaian";
+    return "Interval Nilai (0-100%)";
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       {/* Banner Lock jika ReadOnly */}
       {readOnly && (
-        <div className="p-3.5 bg-amber-100 border-2 border-retro-border rounded-xl flex items-center justify-between text-xs font-black shadow-retro-sm text-retro-black">
+        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs font-semibold text-amber-900 shadow-sm">
           <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-amber-700" />
+            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
             <span>
-              Nilai Telah Dikirim & Terkunci. Untuk mengedit nilai, klik tombol <em>&quot;Buka Kunci Nilai&quot;</em> pada bilah di atas.
+              Nilai telah dikirim ke Wali Kelas dan dalam status terkunci. Untuk mengubah nilai, klik <strong>Buka Kunci Nilai</strong> pada panel di atas.
             </span>
           </div>
+          {onBatalKirim && (
+            <button
+              type="button"
+              onClick={onBatalKirim}
+              className="px-3 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-sm"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Buka Kunci</span>
+            </button>
+          )}
         </div>
       )}
 
       {/* Banner Khusus EDP / ADP Language Development Program MA */}
       {isLanguageDevProgram && (
-        <div className="p-3.5 bg-emerald-50 border-2 border-brand-500 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-retro-sm">
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-brand-500 text-white flex items-center justify-center font-black text-xs shadow-retro-xs">
+            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">
               {isEDP ? "EDP" : "ADP"}
             </div>
             <div>
-              <h4 className="text-xs font-black text-brand-950 uppercase tracking-wide">
+              <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
                 {isEDP ? "English Development Program (EDP)" : "Arabic Development Program (ADP)"} &bull; MA Nurus Salam
               </h4>
-              <p className="text-[11px] text-brand-800 font-medium">
-                Dilengkapi 4 Poin Sub-Penilaian Keterampilan Berbahasa: <strong>Reading</strong>, <strong>Speaking</strong>, <strong>Listening</strong>, dan <strong>Writing</strong>.
+              <p className="text-[11px] text-emerald-800 font-normal">
+                Mencakup 4 Poin Sub-Penilaian Keterampilan Bahasa: <strong>Reading</strong>, <strong>Speaking</strong>, <strong>Listening</strong>, dan <strong>Writing</strong>.
               </p>
             </div>
           </div>
-          <span className="badge-retro bg-white text-brand-900 border border-brand-400 font-mono text-[10px] font-bold">
-            Sub-Nilai Otomatis Disematkan ke Rapor MA
+          <span className="text-[11px] font-medium text-emerald-900 bg-white px-2.5 py-1 rounded-md border border-emerald-200 shadow-sm">
+            Sub-nilai otomatis tertera pada Rapor MA
           </span>
         </div>
       )}
 
-      {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP Retro */}
-      <div className="card-retro p-4 sm:p-5 bg-retro-cream border-2 border-retro-border space-y-3 shadow-retro-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-2.5">
+      {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP */}
+      <div className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-brand-500 animate-pulse"></span>
+            <span className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
               {isLanguageDevProgram
-                ? "4 Sub-Penilaian Aspek Bahasa (Reading, Speaking, Listening, Writing)"
-                : "Lingkup Materi Pembelajaran (Formatif Seragam 1 Kelas)"}
+                ? "4 Sub-Penilaian Keterampilan Berbahasa"
+                : "Lingkup Materi Pembelajaran (Formatif)"}
             </span>
-            <span className="badge-retro bg-white text-retro-black text-[10px]">
+            <span className="text-[11px] bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-medium">
               Bobot: Formatif {bobot?.bobot_formatif ?? 50}% | STS {bobot?.bobot_sts ?? 25}% | SAS {bobot?.bobot_sas ?? 25}%
             </span>
           </div>
@@ -401,10 +645,10 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => setIsKKTPModalOpen(true)}
-              className="btn-retro bg-purple-100 hover:bg-purple-200 text-purple-950 border border-purple-400 px-3 py-1 text-[11px] flex items-center gap-1.5 font-black shadow-retro-xs"
+              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium border-slate-200 hover:border-emerald-300"
               title="Atur KKTP (Kriteria Ketercapaian Tujuan Pembelajaran) Kurikulum Merdeka"
             >
-              <Target className="w-3.5 h-3.5 text-purple-700" />
+              <Target className="w-3.5 h-3.5 text-emerald-700" />
               <span>KKTP: {getPendekatanLabel(kktpConfig.pendekatan)}</span>
             </button>
 
@@ -412,9 +656,10 @@ export default function NilaiMapelTable({
               <button
                 type="button"
                 onClick={handleAutoGenerateDeskripsi}
-                className="btn-retro bg-retro-yellow text-retro-black hover:bg-amber-300 px-3 py-1 text-[11px] flex items-center gap-1"
+                className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium text-amber-900 bg-amber-50/60 hover:bg-amber-100 border-amber-200"
+                title="Buat kalimat capaian kompetensi secara otomatis berdasarkan nilai tertinggi dan terendah"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                 <span>Otomatiskan Deskripsi</span>
               </button>
             )}
@@ -422,221 +667,504 @@ export default function NilaiMapelTable({
         </div>
 
         {/* Form Input 4 Materi / Sub-Skills */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="text-[10px] font-black text-retro-black uppercase block mb-1">
-              {isLanguageDevProgram ? (isEDP ? "Sub 1: Reading" : "Sub 1: Reading (Qira'ah)") : "Materi 1 (Harian 1):"}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                {isLanguageDevProgram ? (isEDP ? "Sub 1: Reading" : "Sub 1: Reading (Qira'ah)") : "Materi 1 (Harian 1):"}
+              </label>
+              <HelpTooltip
+                title={isLanguageDevProgram ? "Aspek Membaca" : "Lingkup Materi 1"}
+                content="Judul pokok bahasan atau tujuan pembelajaran pertama yang dinilai pada asesmen formatif 1."
+              />
+            </div>
             <input
               type="text"
               disabled={readOnly}
               value={materi1}
               onChange={e => handleMateriChange(1, e.target.value)}
               placeholder={isLanguageDevProgram ? "Reading Comprehension..." : "Contoh: Menelusuri Tradisi..."}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border-2 border-retro-border bg-white font-bold shadow-retro-sm disabled:bg-slate-100 disabled:text-slate-500"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
           <div>
-            <label className="text-[10px] font-black text-retro-black uppercase block mb-1">
-              {isLanguageDevProgram ? (isEDP ? "Sub 2: Speaking" : "Sub 2: Speaking (Kalam)") : "Materi 2 (Harian 2):"}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                {isLanguageDevProgram ? (isEDP ? "Sub 2: Speaking" : "Sub 2: Speaking (Kalam)") : "Materi 2 (Harian 2):"}
+              </label>
+              <HelpTooltip
+                title={isLanguageDevProgram ? "Aspek Berbicara" : "Lingkup Materi 2"}
+                content="Judul pokok bahasan atau tujuan pembelajaran kedua yang dinilai pada asesmen formatif 2."
+              />
+            </div>
             <input
               type="text"
               disabled={readOnly}
               value={materi2}
               onChange={e => handleMateriChange(2, e.target.value)}
               placeholder={isLanguageDevProgram ? "Speaking & Dialogue..." : "Contoh: Memahami Kaidah..."}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border-2 border-retro-border bg-white font-bold shadow-retro-sm disabled:bg-slate-100 disabled:text-slate-500"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
           <div>
-            <label className="text-[10px] font-black text-retro-black uppercase block mb-1">
-              {isLanguageDevProgram ? (isEDP ? "Sub 3: Listening" : "Sub 3: Listening (Istima')") : "Materi 3 (Harian 3):"}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                {isLanguageDevProgram ? (isEDP ? "Sub 3: Listening" : "Sub 3: Listening (Istima')") : "Materi 3 (Harian 3):"}
+              </label>
+              <HelpTooltip
+                title={isLanguageDevProgram ? "Aspek Menyimak" : "Lingkup Materi 3"}
+                content="Judul pokok bahasan atau tujuan pembelajaran ketiga yang dinilai pada asesmen formatif 3."
+              />
+            </div>
             <input
               type="text"
               disabled={readOnly}
               value={materi3}
               onChange={e => handleMateriChange(3, e.target.value)}
-              placeholder={isLanguageDevProgram ? "Listening & Audio Comprehension..." : "Contoh: Menelaah Sumber..."}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border-2 border-retro-border bg-white font-bold shadow-retro-sm disabled:bg-slate-100 disabled:text-slate-500"
+              placeholder={isLanguageDevProgram ? "Listening Comprehension..." : "Contoh: Menelaah Sumber..."}
+              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
           <div>
-            <label className="text-[10px] font-black text-retro-black uppercase block mb-1">
-              {isLanguageDevProgram ? (isEDP ? "Sub 4: Writing" : "Sub 4: Writing (Kitabah)") : "Materi 4 (Harian 4):"}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                {isLanguageDevProgram ? (isEDP ? "Sub 4: Writing" : "Sub 4: Writing (Kitabah)") : "Materi 4 (Harian 4):"}
+              </label>
+              <HelpTooltip
+                title={isLanguageDevProgram ? "Aspek Menulis" : "Lingkup Materi 4"}
+                content="Judul pokok bahasan atau tujuan pembelajaran keempat yang dinilai pada asesmen formatif 4."
+              />
+            </div>
             <input
               type="text"
               disabled={readOnly}
               value={materi4}
               onChange={e => handleMateriChange(4, e.target.value)}
               placeholder={isLanguageDevProgram ? "Writing & Grammar..." : "Contoh: Evaluasi Proyek..."}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border-2 border-retro-border bg-white font-bold shadow-retro-sm disabled:bg-slate-100 disabled:text-slate-500"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
         </div>
 
-        {/* Ringkasan Tindak Lanjut KKTP yang aktif */}
-        <div className="flex flex-wrap items-center justify-between text-[11px] pt-1 text-slate-600 gap-2 border-t border-retro-border/40">
-          <div className="flex items-center gap-1.5">
-            <Target className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-            <span>
-              <strong>Tujuan Pembelajaran:</strong> &quot;{kktpConfig.tujuan_pembelajaran.slice(0, 110)}...&quot;
+        {/* Ringkasan Tujuan Pembelajaran KKTP */}
+        <div className="flex flex-wrap items-center justify-between text-xs pt-1 text-slate-600 gap-2 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 truncate max-w-xl">
+            <Target className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            <span className="truncate">
+              <strong>Tujuan Pembelajaran:</strong> &quot;{kktpConfig.tujuan_pembelajaran || "Belum ditentukan"}&quot;
             </span>
           </div>
-          <span className="text-[10px] font-mono text-purple-900 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
+          <span className="text-[11px] font-medium text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
             Pendekatan: {getPendekatanLabel(kktpConfig.pendekatan)}
           </span>
         </div>
       </div>
 
-      {/* Grid Tabel Siswa & Nilai Retro */}
-      <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro bg-white custom-scrollbar">
+      {/* Baris Kontrol Meja Kerja: Mode Tampilan + Progres Pengisian + Indikator Simpan */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        {/* Sisi Kiri: Sakelar Mode Tampilan (Segmented Control) */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-slate-600 hidden sm:inline">Tampilan:</span>
+          <div className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200">
+            <button
+              type="button"
+              onClick={() => handleToggleViewMode("lengkap")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition ${
+                viewMode === "lengkap"
+                  ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Mode Lengkap (KMA 1503)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleViewMode("ringkas")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition ${
+                viewMode === "ringkas"
+                  ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Mode Ringkas (Nilai Akhir)
+            </button>
+          </div>
+        </div>
+
+        {/* Sisi Tengah/Kanan: Progres Pengisian & Lompat ke Siswa Belum Diisi */}
+        <div className="flex items-center gap-3">
+          <div className="text-right">
+            <span className="text-xs font-semibold text-slate-800 block">
+              Terisi: <strong>{progressStats.filled}</strong> dari {progressStats.total} Siswa ({progressStats.percent}%)
+            </span>
+            <div className="w-28 sm:w-36 h-2 bg-slate-100 rounded-full border border-slate-200 overflow-hidden mt-1 inline-block">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  progressStats.percent === 100 ? "bg-emerald-600" : "bg-amber-500"
+                }`}
+                style={{ width: `${progressStats.percent}%` }}
+              />
+            </div>
+          </div>
+
+          {progressStats.filled < progressStats.total && progressStats.firstUnfilledNis && (
+            <button
+              type="button"
+              onClick={handleJumpToUnfilled}
+              className="btn-secondary px-2.5 py-1.5 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
+              title="Arahkan langsung ke siswa yang belum terisi nilainya"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-amber-700" />
+              <span className="hidden xs:inline">Lompat ke Belum Terisi</span>
+            </button>
+          )}
+
+          {/* Indikator Status Simpan Permanen di Pojok Atas */}
+          <div className="pl-3 border-l border-slate-200 flex items-center gap-1.5 text-xs">
+            {saveStatus === "saving" && (
+              <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                <span>Menyimpan...</span>
+              </span>
+            )}
+            {saveStatus === "saved" && (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold" title="Nilai aman tersimpan secara otomatis">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline">✓ Tersimpan otomatis {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
+              </span>
+            )}
+            {saveStatus === "unsaved" && (
+              <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold" title="Ada perubahan draf belum disimpan ke server">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Belum disimpan</span>
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Grid Tabel Siswa & Nilai dengan Sticky Columns (NIS & Nama Siswa Terkunci) */}
+      <div className="relative overflow-x-auto rounded-xl border border-slate-200 shadow-sm bg-white custom-scrollbar max-h-[70vh]">
         <table className="w-full text-xs text-left border-collapse">
-          <thead>
-            <tr className="bg-retro-yellow text-retro-black font-black uppercase border-b-2 border-retro-border">
-              <th className="py-2.5 px-3 text-center w-16">NIS</th>
-              <th className="py-2.5 px-3 min-w-[170px]">Nama Siswa</th>
-              
-              {/* Kolom Sub-Penilaian Bahasa atau Formatif Biasa */}
-              <th className="py-2.5 px-2 text-center w-16 bg-brand-100 text-brand-950" title={isLanguageDevProgram ? "Sub Nilai: Reading" : "Harian 1"}>
-                {isLanguageDevProgram ? "Reading" : "H1"}
-              </th>
-              <th className="py-2.5 px-2 text-center w-16 bg-brand-100 text-brand-950" title={isLanguageDevProgram ? "Sub Nilai: Speaking" : "Harian 2"}>
-                {isLanguageDevProgram ? "Speaking" : "H2"}
-              </th>
-              <th className="py-2.5 px-2 text-center w-16 bg-brand-100 text-brand-950" title={isLanguageDevProgram ? "Sub Nilai: Listening" : "Harian 3"}>
-                {isLanguageDevProgram ? "Listening" : "H3"}
-              </th>
-              <th className="py-2.5 px-2 text-center w-16 bg-brand-100 text-brand-950" title={isLanguageDevProgram ? "Sub Nilai: Writing" : "Harian 4"}>
-                {isLanguageDevProgram ? "Writing" : "H4"}
+          {/* Header Tabel Sticky Top */}
+          <thead className="sticky top-0 z-20 bg-slate-50 text-slate-800 font-bold uppercase border-b border-slate-200">
+            <tr>
+              {/* Kolom 1: NIS (Sticky Left 0) */}
+              <th
+                scope="col"
+                className="py-3 px-3 text-center w-16 sticky-col-left bg-slate-50 border-b border-slate-200 z-30"
+              >
+                NIS
               </th>
 
-              <th className="py-2.5 px-2 text-center w-16 bg-amber-100 text-amber-950">STS</th>
-              <th className="py-2.5 px-2 text-center w-16 bg-blue-100 text-blue-950">SAS</th>
-              <th className="py-2.5 px-2 text-center w-16 bg-purple-100 text-purple-950">NA</th>
-              <th className="py-2.5 px-2 text-center w-14 bg-purple-100 text-purple-950">Pred</th>
-              <th className="py-2.5 px-3 min-w-[180px] bg-slate-100 text-slate-900">Status KKTP & Tindak Lanjut</th>
-              <th className="py-2.5 px-3 min-w-[200px]">Capaian Kompetensi (RDM)</th>
+              {/* Kolom 2: Nama Siswa (Sticky Left 64px dengan Bayangan Halus di Kanan) */}
+              <th
+                scope="col"
+                className="py-3 px-3 min-w-[200px] max-w-[240px] sticky-col-left-2 bg-slate-50 border-b border-slate-200 border-r border-slate-200 sticky-shadow z-30"
+              >
+                Nama Lengkap Siswa
+              </th>
+
+              {/* MODE LENGKAP: Tampilkan Lingkup Materi H1-H4, STS, SAS */}
+              {viewMode === "lengkap" && (
+                <>
+                  {/* H1 / Reading */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>{isLanguageDevProgram ? "Reading" : "H1"}</span>
+                      <HelpTooltip
+                        title={isLanguageDevProgram ? "Sub 1: Reading" : "Harian 1 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif materi 1 (skor 0-100)."
+                      />
+                    </div>
+                  </th>
+
+                  {/* H2 / Speaking */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>{isLanguageDevProgram ? "Speaking" : "H2"}</span>
+                      <HelpTooltip
+                        title={isLanguageDevProgram ? "Sub 2: Speaking" : "Harian 2 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif materi 2 (skor 0-100)."
+                      />
+                    </div>
+                  </th>
+
+                  {/* H3 / Listening */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>{isLanguageDevProgram ? "Listening" : "H3"}</span>
+                      <HelpTooltip
+                        title={isLanguageDevProgram ? "Sub 3: Listening" : "Harian 3 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif materi 3 (skor 0-100)."
+                      />
+                    </div>
+                  </th>
+
+                  {/* H4 / Writing */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>{isLanguageDevProgram ? "Writing" : "H4"}</span>
+                      <HelpTooltip
+                        title={isLanguageDevProgram ? "Sub 4: Writing" : "Harian 4 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif materi 4 (skor 0-100)."
+                      />
+                    </div>
+                  </th>
+
+                  {/* STS */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-amber-50/60 text-amber-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>STS</span>
+                      <HelpTooltip
+                        title="Sumatif Tengah Semester (STS)"
+                        content="Nilai tes sumatif di tengah semester (sebelumnya dikenal sebagai PTS). Bobot: 25%."
+                      />
+                    </div>
+                  </th>
+
+                  {/* SAS */}
+                  <th scope="col" className="py-3 px-2 text-center w-16 bg-blue-50/60 text-blue-950 border-b border-slate-200">
+                    <div className="flex items-center justify-center gap-1">
+                      <span>SAS</span>
+                      <HelpTooltip
+                        title="Sumatif Akhir Semester (SAS)"
+                        content="Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot: 25%."
+                      />
+                    </div>
+                  </th>
+                </>
+              )}
+
+              {/* Nilai Akhir (NA) */}
+              <th scope="col" className="py-3 px-2 text-center w-16 bg-slate-100 text-slate-900 border-b border-slate-200">
+                <div className="flex items-center justify-center gap-1">
+                  <span>NA</span>
+                  <HelpTooltip
+                    title="Nilai Akhir (NA)"
+                    content="Kalkulasi terbobot: Formatif + STS + SAS sesuai aturan KMA 1503 Tahun 2025."
+                  />
+                </div>
+              </th>
+
+              {/* Predikat */}
+              <th scope="col" className="py-3 px-2 text-center w-14 bg-slate-100 text-slate-900 border-b border-slate-200">
+                <div className="flex items-center justify-center gap-1">
+                  <span>Pred</span>
+                  <HelpTooltip
+                    title="Predikat Capaian"
+                    content="A = Sangat Baik (>=90), B = Baik (80-89), C = Cukup (70-79), D = Perlu Bimbingan (<70)."
+                  />
+                </div>
+              </th>
+
+              {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap) */}
+              {viewMode === "lengkap" && (
+                <th scope="col" className="py-3 px-3 min-w-[190px] bg-slate-50 text-slate-800 border-b border-slate-200">
+                  <div className="flex items-center gap-1">
+                    <span>Status KKTP & Tindak Lanjut</span>
+                    <HelpTooltip
+                      title="Kriteria Ketercapaian Tujuan Pembelajaran"
+                      content="Standar ketuntasan belajar Kurikulum Merdeka yang ditentukan oleh guru mata pelajaran."
+                    />
+                  </div>
+                </th>
+              )}
+
+              {/* Capaian Kompetensi (RDM) */}
+              <th scope="col" className="py-3 px-3 min-w-[220px] bg-slate-50 text-slate-800 border-b border-slate-200">
+                <div className="flex items-center gap-1">
+                  <span>Capaian Kompetensi (Deskripsi Rapor)</span>
+                  <HelpTooltip
+                    title="Catatan Deskripsi RDM"
+                    content="Kalimat deskripsi capaian pembelajaran siswa yang akan dicetak di lembar buku rapor."
+                  />
+                </div>
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y-2 divide-slate-100 font-bold">
-            {data.map((item) => {
+
+          {/* Body Tabel Siswa dengan Zebra Rows Halus & Highlight Hover */}
+          <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
+            {data.map((item, idx) => {
               const na = item.nilai_akhir || 0;
               const pred = item.predikat || "C";
               const kktpEval = evaluateStudentKKTP(na, kktpConfig);
 
               return (
-                <tr key={item.nis} className="hover:bg-brand-50/40">
-                  <td className="py-2 px-3 text-center font-mono font-bold text-slate-600 bg-slate-50/60">
+                <tr
+                  key={item.nis}
+                  className="hover:bg-emerald-50/30 transition-colors group"
+                >
+                  {/* Kolom 1: NIS (Sticky Left) */}
+                  <td className="py-2.5 px-3 text-center font-mono text-xs font-semibold text-slate-500 sticky-col-left bg-white group-hover:bg-emerald-50/30">
                     {item.nis}
                   </td>
-                  <td className="py-2 px-3 text-retro-black">
-                    {item.nama_siswa}
-                  </td>
-                  
-                  {/* Reading / H1 */}
-                  <td className="p-1 text-center bg-brand-50/30">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_harian_1 || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_harian_1", val)}
-                    />
+
+                  {/* Kolom 2: Nama Siswa (Sticky Left dengan Garis Batas Halus) */}
+                  <td className="py-2.5 px-3 font-semibold text-slate-900 sticky-col-left-2 bg-white border-r border-slate-200 sticky-shadow group-hover:bg-emerald-50/30 truncate max-w-[240px]">
+                    <span title={item.nama_siswa}>{item.nama_siswa}</span>
                   </td>
 
-                  {/* Speaking / H2 */}
-                  <td className="p-1 text-center bg-brand-50/30">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_harian_2 || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_harian_2", val)}
-                    />
-                  </td>
+                  {/* MODE LENGKAP: Input Nilai H1-H4, STS, SAS */}
+                  {viewMode === "lengkap" && (
+                    <>
+                      {/* Reading / H1 */}
+                      <td className="p-1.5 text-center bg-emerald-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-h1`] = el)}
+                          cellId={`${item.nis}-h1`}
+                          disabled={readOnly}
+                          value={item.nilai_harian_1 || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_harian_1", val)}
+                          onNavigateDown={() => navigateVertical(idx, "h1", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "h1", "up")}
+                        />
+                      </td>
 
-                  {/* Listening / H3 */}
-                  <td className="p-1 text-center bg-brand-50/30">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_harian_3 || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_harian_3", val)}
-                    />
-                  </td>
+                      {/* Speaking / H2 */}
+                      <td className="p-1.5 text-center bg-emerald-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-h2`] = el)}
+                          cellId={`${item.nis}-h2`}
+                          disabled={readOnly}
+                          value={item.nilai_harian_2 || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_harian_2", val)}
+                          onNavigateDown={() => navigateVertical(idx, "h2", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "h2", "up")}
+                        />
+                      </td>
 
-                  {/* Writing / H4 */}
-                  <td className="p-1 text-center bg-brand-50/30">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_harian_4 || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_harian_4", val)}
-                    />
-                  </td>
+                      {/* Listening / H3 */}
+                      <td className="p-1.5 text-center bg-emerald-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-h3`] = el)}
+                          cellId={`${item.nis}-h3`}
+                          disabled={readOnly}
+                          value={item.nilai_harian_3 || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_harian_3", val)}
+                          onNavigateDown={() => navigateVertical(idx, "h3", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "h3", "up")}
+                        />
+                      </td>
 
-                  {/* STS */}
-                  <td className="p-1 text-center bg-amber-50/40">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_uts || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_uts", val)}
-                      className="text-amber-900"
-                    />
-                  </td>
+                      {/* Writing / H4 */}
+                      <td className="p-1.5 text-center bg-emerald-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-h4`] = el)}
+                          cellId={`${item.nis}-h4`}
+                          disabled={readOnly}
+                          value={item.nilai_harian_4 || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_harian_4", val)}
+                          onNavigateDown={() => navigateVertical(idx, "h4", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "h4", "up")}
+                        />
+                      </td>
 
-                  {/* SAS */}
-                  <td className="p-1 text-center bg-blue-50/40">
-                    <DebouncedScoreInput
-                      disabled={readOnly}
-                      value={item.nilai_uas || 0}
-                      onChange={val => handleRowChange(item.nis, "nilai_uas", val)}
-                      className="text-blue-900"
-                    />
-                  </td>
+                      {/* STS */}
+                      <td className="p-1.5 text-center bg-amber-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-sts`] = el)}
+                          cellId={`${item.nis}-sts`}
+                          disabled={readOnly}
+                          value={item.nilai_uts || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_uts", val)}
+                          className="text-amber-900 border-amber-200"
+                          onNavigateDown={() => navigateVertical(idx, "sts", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "sts", "up")}
+                        />
+                      </td>
+
+                      {/* SAS */}
+                      <td className="p-1.5 text-center bg-blue-50/20">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-sas`] = el)}
+                          cellId={`${item.nis}-sas`}
+                          disabled={readOnly}
+                          value={item.nilai_uas || 0}
+                          onChange={val => handleRowChange(item.nis, "nilai_uas", val)}
+                          className="text-blue-900 border-blue-200"
+                          onNavigateDown={() => navigateVertical(idx, "sas", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "sas", "up")}
+                        />
+                      </td>
+                    </>
+                  )}
 
                   {/* Nilai Akhir NA */}
-                  <td className="py-2 px-1 text-center font-black text-retro-black bg-purple-50/40">
-                    <span className="px-2 py-0.5 rounded border border-retro-border bg-white text-purple-900 font-mono text-xs shadow-retro-sm">
-                      {na}
-                    </span>
+                  <td className="py-2 px-1 text-center font-bold">
+                    {viewMode === "ringkas" ? (
+                      <DebouncedScoreInput
+                        inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}
+                        cellId={`${item.nis}-na`}
+                        disabled={readOnly}
+                        value={na}
+                        onChange={val => handleRowChange(item.nis, "nilai_akhir", val)}
+                        className="font-bold text-slate-900 bg-emerald-50/40 border-emerald-300"
+                        onNavigateDown={() => navigateVertical(idx, "na", "down")}
+                        onNavigateUp={() => navigateVertical(idx, "na", "up")}
+                      />
+                    ) : (
+                      <span className="inline-block px-2.5 py-1 rounded-md bg-slate-100 text-slate-900 font-bold font-mono text-xs border border-slate-200">
+                        {na}
+                      </span>
+                    )}
                   </td>
 
                   {/* Predikat */}
-                  <td className="py-2 px-1 text-center font-black bg-purple-50/40">
-                    <span className={`badge-retro text-[10px] ${
-                      pred === 'A' ? 'bg-brand-500 text-white' :
-                      pred === 'B' ? 'bg-blue-200 text-blue-950' :
-                      pred === 'C' ? 'bg-amber-200 text-amber-950' :
-                      'bg-red-200 text-red-950'
-                    }`}>
+                  <td className="py-2 px-1 text-center font-bold">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
+                        pred === "A"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : pred === "B"
+                          ? "bg-blue-100 text-blue-800"
+                          : pred === "C"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-red-100 text-red-800"
+                      }`}
+                    >
                       {pred}
                     </span>
                   </td>
 
-                  {/* Status KKTP & Tindak Lanjut Pembelajaran */}
-                  <td className="py-2 px-2.5 bg-slate-50/60">
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className={`text-[10px] font-black px-1.5 py-0.2 rounded border ${kktpEval.badgeClass}`}>
-                          {kktpEval.status}
+                  {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap) */}
+                  {viewMode === "lengkap" && (
+                    <td className="py-2 px-3 bg-slate-50/40">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                              kktpEval.isTuntas
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {kktpEval.status}
+                          </span>
+                          {kktpEval.isTuntas ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
+                          )}
+                        </div>
+                        <span
+                          className="text-[11px] text-slate-600 font-normal line-clamp-1 leading-tight"
+                          title={kktpEval.tindakLanjut}
+                        >
+                          {kktpEval.tindakLanjut}
                         </span>
-                        {kktpEval.isTuntas ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
-                        ) : (
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
-                        )}
                       </div>
-                      <span className="text-[10px] text-slate-600 font-medium line-clamp-1 leading-tight" title={kktpEval.tindakLanjut}>
-                        {kktpEval.tindakLanjut}
-                      </span>
-                    </div>
-                  </td>
+                    </td>
+                  )}
 
                   {/* Catatan / Lingkup Kompetensi RDM */}
-                  <td className="p-1">
+                  <td className="p-1.5">
                     <DebouncedTextInput
                       disabled={readOnly}
                       value={item.catatan_mapel || ""}
                       onChange={val => handleRowChange(item.nis, "catatan_mapel", val)}
-                      placeholder="Catatan capaian kompetensi..."
+                      placeholder="Ketik catatan capaian kompetensi..."
                     />
                   </td>
                 </tr>
@@ -646,31 +1174,165 @@ export default function NilaiMapelTable({
         </table>
       </div>
 
-      {/* Footer bar */}
-      <div className="card-retro p-3.5 flex flex-wrap justify-between items-center gap-3 bg-white">
-        <div className="flex items-center gap-3 text-xs font-black text-retro-black">
-          <span>Total Peserta Didik: <strong>{data.length}</strong> Siswa</span>
-          <span>&bull;</span>
-          <span className="text-emerald-700">
-            Tuntas KKTP: {data.filter(s => evaluateStudentKKTP(s.nilai_akhir || 0, kktpConfig).isTuntas).length}
-          </span>
-          <span>&bull;</span>
-          <span className="text-amber-700">
-            Perlu Remedial: {data.filter(s => !evaluateStudentKKTP(s.nilai_akhir || 0, kktpConfig).isTuntas).length}
-          </span>
+      {/* FLOATING ACTION BAR DI BAGIAN BAWAH LAYAR */}
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 sm:px-8 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3">
+        {/* Sisi Kiri: Status Simpan & Statistik Siswa */}
+        <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">
+              {progressStats.filled} / {progressStats.total} Siswa Terisi
+            </span>
+            <span className="text-slate-300">&bull;</span>
+            <span className="text-emerald-700 font-medium hidden sm:inline">
+              {kktpStats.tuntas} Tuntas KKTP
+            </span>
+            {kktpStats.remedial > 0 && (
+              <>
+                <span className="text-slate-300 hidden sm:inline">&bull;</span>
+                <span className="text-amber-700 font-medium hidden sm:inline">
+                  {kktpStats.remedial} Perlu Remedial
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
-        {!readOnly && (
-          <button
-            onClick={handleSaveAll}
-            disabled={isSaving}
-            className="btn-retro-primary px-5 py-2.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <Save className="w-4 h-4" />
-            <span>{isSaving ? "Menyimpan..." : "SIMPAN SEMUA NILAI"}</span>
-          </button>
-        )}
+        {/* Sisi Kanan: Tombol Simpan Draf & Tombol Kirim ke Wali Kelas */}
+        <div className="flex items-center gap-2.5">
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={handleSaveAll}
+              disabled={isSaving}
+              className="btn-secondary px-4 py-2 text-xs sm:text-sm flex items-center gap-1.5"
+              title="Simpan nilai sementara. Anda masih bebas mengedit kapan saja."
+            >
+              <Save className="w-4 h-4 text-slate-600" />
+              <span>{isSaving ? "Menyimpan..." : "Simpan Draf"}</span>
+            </button>
+          )}
+
+          {statusKirim?.is_sent ? (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-900 font-semibold text-xs border border-emerald-200">
+                <Check className="w-4 h-4 text-emerald-700" />
+                <span>Nilai Terkirim ke Wali Kelas</span>
+              </span>
+              {onBatalKirim && (
+                <button
+                  type="button"
+                  onClick={onBatalKirim}
+                  className="btn-outline-danger px-3 py-1.5 text-xs flex items-center gap-1"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Buka Kunci</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsConfirmKirimOpen(true)}
+              disabled={isSaving}
+              className="btn-primary px-5 py-2 text-xs sm:text-sm flex items-center gap-2"
+              title="Kirim nilai ke Wali Kelas untuk pengesahan dan pencetakan rapor"
+            >
+              <Send className="w-4 h-4" />
+              <span>Kirim Nilai ke Wali Kelas</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* MODAL KONFIRMASI PENGIRIMAN NILAI KE WALI KELAS */}
+      {isConfirmKirimOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-xl overflow-hidden animate-in zoom-in-95">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2">
+                <Send className="w-5 h-5 text-emerald-600" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Konfirmasi Pengiriman Nilai
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsConfirmKirimOpen(false)}
+                className="text-slate-400 hover:text-slate-700 rounded-lg p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs text-slate-700">
+              <p className="leading-relaxed">
+                Anda akan mengirim nilai mata pelajaran <strong>{namaMapel || kodeMapel}</strong> (Kelas {kelas}) ke Wali Kelas untuk dimasukkan ke Legger dan Buku Rapor.
+              </p>
+
+              {/* Ringkasan Data Siswa */}
+              <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Total Peserta Didik:</span>
+                  <span className="font-bold text-slate-900">{data.length} Siswa</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Nilai Sudah Terisi:</span>
+                  <span className="font-bold text-emerald-700">{progressStats.filled} Siswa</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Tuntas KKTP:</span>
+                  <span className="font-bold text-emerald-700">{kktpStats.tuntas} Siswa</span>
+                </div>
+                {kktpStats.remedial > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Perlu Remedial / Bimbingan:</span>
+                    <span className="font-bold text-amber-700">{kktpStats.remedial} Siswa</span>
+                  </div>
+                )}
+                {progressStats.filled < data.length && (
+                  <div className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-medium flex items-center gap-1.5 mt-2">
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>Perhatian: Masih ada {data.length - progressStats.filled} siswa yang nilainya belum terisi.</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-950 text-[11px] leading-relaxed">
+                ℹ️ <strong>Catatan:</strong> Setelah dikirim, data nilai akan terkunci sementara agar tidak bentrok dengan pencetakan rapor. Anda dapat membuka kembali kunci pengeditan kapan saja bila diperlukan koreksi.
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setIsConfirmKirimOpen(false)}
+                className="btn-secondary px-4 py-2 text-xs"
+              >
+                Periksa Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsConfirmKirimOpen(false);
+                  handleSaveAll();
+                  if (onKirimNilai) {
+                    onKirimNilai();
+                  }
+                }}
+                className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>Ya, Kirim Sekarang</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Kelola KKTP */}
       <KelolaKKTPModal

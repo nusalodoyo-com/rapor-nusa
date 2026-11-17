@@ -108,27 +108,27 @@ export default function SearchModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/70 backdrop-blur-sm animate-fade-in no-print">
-      <div className="bg-white border-3 border-retro-border rounded-2xl shadow-retro-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-xs animate-in fade-in no-print">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95">
         {/* Modal Header */}
-        <div className="p-4 sm:p-5 bg-retro-cream border-b-2 border-retro-border flex items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center space-x-2.5">
-            <div className="w-10 h-10 rounded-xl bg-retro-yellow border-2 border-retro-border shadow-retro-sm flex items-center justify-center text-retro-black">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 shadow-xs">
               <Search className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-black text-sm sm:text-base text-retro-black uppercase tracking-tight">
-                Pencarian Cepat Siswa & Guru
+              <h3 className="font-bold text-sm sm:text-base text-slate-900 uppercase tracking-tight">
+                Pencarian Cepat Siswa &amp; Guru
               </h3>
-              <p className="text-[11px] font-bold text-slate-600">
-                {schoolName} • Database Terintegrasi
+              <p className="text-xs font-medium text-slate-500">
+                {schoolName} &bull; Database Terintegrasi
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 sm:p-2 rounded-xl border-2 border-retro-border bg-white hover:bg-red-50 text-retro-black shadow-retro-sm active:translate-x-0.5 active:translate-y-0.5"
+            className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-800 transition"
             title="Tutup (Esc)"
           >
             <X className="w-4 h-4" />
@@ -136,7 +136,7 @@ export default function SearchModal({
         </div>
 
         {/* Search Input Bar */}
-        <div className="p-4 bg-white border-b-2 border-retro-border space-y-3">
+        <div className="p-4 bg-white border-b border-slate-200 space-y-3">
           <div className="relative">
             <input
               type="text"
@@ -144,13 +144,13 @@ export default function SearchModal({
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder="Ketik nama siswa, NIS, kelas, atau nama guru/NIP..."
-              className="w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border-2 border-retro-border bg-retro-cream font-bold placeholder:text-slate-400 focus:outline-none focus:border-brand-500 shadow-retro-sm"
+              className="w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 focus:bg-white shadow-xs transition"
             />
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
             {query && (
               <button
                 onClick={() => setQuery("")}
-                className="absolute right-3.5 top-3 text-slate-400 hover:text-retro-black"
+                className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-700"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -162,20 +162,20 @@ export default function SearchModal({
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setActiveTab("all")}
-                className={`px-3 py-1 rounded-lg border-2 border-retro-border font-black text-[11px] uppercase transition ${
+                className={`px-3 py-1 rounded-lg border font-semibold text-xs transition ${
                   activeTab === "all"
-                    ? "bg-brand-500 text-white shadow-retro-sm"
-                    : "bg-white text-retro-black hover:bg-slate-100"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                 }`}
               >
                 Semua
               </button>
               <button
                 onClick={() => setActiveTab("siswa")}
-                className={`px-3 py-1 rounded-lg border-2 border-retro-border font-black text-[11px] uppercase transition flex items-center gap-1 ${
+                className={`px-3 py-1 rounded-lg border font-semibold text-xs transition flex items-center gap-1 ${
                   activeTab === "siswa"
-                    ? "bg-brand-500 text-white shadow-retro-sm"
-                    : "bg-white text-retro-black hover:bg-slate-100"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                 }`}
               >
                 <GraduationCap className="w-3.5 h-3.5" />
@@ -183,10 +183,10 @@ export default function SearchModal({
               </button>
               <button
                 onClick={() => setActiveTab("guru")}
-                className={`px-3 py-1 rounded-lg border-2 border-retro-border font-black text-[11px] uppercase transition flex items-center gap-1 ${
+                className={`px-3 py-1 rounded-lg border font-semibold text-xs transition flex items-center gap-1 ${
                   activeTab === "guru"
-                    ? "bg-brand-500 text-white shadow-retro-sm"
-                    : "bg-white text-retro-black hover:bg-slate-100"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                 }`}
               >
                 <UserIcon className="w-3.5 h-3.5" />

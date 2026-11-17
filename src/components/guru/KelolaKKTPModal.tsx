@@ -102,32 +102,32 @@ export default function KelolaKKTPModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-retro-black/60 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-white border-3 border-retro-border rounded-2xl shadow-retro-xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+      <div className="relative w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
         
-        {/* ================= HEADER RETRO ================= */}
-        <div className="bg-brand-500 text-white p-4 sm:p-5 border-b-3 border-retro-border flex items-center justify-between">
+        {/* ================= HEADER CLEAN MADRASAH ================= */}
+        <div className="bg-emerald-800 text-white p-4 sm:p-5 border-b border-emerald-700 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-retro-yellow text-retro-black border-2 border-retro-border flex items-center justify-center shadow-retro-sm">
+            <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white border border-emerald-600 flex items-center justify-center shadow-sm">
               <Target className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-black tracking-wide uppercase">
+                <h3 className="text-base sm:text-lg font-bold tracking-wide uppercase">
                   PENGATURAN KKTP KURIKULUM MERDEKA
                 </h3>
-                <span className="badge-retro bg-white text-brand-900 text-[10px] uppercase font-black">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-200 border border-emerald-700 uppercase">
                   {madrasahId.toUpperCase()}
                 </span>
               </div>
-              <p className="text-xs text-white/90 font-medium">
-                Kriteria Ketercapaian Tujuan Pembelajaran &bull; <strong className="text-retro-yellow">{namaMapel}</strong> (Kelas {kelas} - Sem {semester} {tahun})
+              <p className="text-xs text-emerald-100 font-medium">
+                Kriteria Ketercapaian Tujuan Pembelajaran &bull; <strong className="text-white">{namaMapel}</strong> (Kelas {kelas} - Sem {semester} {tahun})
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-white/20 hover:bg-white text-white hover:text-retro-black border border-white/40 transition-colors shadow-retro-sm"
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -137,31 +137,31 @@ export default function KelolaKKTPModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar bg-slate-50">
           
           {/* Section: Tujuan Pembelajaran (TP) */}
-          <div className="bg-white p-4 rounded-xl border-2 border-retro-border shadow-retro-sm space-y-2">
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-black uppercase text-retro-black flex items-center gap-1.5">
-                <BookOpen className="w-4 h-4 text-brand-600" />
+              <label className="text-xs font-bold uppercase text-slate-800 flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4 text-emerald-600" />
                 Tujuan Pembelajaran (TP) yang Diukur
               </label>
-              <span className="text-[10px] text-slate-500 font-bold">Acuan asesmen formatif & sumatif</span>
+              <span className="text-[10px] text-slate-500 font-medium">Acuan asesmen formatif &amp; sumatif</span>
             </div>
             <textarea
               rows={2}
               value={config.tujuan_pembelajaran}
               onChange={e => setConfig({ ...config, tujuan_pembelajaran: e.target.value })}
               placeholder="Tuliskan tujuan pembelajaran yang hendak dicapai peserta didik..."
-              className="w-full text-xs p-3 rounded-lg border-2 border-retro-border bg-amber-50/40 font-medium text-slate-800 shadow-retro-sm focus:outline-hidden focus:border-brand-500"
+              className="w-full text-xs p-3 rounded-lg border border-slate-200 bg-slate-50/50 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 focus:bg-white transition"
             />
           </div>
 
           {/* Section: 3 Pendekatan Utama Tab Switcher */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black uppercase text-retro-black flex items-center gap-1.5">
-                <SlidersHorizontal className="w-4 h-4 text-brand-600" />
+              <span className="text-xs font-bold uppercase text-slate-800 flex items-center gap-1.5">
+                <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
                 Pilih 1 dari 3 Pendekatan Utama KKTP
               </span>
-              <span className="text-[10px] text-slate-600 font-medium bg-amber-100 border border-amber-300 px-2 py-0.5 rounded">
+              <span className="text-[10px] text-slate-600 font-medium bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                 Panduan Resmi BSKAP Kemendikbudristek / Kemenag
               </span>
             </div>
@@ -171,22 +171,22 @@ export default function KelolaKKTPModal({
               <button
                 type="button"
                 onClick={() => handleApproachChange("deskripsi_kriteria")}
-                className={`p-3 rounded-xl border-2 text-left transition-all ${
+                className={`p-3.5 rounded-xl border text-left transition-all ${
                   activeTab === "deskripsi_kriteria"
-                    ? "bg-brand-50 border-brand-500 shadow-retro ring-2 ring-brand-400"
-                    : "bg-white border-retro-border hover:bg-slate-100"
+                    ? "bg-emerald-50 border-emerald-500 shadow-sm ring-1 ring-emerald-500"
+                    : "bg-white border-slate-200 hover:bg-slate-50"
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-2">
-                    <ListFilter className="w-4 h-4 text-brand-600" />
-                    <span className="text-xs font-black text-retro-black">1. Deskripsi Kriteria</span>
+                    <ListFilter className="w-4 h-4 text-emerald-600" />
+                    <span className="text-xs font-bold text-slate-900">1. Deskripsi Kriteria</span>
                   </div>
                   {activeTab === "deskripsi_kriteria" && (
-                    <CheckCircle2 className="w-4 h-4 text-brand-600" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
+                <p className="text-[11px] text-slate-600 font-normal leading-relaxed">
                   Daftar kriteria konkret yang harus ditunjukkan siswa beserta syarat minimal kriteria tercapai.
                 </p>
               </button>
@@ -195,9 +195,9 @@ export default function KelolaKKTPModal({
               <button
                 type="button"
                 onClick={() => handleApproachChange("rubrik")}
-                className={`p-3 rounded-xl border-2 text-left transition-all ${
+                className={`p-3.5 rounded-xl border text-left transition-all ${
                   activeTab === "rubrik"
-                    ? "bg-blue-50 border-blue-500 shadow-retro ring-2 ring-blue-400"
+                    ? "bg-blue-50 border-blue-500 shadow-sm ring-1 ring-blue-500"
                     : "bg-white border-retro-border hover:bg-slate-100"
                 }`}
               >
@@ -577,13 +577,13 @@ export default function KelolaKKTPModal({
         </div>
 
         {/* ================= FOOTER ACTIONS ================= */}
-        <div className="p-4 bg-white border-t-3 border-retro-border flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onResetDefault}
-            className="btn-retro bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-3.5 py-2 flex items-center gap-1.5 font-bold"
+            className="btn-secondary text-xs px-3.5 py-2 flex items-center gap-1.5"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
             <span>Pulihkan Template Bawaan</span>
           </button>
 
@@ -591,17 +591,17 @@ export default function KelolaKKTPModal({
             <button
               type="button"
               onClick={onClose}
-              className="btn-retro bg-white text-slate-700 hover:bg-slate-100 text-xs px-4 py-2"
+              className="btn-secondary text-xs px-4 py-2"
             >
               Batal
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="btn-retro-primary px-5 py-2 text-xs flex items-center gap-1.5"
+              className="btn-primary px-5 py-2 text-xs flex items-center gap-1.5"
             >
               <Save className="w-4 h-4" />
-              <span>SIMPAN PENGATURAN KKTP</span>
+              <span>Simpan Pengaturan KKTP</span>
             </button>
           </div>
         </div>

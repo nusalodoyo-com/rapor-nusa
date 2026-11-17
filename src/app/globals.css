@@ -4,75 +4,126 @@
 
 @layer base {
   body {
-    @apply bg-retro-bg text-retro-black antialiased font-sans selection:bg-brand-500 selection:text-white;
+    @apply bg-slate-50 text-slate-800 antialiased font-sans selection:bg-emerald-500 selection:text-white;
+    font-size: 15px;
+    line-height: 1.5;
   }
 }
 
-/* Bold Retro-Modernism CSS Tokens */
+/* =====================================================================
+   MODERN CLEAN MADRASAH DESIGN SYSTEM TOKENS
+   ===================================================================== */
 :root {
-  --brand-primary: #00ab00;
-  --brand-dark: #045e07;
-  --brand-light: #eafbea;
-  --retro-border: #121814;
+  --brand-primary: #059669; /* Emerald 600 */
+  --brand-primary-hover: #047857; /* Emerald 700 */
+  --brand-light: #ecfdf5; /* Emerald 50 */
+  --brand-border: #a7f3d0; /* Emerald 200 */
+  --surface-card: #ffffff;
+  --surface-muted: #f8fafc; /* Slate 50 */
+  --border-subtle: #e2e8f0; /* Slate 200 (1px) */
+  --border-hover: #cbd5e1; /* Slate 300 */
+  --text-primary: #1e293b; /* Slate 800 */
+  --text-secondary: #475569; /* Slate 600 */
+  --text-muted: #64748b; /* Slate 500 */
 }
 
-/* Retro Grid Background Pattern */
+/* Subtle, Calm Background Pattern (Non-fatiguing) */
 .retro-grid-pattern {
-  background-size: 28px 28px;
+  background-color: #f8fafc;
+  background-size: 32px 32px;
   background-image: 
-    linear-gradient(to right, rgba(18, 24, 20, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(18, 24, 20, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
 }
 
 .retro-dark-grid {
+  background-color: #064e3b; /* Deep Madrasah Emerald */
   background-size: 32px 32px;
   background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
 }
 
-/* Tactile Retro Buttons */
+/* =====================================================================
+   HARMONIZED BUTTON & CARD COMPONENT CLASSES
+   (Mapped to Modern Clean Madrasah, fully replacing neo-brutalisme)
+   ===================================================================== */
 .btn-retro {
-  @apply border-2 border-retro-border font-black text-xs uppercase tracking-wider rounded-lg transition-all duration-150 shadow-retro active:translate-x-0.5 active:translate-y-0.5 active:shadow-retro-sm;
+  @apply inline-flex items-center justify-center font-semibold text-xs rounded-lg transition-colors duration-150 border border-slate-200 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed select-none;
+  min-height: 40px;
 }
 
 .btn-retro-primary {
-  @apply btn-retro bg-brand-500 hover:bg-brand-600 text-white hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-retro-lg;
+  @apply btn-retro bg-emerald-600 hover:bg-emerald-700 text-white border-transparent shadow-sm;
 }
 
 .btn-retro-yellow {
-  @apply btn-retro bg-retro-yellow hover:bg-amber-400 text-retro-black hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-retro-lg;
+  @apply btn-retro bg-amber-500 hover:bg-amber-600 text-white border-transparent shadow-sm;
 }
 
 .btn-retro-white {
-  @apply btn-retro bg-white hover:bg-slate-50 text-retro-black hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-retro-lg;
+  @apply btn-retro bg-white hover:bg-slate-50 text-slate-700 border-slate-200 shadow-sm;
 }
 
 .card-retro {
-  @apply bg-white border-2 border-retro-border rounded-xl shadow-retro;
+  @apply bg-white border border-slate-200 rounded-xl shadow-sm transition-shadow;
 }
 
 .card-retro-lg {
-  @apply bg-white border-2 border-retro-border rounded-2xl shadow-retro-lg;
+  @apply bg-white border border-slate-200 rounded-2xl shadow-sm;
 }
 
 .badge-retro {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-md border-2 border-retro-border text-[10px] font-black uppercase tracking-wider shadow-retro-sm;
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold tracking-normal border border-transparent shadow-none;
 }
 
-@keyframes pulseSlow {
-  0%, 100% {
-    transform: scale(1);
-    filter: drop-shadow(0 10px 20px rgba(0, 171, 0, 0.3));
-  }
-  50% {
-    transform: scale(1.02);
-    filter: drop-shadow(0 15px 28px rgba(0, 171, 0, 0.5));
-  }
+/* Modern Clean Helper Classes */
+.btn-primary {
+  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50 disabled:cursor-not-allowed;
+  min-height: 40px;
 }
 
-.animate-pulse-slow {
-  animation: pulseSlow 4s ease-in-out infinite;
+.btn-secondary {
+  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50 disabled:cursor-not-allowed;
+  min-height: 40px;
+}
+
+.btn-outline-danger {
+  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-200 shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-red-500/30;
+  min-height: 40px;
+}
+
+.focus-ring {
+  @apply focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600;
+}
+
+/* Sticky Column Styling for Tables */
+.sticky-col-left {
+  position: sticky !important;
+  left: 0 !important;
+  z-index: 10 !important;
+  background-color: #ffffff;
+}
+
+.sticky-col-left-2 {
+  position: sticky !important;
+  left: 64px !important;
+  z-index: 10 !important;
+  background-color: #ffffff;
+}
+
+.sticky-shadow {
+  box-shadow: 4px 0 8px -2px rgba(0, 0, 0, 0.06);
+}
+
+/* Reduced Motion Support */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* =====================================================================

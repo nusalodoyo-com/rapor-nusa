@@ -42,26 +42,26 @@ export default function LeggerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="card-retro-lg bg-white border-3 border-retro-border shadow-retro-xl w-full max-w-7xl max-h-[96vh] flex flex-col overflow-hidden">
-        {/* Modal Header Retro */}
-        <div className="flex flex-wrap items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b-2 border-retro-border bg-retro-cream no-print gap-3">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-7xl max-h-[96vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95">
+        {/* Modal Header Clean */}
+        <div className="flex flex-wrap items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 no-print gap-3">
           <div>
-            <h3 className="text-sm sm:text-base font-black text-retro-black flex flex-wrap items-center gap-2 uppercase">
-              <span>📊 Legger Nilai & Peringkat Siswa:</span>
-              <span className="badge-retro bg-retro-yellow text-retro-black">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 uppercase">
+              <span>📊 Legger Nilai &amp; Peringkat Siswa:</span>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 Kelas {kelas} ({config.jenjang})
               </span>
             </h3>
-            <p className="text-[11px] text-slate-600 font-bold mt-0.5">
-              {config.nama_madrasah} • Tahun {tahun} • Semester {semester === "1" ? "Gasal (1)" : "Genap (2)"}
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              {config.nama_madrasah} &bull; Tahun {tahun} &bull; Semester {semester === "1" ? "Gasal (1)" : "Genap (2)"}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={handleDownloadExcel}
               disabled={isDownloading}
-              className="btn-retro-primary px-4 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50"
+              className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50"
               title="Unduh file Legger dalam format Microsoft Excel (.xlsx)"
             >
               {isDownloading ? (
@@ -73,7 +73,7 @@ export default function LeggerModal({
             </button>
             <button
               onClick={onClose}
-              className="btn-retro bg-retro-orange text-white p-2"
+              className="btn-secondary p-2 text-slate-500 hover:text-slate-800"
               title="Tutup"
             >
               <X className="w-4 h-4" />

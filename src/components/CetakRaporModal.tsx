@@ -94,20 +94,20 @@ export default function CetakRaporModal({
   const isMts = config.id === "mts";
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:static print:bg-white print:overflow-visible print:block">
-      <div className="card-retro-lg bg-white border-3 border-retro-border shadow-retro-xl w-full max-w-5xl max-h-[96vh] flex flex-col overflow-hidden print:border-none print:shadow-none print:m-0 print:p-0 print:max-w-none print:max-h-none print:overflow-visible print:block">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:static print:bg-white print:overflow-visible print:block">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[96vh] flex flex-col overflow-hidden print:border-none print:shadow-none print:m-0 print:p-0 print:max-w-none print:max-h-none print:overflow-visible print:block animate-in fade-in zoom-in-95">
         {/* Modal Controls Bar (Hidden during print) */}
-        <div className="p-3 sm:p-4 border-b-2 border-retro-border bg-retro-cream no-print flex flex-wrap items-center justify-between gap-3">
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50 no-print flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
             {/* Student Selector */}
             <div className="flex-1 min-w-[200px]">
-              <label className="text-[11px] font-black text-retro-black uppercase block mb-1">
+              <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
                 Pilih Siswa ({config.jenjang}):
               </label>
               <select
                 value={selectedNis}
                 onChange={e => setSelectedNis(e.target.value)}
-                className="w-full text-xs py-1.5 px-3 rounded-lg border-2 border-retro-border bg-white font-black text-retro-black shadow-retro-sm"
+                className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
               >
                 {leggerData.siswa.map((s, idx) => (
                   <option key={s.nis} value={s.nis}>
@@ -122,7 +122,11 @@ export default function CetakRaporModal({
               <button
                 type="button"
                 onClick={() => setActiveTab("rapor")}
-                className={activeTab === "rapor" ? "btn-retro-primary px-3 py-1.5 text-xs flex items-center gap-1" : "btn-retro-white px-3 py-1.5 text-xs flex items-center gap-1"}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1 ${
+                  activeTab === "rapor"
+                    ? "btn-primary"
+                    : "btn-secondary"
+                }`}
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Rapor {config.jenjang} (1 Lembar A4)</span>
@@ -130,7 +134,11 @@ export default function CetakRaporModal({
               <button
                 type="button"
                 onClick={() => setActiveTab("cover")}
-                className={activeTab === "cover" ? "btn-retro-yellow px-3 py-1.5 text-xs flex items-center gap-1" : "btn-retro-white px-3 py-1.5 text-xs flex items-center gap-1"}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1 ${
+                  activeTab === "cover"
+                    ? "btn-primary"
+                    : "btn-secondary"
+                }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>Cover</span>
@@ -138,7 +146,11 @@ export default function CetakRaporModal({
               <button
                 type="button"
                 onClick={() => setActiveTab("p5ra")}
-                className={activeTab === "p5ra" ? "btn-retro bg-red-600 text-white px-3 py-1.5 text-xs flex items-center gap-1" : "btn-retro-white px-3 py-1.5 text-xs flex items-center gap-1"}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1 ${
+                  activeTab === "p5ra"
+                    ? "btn-primary bg-red-600 hover:bg-red-700"
+                    : "btn-secondary"
+                }`}
               >
                 <Heart className="w-3.5 h-3.5 text-red-500" />
                 <span>P5RA</span>
@@ -147,7 +159,7 @@ export default function CetakRaporModal({
 
             {/* Upload TTD Wali Kelas */}
             <div className="w-36 sm:w-44 mt-2 sm:mt-4">
-              <label className="flex items-center justify-center px-3 py-1.5 text-xs font-black rounded-lg border-2 border-dashed border-retro-border bg-white hover:bg-brand-50 cursor-pointer shadow-retro-sm transition text-retro-black">
+              <label className="flex items-center justify-center px-3 py-1.5 text-xs font-semibold rounded-lg border border-dashed border-slate-300 bg-white hover:bg-slate-50 cursor-pointer shadow-xs transition text-slate-700">
                 <Upload className="w-3.5 h-3.5 mr-1 text-brand-600" />
                 <span>{ttdBase64 ? "Ganti TTD" : "Upload TTD"}</span>
                 <input
@@ -173,7 +185,7 @@ export default function CetakRaporModal({
               onClick={handlePrint}
               disabled={!currentSiswa}
               title={`Simpan PDF 1 Halaman: ${autoFileName}.pdf`}
-              className="btn-retro-primary px-4 py-2 text-xs flex items-center gap-1.5 shadow-retro-sm active:translate-x-0.5"
+              className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
             >
               <Printer className="w-4 h-4" />
               <span>Cetak 1 Halaman A4</span>
@@ -181,8 +193,8 @@ export default function CetakRaporModal({
 
             <button
               onClick={onClose}
-              className="btn-retro bg-retro-orange text-white p-2"
-              title="Tutup Modal"
+              className="btn-secondary p-2 text-slate-500 hover:text-slate-800"
+              title="Tutup"
             >
               <X className="w-4 h-4" />
             </button>
