@@ -741,10 +741,13 @@ export async function downloadExcelMapel(
   kelas: string,
   kodeMapel: string,
   namaMapel: string,
-  data: NilaiMapelItem[]
+  data: NilaiMapelItem[],
+  options?: { includeExistingScores?: boolean }
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(`Nilai_${kodeMapel}`);
+
+  const includeScores = Boolean(options?.includeExistingScores);
 
   ws.getColumn(1).width = 16;
   ws.getColumn(2).width = 32;
@@ -796,13 +799,13 @@ export async function downloadExcelMapel(
     const r = ws.addRow([
       s.nis,
       s.nama_siswa,
-      s.nilai_harian_1 || 0,
-      s.nilai_harian_2 || 0,
-      s.nilai_harian_3 || 0,
-      s.nilai_harian_4 || 0,
-      s.nilai_uts || 0,
-      s.nilai_uas || 0,
-      s.catatan_mapel || "",
+      includeScores ? (s.nilai_harian_1 || "") : "",
+      includeScores ? (s.nilai_harian_2 || "") : "",
+      includeScores ? (s.nilai_harian_3 || "") : "",
+      includeScores ? (s.nilai_harian_4 || "") : "",
+      includeScores ? (s.nilai_uts || "") : "",
+      includeScores ? (s.nilai_uas || "") : "",
+      includeScores ? (s.catatan_mapel || "") : "",
     ]);
 
     r.getCell(1).fill = LOCKED_FILL;
@@ -817,7 +820,8 @@ export async function downloadExcelMapel(
     }
   });
 
-  await triggerDownload(wb, `Template_Nilai_${kodeMapel}_Kelas_${kelas}.xlsx`);
+  const prefix = includeScores ? "Template_Berisi_Nilai" : "Template_Kosong";
+  await triggerDownload(wb, `${prefix}_${cleanFilename(namaMapel)}_Kelas_${cleanFilename(kelas)}.xlsx`);
 }
 
 export async function downloadExcelEkskul(
@@ -956,7 +960,7 @@ export async function parseExcelUpload(
           if (rowNum >= 7) {
             const nis = String(row.getCell(3).value || "").trim(); // Col C
             const nama = String(row.getCell(5).value || "").trim(); // Col E
-            const nilai = Number(row.getCell(6).value) || 0; // Col F
+            const rawVal = row.getCell(6).value; // Col F
 
             if (!nis) return;
 
@@ -964,22 +968,18 @@ export async function parseExcelUpload(
               studentMap.set(nis, {
                 nis,
                 nama_siswa: nama,
-                nilai_harian_1: 0,
-                nilai_harian_2: 0,
-                nilai_harian_3: 0,
-                nilai_harian_4: 0,
-                nilai_uts: 0,
-                nilai_uas: 0,
               });
             }
 
             const item = studentMap.get(nis)!;
             if (nama && !item.nama_siswa) item.nama_siswa = nama;
 
-            if (i === 1) item.nilai_harian_1 = nilai;
-            else if (i === 2) item.nilai_harian_2 = nilai;
-            else if (i === 3) item.nilai_harian_3 = nilai;
-            else if (i === 4) item.nilai_harian_4 = nilai;
+            if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+              if (i === 1) item.nilai_harian_1 = rawVal as any;
+              else if (i === 2) item.nilai_harian_2 = rawVal as any;
+              else if (i === 3) item.nilai_harian_3 = rawVal as any;
+              else if (i === 4) item.nilai_harian_4 = rawVal as any;
+            }
           }
         });
       }
@@ -997,14 +997,14 @@ export async function parseExcelUpload(
         if (rowNum >= 7) {
           const nis = String(row.getCell(3).value || "").trim();
           const nama = String(row.getCell(5).value || "").trim();
-          const nilai = Number(row.getCell(6).value) || 0;
+          const rawVal = row.getCell(6).value;
           if (!nis) return;
 
-          dataMapel.push({
-            nis,
-            nama_siswa: nama,
-            nilai_uas: nilai,
-          });
+          const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
+          if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+            item.nilai_uas = rawVal as any;
+          }
+          dataMapel.push(item);
         }
       });
 
@@ -1018,14 +1018,14 @@ export async function parseExcelUpload(
         if (rowNum >= 7) {
           const nis = String(row.getCell(3).value || "").trim();
           const nama = String(row.getCell(5).value || "").trim();
-          const nilai = Number(row.getCell(6).value) || 0;
+          const rawVal = row.getCell(6).value;
           if (!nis) return;
 
-          dataMapel.push({
-            nis,
-            nama_siswa: nama,
-            nilai_uts: nilai,
-          });
+          const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
+          if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+            item.nilai_uts = rawVal as any;
+          }
+          dataMapel.push(item);
         }
       });
 
@@ -1048,21 +1048,32 @@ export async function parseExcelUpload(
         const nama = String(row.getCell(2).value || "").trim();
         if (!nis) return;
 
-        dataMapel.push({
+        const rawH1 = row.getCell(3).value;
+        const rawH2 = row.getCell(4).value;
+        const rawH3 = row.getCell(5).value;
+        const rawH4 = row.getCell(6).value;
+        const rawUts = row.getCell(7).value;
+        const rawUas = row.getCell(8).value;
+        const rawCat = row.getCell(9).value;
+
+        const rowItem: any = {
           nis: nis,
           nama_siswa: nama,
           materi_1: m1,
           materi_2: m2,
           materi_3: m3,
           materi_4: m4,
-          nilai_harian_1: Number(row.getCell(3).value) || 0,
-          nilai_harian_2: Number(row.getCell(4).value) || 0,
-          nilai_harian_3: Number(row.getCell(5).value) || 0,
-          nilai_harian_4: Number(row.getCell(6).value) || 0,
-          nilai_uts: Number(row.getCell(7).value) || 0,
-          nilai_uas: Number(row.getCell(8).value) || 0,
-          catatan_mapel: String(row.getCell(9).value || "").trim(),
-        });
+        };
+
+        if (rawH1 !== null && rawH1 !== undefined && String(rawH1).trim() !== "") rowItem.nilai_harian_1 = rawH1;
+        if (rawH2 !== null && rawH2 !== undefined && String(rawH2).trim() !== "") rowItem.nilai_harian_2 = rawH2;
+        if (rawH3 !== null && rawH3 !== undefined && String(rawH3).trim() !== "") rowItem.nilai_harian_3 = rawH3;
+        if (rawH4 !== null && rawH4 !== undefined && String(rawH4).trim() !== "") rowItem.nilai_harian_4 = rawH4;
+        if (rawUts !== null && rawUts !== undefined && String(rawUts).trim() !== "") rowItem.nilai_uts = rawUts;
+        if (rawUas !== null && rawUas !== undefined && String(rawUas).trim() !== "") rowItem.nilai_uas = rawUas;
+        if (rawCat !== null && rawCat !== undefined && String(rawCat).trim() !== "") rowItem.catatan_mapel = String(rawCat).trim();
+
+        dataMapel.push(rowItem);
       }
     });
 

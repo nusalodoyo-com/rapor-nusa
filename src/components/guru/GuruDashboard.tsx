@@ -66,6 +66,8 @@ import {
   Download,
   Info,
   Clock,
+  History,
+  RotateCcw,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import HelpTooltip from "@/components/ui/HelpTooltip";
@@ -74,6 +76,12 @@ const ProfilGuruModal = dynamic(() => import("./ProfilGuruModal"), {
   ssr: false,
 });
 const WelcomeGuruModal = dynamic(() => import("./WelcomeGuruModal"), {
+  ssr: false,
+});
+const ImportNilaiModal = dynamic(() => import("./ImportNilaiModal"), {
+  ssr: false,
+});
+const RiwayatImporModal = dynamic(() => import("./RiwayatImporModal"), {
   ssr: false,
 });
 
@@ -226,6 +234,10 @@ export default function GuruDashboard({
   // Dropdown Menu Impor & Ekspor Excel
   const [isExcelDropdownOpen, setIsExcelDropdownOpen] = useState(false);
   const excelDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Modal Impor Inkremental & Riwayat Undo
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
 
   // Modal Download Template RDM State
   const [isRdmModalOpen, setIsRdmModalOpen] = useState(false);
@@ -449,15 +461,37 @@ export default function GuruDashboard({
     }
   };
 
-  // Unduh Excel Format Standar Rapor Nusa
-  const handleDownloadExcel = () => {
+  // Unduh Excel Format Standar (Kosong atau Berisi Nilai)
+  const handleDownloadExcel = (includeScores: boolean = false) => {
     if (!activeMapelObj || !selectedKelas) return;
     downloadExcelMapel(
       selectedKelas,
       selectedKodeMapel,
       activeMapelObj.nama,
-      dataNilai
+      dataNilai,
+      { includeExistingScores: includeScores }
     );
+    setIsExcelDropdownOpen(false);
+  };
+
+  // Simpan hasil impor nilai inkremental
+  const handleSaveImportedNilai = (merged: NilaiMapelItem[], message: string) => {
+    setDataNilai(merged);
+    handleSaveNilai(merged);
+    setNotification({
+      type: "success",
+      message,
+    });
+  };
+
+  // Restore snapshot dari fitur Undo
+  const handleRestoreNilai = (restored: NilaiMapelItem[], message: string) => {
+    setDataNilai(restored);
+    handleSaveNilai(restored);
+    setNotification({
+      type: "success",
+      message,
+    });
   };
 
   // Unduh Template Standar RDM Kemenag RI
@@ -490,74 +524,7 @@ export default function GuruDashboard({
     setIsExcelDropdownOpen(false);
   };
 
-  // Upload Excel
-  const handleUploadExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedKodeMapel || !selectedKelas) return;
 
-    try {
-      const res = await parseExcelUpload(file, "mapel");
-      const parsed = res.dataMapel || [];
-      if (parsed.length === 0) {
-        alert("File Excel tidak memiliki data siswa yang valid.");
-        return;
-      }
-
-      const merged = dataNilai.map(existing => {
-        const found = parsed.find(
-          p =>
-            p.nis?.toLowerCase().trim() === existing.nis.toLowerCase().trim() ||
-            p.nama_siswa?.toLowerCase().trim() === existing.nama_siswa.toLowerCase().trim()
-        );
-        if (!found) return existing;
-
-        const h1 = found.nilai_harian_1 || existing.nilai_harian_1 || 0;
-        const h2 = found.nilai_harian_2 || existing.nilai_harian_2 || 0;
-        const h3 = found.nilai_harian_3 || existing.nilai_harian_3 || 0;
-        const h4 = found.nilai_harian_4 || existing.nilai_harian_4 || 0;
-        const uts = found.nilai_uts || existing.nilai_uts || 0;
-        const uas = found.nilai_uas || existing.nilai_uas || 0;
-
-        let tot = 0;
-        let count = 0;
-        if (h1 > 0) { tot += h1; count++; }
-        if (h2 > 0) { tot += h2; count++; }
-        if (h3 > 0) { tot += h3; count++; }
-        if (h4 > 0) { tot += h4; count++; }
-        const avg = count > 0 ? tot / count : (h1 + h2 + h3 + h4) / 4;
-
-        const wFormatif = (bobot.bobot_formatif ?? 50) / 100;
-        const wSts = (bobot.bobot_sts ?? 25) / 100;
-        const wSas = (bobot.bobot_sas ?? 25) / 100;
-        const na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
-        const predikat: "A" | "B" | "C" | "D" =
-          na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
-
-        return {
-          ...existing,
-          nilai_harian_1: h1,
-          nilai_harian_2: h2,
-          nilai_harian_3: h3,
-          nilai_harian_4: h4,
-          nilai_uts: uts,
-          nilai_uas: uas,
-          nilai_akhir: na,
-          predikat: predikat,
-          catatan_mapel: found.catatan_mapel || existing.catatan_mapel || "",
-        };
-      });
-
-      setDataNilai(merged);
-      handleSaveNilai(merged);
-      setIsExcelDropdownOpen(false);
-      setNotification({
-        type: "success",
-        message: `Berhasil mengimpor ${parsed.length} baris nilai dari Excel!`,
-      });
-    } catch (err: any) {
-      alert("Gagal membaca file Excel: " + err.message);
-    }
-  };
 
   // Status kelengkapan per langkah
   const stepStatus = useMemo(() => {
@@ -1074,38 +1041,73 @@ export default function GuruDashboard({
 
                     <div className="p-2">
                       <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Format Standar Web &amp; Unggah
+                        Template Excel Rapor Madrasah
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setIsExcelDropdownOpen(false);
-                          handleDownloadExcel();
-                        }}
+                        onClick={() => handleDownloadExcel(true)}
+                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                      >
+                        <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-900">Unduh Template Berisi Nilai Saat Ini</div>
+                          <div className="text-[10px] text-slate-500">Nilai yang ada terisi, siap lanjutkan materi berikutnya</div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadExcel(false)}
                         className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
                       >
                         <Download className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
                         <div>
-                          <div className="font-semibold text-slate-900">Unduh Rekap Nilai (.xlsx)</div>
-                          <div className="text-[10px] text-slate-500">File Excel lengkap satu sheet</div>
+                          <div className="font-semibold text-slate-900">Unduh Template Kosong</div>
+                          <div className="text-[10px] text-slate-500">Kolom nilai kosong, nama &amp; NIS siap pakai</div>
                         </div>
                       </button>
+                    </div>
 
-                      {!statusKirim.is_sent && (
-                        <label className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700 cursor-pointer">
-                          <Upload className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">Unggah File Excel (.xlsx)</div>
-                            <div className="text-[10px] text-slate-500">Mendukung format RDM &amp; standar</div>
+                    <div className="p-2">
+                      <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Impor Nilai Inkremental &amp; Riwayat
+                      </span>
+                      <button
+                        type="button"
+                        disabled={statusKirim.is_sent}
+                        onClick={() => {
+                          setIsExcelDropdownOpen(false);
+                          setIsImportModalOpen(true);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg flex items-start gap-2 ${
+                          statusKirim.is_sent
+                            ? "opacity-50 cursor-not-allowed bg-slate-50 text-slate-400"
+                            : "hover:bg-emerald-50 text-emerald-800"
+                        }`}
+                      >
+                        <Upload className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold">Impor Nilai dari Excel (.xlsx)</div>
+                          <div className="text-[10px] text-slate-500">
+                            {statusKirim.is_sent
+                              ? "Terkunci: Nilai sudah dikirim ke wali kelas"
+                              : "Penggabungan cerdas per-sel, pratinjau &amp; bebas cemas"}
                           </div>
-                          <input
-                            type="file"
-                            accept=".xlsx"
-                            onChange={handleUploadExcel}
-                            className="hidden"
-                          />
-                        </label>
-                      )}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsExcelDropdownOpen(false);
+                          setIsHistoryModalOpen(true);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                      >
+                        <History className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-900">Riwayat Impor &amp; Urungkan (Undo)</div>
+                          <div className="text-[10px] text-slate-500">Lihat sesi impor lalu atau urungkan perubahan</div>
+                        </div>
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1231,6 +1233,34 @@ export default function GuruDashboard({
         currentUser={currentUser}
         config={config}
         onOpenProfile={() => setIsProfileModalOpen(true)}
+      />
+
+      {/* MODAL IMPOR NILAI INKREMENTAL */}
+      <ImportNilaiModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onSave={handleSaveImportedNilai}
+        existingData={dataNilai}
+        madrasahId={madrasahId}
+        kodeMapel={selectedKodeMapel}
+        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+        kelas={selectedKelas}
+        tahun={tahun}
+        semester={semester}
+        bobot={bobot}
+        isLocked={statusKirim.is_sent}
+        onOpenHistory={() => setIsHistoryModalOpen(true)}
+      />
+
+      {/* MODAL RIWAYAT IMPOR & UNDO */}
+      <RiwayatImporModal
+        isOpen={isHistoryModalOpen}
+        onClose={() => setIsHistoryModalOpen(false)}
+        onRestore={handleRestoreNilai}
+        madrasahId={madrasahId}
+        kodeMapel={selectedKodeMapel}
+        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+        kelas={selectedKelas}
       />
     </div>
   );
