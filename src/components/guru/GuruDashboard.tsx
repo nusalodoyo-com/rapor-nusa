@@ -9,6 +9,7 @@ import {
   StatusKirimNilai,
   NilaiMapelItem,
   NilaiEkskulItem,
+  KKTPConfig,
 } from "@/types";
 import {
   getBobotNilai,
@@ -22,6 +23,9 @@ import {
   simpanNilaiEkskulBatch,
   sortRombelList,
   getAllSiswa,
+  getKKTPConfig,
+  saveKKTPConfig,
+  getDefaultKKTPConfig,
 } from "@/lib/storage";
 import {
   SEED_MAPEL_MTS,
@@ -68,6 +72,7 @@ import {
   Clock,
   History,
   RotateCcw,
+  LogOut,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import HelpTooltip from "@/components/ui/HelpTooltip";
@@ -84,6 +89,10 @@ const ImportNilaiModal = dynamic(() => import("./ImportNilaiModal"), {
 const RiwayatImporModal = dynamic(() => import("./RiwayatImporModal"), {
   ssr: false,
 });
+const KelolaKKTPModal = dynamic(() => import("./KelolaKKTPModal"), {
+  ssr: false,
+});
+import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
 
 interface Props {
   madrasahId: MadrasahId;
@@ -98,6 +107,9 @@ interface Props {
   onSwitchToWali?: () => void;
   onUserUpdated?: (updatedUser: User) => void;
   onLogout: () => void;
+  isMobileSidebarOpen?: boolean;
+  onCloseMobileSidebar?: () => void;
+  onOpenMobileSidebar?: () => void;
 }
 
 export default function GuruDashboard({
@@ -113,9 +125,48 @@ export default function GuruDashboard({
   onSwitchToWali,
   onUserUpdated,
   onLogout,
+  isMobileSidebarOpen,
+  onCloseMobileSidebar,
+  onOpenMobileSidebar,
 }: Props) {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isWelcomeOpen, setIsWelcomeOpen] = useState(false);
+  const [isKKTPModalOpen, setIsKKTPModalOpen] = useState(false);
+  const [kktpConfig, setKktpConfig] = useState<KKTPConfig | null>(null);
+
+  const handleOpenKKTPModal = () => {
+    if (!selectedKodeMapel || !selectedKelas) return;
+    const cfg = getKKTPConfig(
+      madrasahId,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester,
+      activeMapelObj?.nama
+    );
+    setKktpConfig(cfg);
+    setIsKKTPModalOpen(true);
+  };
+
+  const handleSaveKKTP = (cfg: KKTPConfig) => {
+    saveKKTPConfig(madrasahId, cfg);
+    setKktpConfig(cfg);
+    setIsKKTPModalOpen(false);
+    setNotification({ type: "success", message: "Kriteria KKTP & Tujuan Pembelajaran berhasil disimpan!" });
+  };
+
+  const handleResetDefaultKKTP = () => {
+    const def = getDefaultKKTPConfig(
+      madrasahId,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester,
+      activeMapelObj?.nama
+    );
+    saveKKTPConfig(madrasahId, def);
+    setKktpConfig(def);
+  };
 
   // Buka Welcome Screen otomatis saat guru login pertama kali
   useEffect(() => {
@@ -541,9 +592,131 @@ export default function GuruDashboard({
     };
   }, [selectedKelas, selectedKodeMapel, bobot, dataNilai, statusKirim]);
 
+  // Grouping Hierarki Sidebar Ruang Guru
+  const guruSidebarGroups: SidebarGroup[] = useMemo(() => [
+    {
+      title: "📝 Penilaian Siswa",
+      items: [
+        {
+          id: "mapel",
+          label: "Nilai Mata Pelajaran",
+          icon: BookOpen,
+          badge: selectedKodeMapel ? `${selectedKodeMapel} (${selectedKelas})` : undefined,
+          badgeColor: "bg-emerald-100 text-emerald-800",
+          isActive: tipePenilaian === "mapel",
+          onClick: () => setTipePenilaian("mapel"),
+        },
+        {
+          id: "ekskul",
+          label: "Nilai Ekstrakurikuler",
+          icon: Trophy,
+          badge: selectedNamaEkskul ? `${selectedNamaEkskul}` : undefined,
+          badgeColor: "bg-teal-100 text-teal-800",
+          isActive: tipePenilaian === "ekskul",
+          onClick: () => setTipePenilaian("ekskul"),
+        },
+      ],
+    },
+    {
+      title: "🎯 Target & Kriteria",
+      items: [
+        {
+          id: "kktp",
+          label: "Kriteria KKTP & TP",
+          icon: Target,
+          badge: "KMA 1503",
+          badgeColor: "bg-amber-100 text-amber-800",
+          onClick: handleOpenKKTPModal,
+        },
+        {
+          id: "bobot",
+          label: "Atur Bobot Penilaian",
+          icon: Sliders,
+          badge: `${bobot.bobot_formatif}/${bobot.bobot_sts}/${bobot.bobot_sas}%`,
+          onClick: () => setIsBobotOpen(true),
+        },
+      ],
+    },
+    {
+      title: "📥 Berkas & Impor",
+      items: [
+        {
+          id: "import_excel",
+          label: "Impor Nilai Excel / RDM",
+          icon: Upload,
+          badge: "12 Skenario",
+          badgeColor: "bg-emerald-100 text-emerald-800",
+          onClick: () => setIsImportModalOpen(true),
+        },
+        {
+          id: "history_import",
+          label: "Riwayat & Urungkan Impor",
+          icon: History,
+          onClick: () => setIsHistoryModalOpen(true),
+        },
+        {
+          id: "template_rdm",
+          label: "Unduh Template Excel / RDM",
+          icon: FileSpreadsheet,
+          onClick: () => setIsRdmModalOpen(true),
+        },
+      ],
+    },
+    {
+      title: "👤 Profil & Bantuan",
+      items: [
+        {
+          id: "profil_guru",
+          label: "Profil & Kata Sandi",
+          icon: UserCog,
+          onClick: () => setIsProfileModalOpen(true),
+        },
+        {
+          id: "panduan_guru",
+          label: "Panduan Pengisian Rapor",
+          icon: HelpCircle,
+          onClick: () => setIsWelcomeOpen(true),
+        },
+      ],
+    },
+  ], [selectedKodeMapel, selectedKelas, tipePenilaian, selectedNamaEkskul, bobot]);
+
+  const guruFooterActions = useMemo(() => [
+    ...(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && onSwitchToWali
+      ? [
+          {
+            label: `Ke Tugas Wali (${currentUser.kelas_diampu})`,
+            icon: UserCheck,
+            onClick: onSwitchToWali,
+            variant: "brand" as const,
+          },
+        ]
+      : []),
+    {
+      label: "Keluar / Logout",
+      icon: LogOut,
+      onClick: onLogout,
+      variant: "danger" as const,
+    },
+  ], [currentUser.kelas_diampu, onSwitchToWali, onLogout]);
+
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* Top Banner Info Guru — Modern Clean Style */}
+    <div className="flex w-full min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-4.5rem)]">
+      {/* SIDEBAR RUANG GURU */}
+      <DashboardSidebar
+        roleTitle="RUANG GURU"
+        config={config}
+        currentUser={currentUser}
+        groups={guruSidebarGroups}
+        isMobileOpen={Boolean(isMobileSidebarOpen)}
+        onCloseMobile={onCloseMobileSidebar || (() => {})}
+        footerActions={guruFooterActions}
+        activePeriodLabel={activePeriodLabel}
+      />
+
+      {/* WORKSPACE AREA GURU */}
+      <div className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 space-y-5 overflow-x-hidden">
+        {/* Top Banner Info Guru — Modern Clean Style */}
       <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
           <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
@@ -1262,6 +1435,23 @@ export default function GuruDashboard({
         namaMapel={activeMapelObj?.nama || selectedKodeMapel}
         kelas={selectedKelas}
       />
+
+      {/* MODAL KELOLA KRITERIA KKTP & TUJUAN PEMBELAJARAN (KMA 1503) */}
+      {isKKTPModalOpen && kktpConfig && (
+        <KelolaKKTPModal
+          isOpen={isKKTPModalOpen}
+          onClose={() => setIsKKTPModalOpen(false)}
+          config={kktpConfig}
+          onSave={handleSaveKKTP}
+          onResetDefault={handleResetDefaultKKTP}
+          madrasahId={madrasahId}
+          namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+          kelas={selectedKelas}
+          tahun={tahun}
+          semester={semester}
+        />
+      )}
+      </div>
     </div>
   );
 }

@@ -87,6 +87,7 @@ export default function HomePage() {
   const [isLeggerOpen, setIsLeggerOpen] = useState(false);
   const [isCetakRaporOpen, setIsCetakRaporOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
 
@@ -698,49 +699,11 @@ export default function HomePage() {
           dualRoleMode={dualRoleMode}
           onToggleDualRole={isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" ? mode => setDualRoleMode(mode) : undefined}
           kelasDiampu={currentUser.kelas_diampu}
+          onToggleMobileMenu={() => setIsMobileSidebarOpen(prev => !prev)}
         />
       </div>
 
-      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
-        {/* Breadcrumb Context Navigation */}
-        <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span>{activeCfg.nama_madrasah}</span>
-            <span>&rsaquo;</span>
-            <span className="font-semibold text-slate-800">
-              {currentUser.role === "admin"
-                ? "Portal Administrator"
-                : currentUser.role === "kamad"
-                ? "Dashboard Kepala Madrasah"
-                : dualRoleMode === "guru"
-                ? "Ruang Guru (Penilaian Mapel)"
-                : `Ruang Wali Kelas (${currentUser.kelas_diampu || "Binaan"})`}
-            </span>
-          </div>
-          {isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" && (
-            <div className="flex md:hidden items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setDualRoleMode("guru")}
-                className={`px-2 py-1 text-[11px] font-bold rounded ${
-                  dualRoleMode === "guru" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
-                }`}
-              >
-                Guru
-              </button>
-              <button
-                type="button"
-                onClick={() => setDualRoleMode("wali")}
-                className={`px-2 py-1 text-[11px] font-bold rounded ${
-                  dualRoleMode === "wali" ? "bg-white text-teal-800 shadow-xs" : "text-slate-600"
-                }`}
-              >
-                Wali
-              </button>
-            </div>
-          )}
-        </div>
-
+      <main className="no-print flex-1 w-full flex flex-col">
         {/* 1. VIEW ADMIN / OPERATOR */}
         {currentUser.role === "admin" && (
           <AdminDashboard
@@ -750,6 +713,10 @@ export default function HomePage() {
             allMapel={dropdowns.mapel}
             onConfigUpdated={cfg => setSchoolConfig(cfg)}
             onSwitchMadrasah={handleSwitchMadrasah}
+            isMobileSidebarOpen={isMobileSidebarOpen}
+            onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+            currentUser={currentUser}
           />
         )}
 
@@ -768,30 +735,35 @@ export default function HomePage() {
             onSwitchToWali={isDualRole ? () => setDualRoleMode("wali") : undefined}
             onUserUpdated={u => setCurrentUser(u)}
             onLogout={handleLogout}
+            isMobileSidebarOpen={isMobileSidebarOpen}
+            onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
           />
         )}
 
         {/* 3. VIEW WALI KELAS */}
         {(currentUser.role === "wali_kelas" || (isDualRole && dualRoleMode === "wali")) && currentUser.role !== "admin" && (
-          <WaliDashboard
-            madrasahId={selectedMadrasah}
-            currentUser={currentUser}
-            config={activeCfg}
-            allKelas={dropdowns.kelas}
-            allMapel={dropdowns.mapel}
-            allEkskul={dropdowns.ekskul}
-            tahun={filterTahun}
-            semester={filterSemester}
-            activePeriodLabel={activePeriod?.label}
-            onOpenLegger={k => handleOpenLegger(k)}
-            onOpenCetakRapor={k => handleOpenCetakRapor(k)}
-            onSwitchToGuru={isDualRole ? () => setDualRoleMode("guru") : undefined}
-          />
+          <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+            <WaliDashboard
+              madrasahId={selectedMadrasah}
+              currentUser={currentUser}
+              config={activeCfg}
+              allKelas={dropdowns.kelas}
+              allMapel={dropdowns.mapel}
+              allEkskul={dropdowns.ekskul}
+              tahun={filterTahun}
+              semester={filterSemester}
+              activePeriodLabel={activePeriod?.label}
+              onOpenLegger={k => handleOpenLegger(k)}
+              onOpenCetakRapor={k => handleOpenCetakRapor(k)}
+              onSwitchToGuru={isDualRole ? () => setDualRoleMode("guru") : undefined}
+            />
+          </div>
         )}
 
         {/* 4. VIEW KEPALA MADRASAH (KAMAD) */}
         {currentUser.role === "kamad" && (
-          <div className="space-y-5">
+          <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
             <div className="card-retro-lg bg-retro-cream p-6 border-3 border-retro-border flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="badge-retro bg-brand-500 text-white mb-2">

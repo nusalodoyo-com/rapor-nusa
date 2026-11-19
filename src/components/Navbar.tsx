@@ -12,7 +12,8 @@ import {
   Search,
   Calendar,
   Layers,
-  ChevronDown
+  ChevronDown,
+  Menu
 } from "lucide-react";
 
 interface Props {
@@ -30,6 +31,7 @@ interface Props {
   dualRoleMode?: "guru" | "wali";
   onToggleDualRole?: (mode: "guru" | "wali") => void;
   kelasDiampu?: string;
+  onToggleMobileMenu?: () => void;
 }
 
 export default function Navbar({
@@ -47,6 +49,7 @@ export default function Navbar({
   dualRoleMode,
   onToggleDualRole,
   kelasDiampu,
+  onToggleMobileMenu,
 }: Props) {
   const isMts = currentConfig.id === "mts";
   const logoSrc = isMts ? "/logo-mts.png" : "/logo-ma.png";
@@ -55,7 +58,19 @@ export default function Navbar({
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print shadow-xs">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2">
         {/* Brand & Madrasah Badge */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+        <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+          {/* Hamburger Menu Toggle on Mobile */}
+          {currentUser && onToggleMobileMenu && (
+            <button
+              type="button"
+              onClick={onToggleMobileMenu}
+              className="md:hidden p-1.5 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 shadow-2xs shrink-0"
+              title="Buka Menu Navigasi"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-50 p-1 border border-slate-200 shadow-xs flex items-center justify-center overflow-hidden shrink-0">
             <img src={logoSrc} alt={isMts ? "Logo MTs" : "Logo MA"} className="w-full h-full object-contain" />
           </div>

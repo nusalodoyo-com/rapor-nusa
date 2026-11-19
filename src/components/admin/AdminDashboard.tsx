@@ -48,6 +48,7 @@ import dynamic from "next/dynamic";
 const CetakDataGuruModal = dynamic(() => import("./CetakDataGuruModal"), {
   ssr: false,
 });
+import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
 import { downloadBulkLeggerExcel } from "@/lib/excel/excelHandler";
 import {
   Users,
@@ -103,6 +104,10 @@ interface Props {
   allMapel: { kode: string; nama: string; kelompok?: string; kkm?: number }[];
   onConfigUpdated: (cfg: SchoolConfig) => void;
   onSwitchMadrasah?: (mid?: MadrasahId) => void;
+  isMobileSidebarOpen?: boolean;
+  onCloseMobileSidebar?: () => void;
+  onOpenMobileSidebar?: () => void;
+  currentUser?: User;
 }
 
 export default function AdminDashboard({
@@ -112,6 +117,10 @@ export default function AdminDashboard({
   allMapel,
   onConfigUpdated,
   onSwitchMadrasah,
+  isMobileSidebarOpen,
+  onCloseMobileSidebar,
+  onOpenMobileSidebar,
+  currentUser,
 }: Props) {
   const [activeTab, setActiveTab] = useState<
     "visualisasi" | "guru" | "wali" | "siswa" | "monitoring" | "logs" | "pengaturan" | "integrasi"
@@ -728,9 +737,130 @@ export default function AdminDashboard({
 
   const activePeriodObj = periods.find(p => p.id === activePeriodId);
 
+  // Grouping Hierarki Sidebar Operator/Admin
+  const adminSidebarGroups: SidebarGroup[] = useMemo(() => [
+    {
+      title: "📊 Monitoring & Progres",
+      items: [
+        {
+          id: "visualisasi",
+          label: "Dashboard Nilai",
+          icon: BarChart3,
+          badge: `${matriksOverview?.rata_rata_persen || 0}%`,
+          badgeColor: "bg-emerald-100 text-emerald-800",
+          isActive: activeTab === "visualisasi",
+          onClick: () => setActiveTab("visualisasi"),
+        },
+        {
+          id: "logs",
+          label: "Riwayat & Log Login",
+          icon: Shield,
+          badge: loginLogs.length,
+          isActive: activeTab === "logs",
+          onClick: () => setActiveTab("logs"),
+        },
+      ],
+    },
+    {
+      title: "👥 Data Madrasah",
+      items: [
+        {
+          id: "guru",
+          label: "Guru & Akun",
+          icon: Users,
+          badge: teachers.length,
+          isActive: activeTab === "guru",
+          onClick: () => setActiveTab("guru"),
+        },
+        {
+          id: "wali",
+          label: "Penugasan Wali Kelas",
+          icon: UserCheck,
+          badge: `${homerooms.length}/${sortedKelas.length}`,
+          isActive: activeTab === "wali",
+          onClick: () => setActiveTab("wali"),
+        },
+        {
+          id: "siswa",
+          label: "Database Siswa",
+          icon: GraduationCap,
+          badge: allSiswa.length,
+          isActive: activeTab === "siswa",
+          onClick: () => setActiveTab("siswa"),
+        },
+      ],
+    },
+    {
+      title: "⚙️ Sistem & Integrasi",
+      items: [
+        {
+          id: "pengaturan",
+          label: "Semester & Pengaturan",
+          icon: Settings,
+          isActive: activeTab === "pengaturan",
+          onClick: () => setActiveTab("pengaturan"),
+        },
+        {
+          id: "integrasi",
+          label: "Integrasi SI-NUSA",
+          icon: CloudLightning,
+          badge: syncLogs.length > 0 ? syncLogs.length : undefined,
+          badgeColor: "bg-amber-100 text-amber-800",
+          isActive: activeTab === "integrasi",
+          onClick: () => setActiveTab("integrasi"),
+        },
+      ],
+    },
+  ], [activeTab, matriksOverview, loginLogs.length, teachers.length, homerooms.length, sortedKelas.length, allSiswa.length, syncLogs.length]);
+
+  const adminFooterActions = useMemo(() => [
+    {
+      label: isDownloadingBulk ? "Membuat Excel..." : "Unduh Seluruh Leger",
+      icon: FileSpreadsheet,
+      onClick: handleDownloadBulkLegger,
+      variant: "brand" as const,
+    },
+    {
+      label: "Cetak Data Akun Guru",
+      icon: Printer,
+      onClick: () => setIsCetakGuruModalOpen(true),
+      variant: "default" as const,
+    },
+    ...(onSwitchMadrasah
+      ? [
+          {
+            label: `Beralih ke ${madrasahId === "mts" ? "MA" : "MTs"}`,
+            icon: ArrowLeftRight,
+            onClick: () => onSwitchMadrasah(madrasahId === "mts" ? "ma" : "mts"),
+            variant: "warning" as const,
+          },
+        ]
+      : []),
+  ], [isDownloadingBulk, handleDownloadBulkLegger, onSwitchMadrasah, madrasahId]);
+
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* Alert Notifikasi */}
+    <div className="flex w-full min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-4.5rem)]">
+      {/* SIDEBAR OPERATOR MADRASAH */}
+      <DashboardSidebar
+        roleTitle="OPERATOR MADRASAH"
+        config={config}
+        currentUser={currentUser || {
+          id: "admin",
+          madrasah_id: madrasahId,
+          nama_user: "Operator Madrasah",
+          username: "admin",
+          role: "admin",
+        }}
+        groups={adminSidebarGroups}
+        isMobileOpen={Boolean(isMobileSidebarOpen)}
+        onCloseMobile={onCloseMobileSidebar || (() => {})}
+        footerActions={adminFooterActions}
+        activePeriodLabel={activePeriodObj?.label}
+      />
+
+      {/* WORKSPACE AREA ADMIN */}
+      <div className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 space-y-5 overflow-x-hidden">
+        {/* Alert Notifikasi */}
       {message && (
         <div
           className={`p-3.5 rounded-xl border-2 border-retro-border text-xs font-black shadow-retro-sm flex items-center justify-between ${
@@ -843,96 +973,30 @@ export default function AdminDashboard({
         </div>
       </div>
 
-      {/* Nav Tabs Bold Retro (Responsive Horizontal Scroll on Mobile/Tablet) */}
-      <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 bg-retro-cream p-2 rounded-xl border-2 border-retro-border shadow-retro-sm overflow-x-auto scrollbar-thin">
-        <button
-          onClick={() => setActiveTab("visualisasi")}
-          className={
-            activeTab === "visualisasi"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <BarChart3 className="w-3.5 h-3.5" />
-          <span>1. Dashboard Nilai ({matriksOverview?.rata_rata_persen || 0}%)</span>
-        </button>
+      {/* Status Bagian Aktif (Terkoneksi dengan Sidebar) */}
+      <div className="flex items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500 font-bold hidden xs:inline">Bagian Aktif:</span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs">
+            {activeTab === "visualisasi" && <><BarChart3 className="w-3.5 h-3.5 text-emerald-600" /> 1. Dashboard Nilai ({matriksOverview?.rata_rata_persen || 0}%)</>}
+            {activeTab === "guru" && <><Users className="w-3.5 h-3.5 text-emerald-600" /> 2. Guru & Akun ({teachers.length})</>}
+            {activeTab === "wali" && <><UserCheck className="w-3.5 h-3.5 text-emerald-600" /> 3. Wali Kelas ({homerooms.length}/{sortedKelas.length})</>}
+            {activeTab === "siswa" && <><GraduationCap className="w-3.5 h-3.5 text-emerald-600" /> 4. Database Siswa ({allSiswa.length})</>}
+            {activeTab === "logs" && <><Shield className="w-3.5 h-3.5 text-emerald-600" /> 5. Riwayat Login ({loginLogs.length})</>}
+            {activeTab === "pengaturan" && <><Settings className="w-3.5 h-3.5 text-emerald-600" /> 6. Semester & Pengaturan</>}
+            {activeTab === "integrasi" && <><CloudLightning className="w-3.5 h-3.5 text-amber-500" /> 7. Integrasi SI-NUSA</>}
+          </span>
+        </div>
 
-        <button
-          onClick={() => setActiveTab("guru")}
-          className={
-            activeTab === "guru"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>2. Guru & Akun ({teachers.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("wali")}
-          className={
-            activeTab === "wali"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <UserCheck className="w-3.5 h-3.5" />
-          <span>3. Wali Kelas ({homerooms.length}/{sortedKelas.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("siswa")}
-          className={
-            activeTab === "siswa"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <GraduationCap className="w-3.5 h-3.5" />
-          <span>4. Database Siswa ({allSiswa.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("logs")}
-          className={
-            activeTab === "logs"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Shield className="w-3.5 h-3.5" />
-          <span>5. Riwayat Login ({loginLogs.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("pengaturan")}
-          className={
-            activeTab === "pengaturan"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>6. Semester & Pengaturan</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("integrasi")}
-          className={
-            activeTab === "integrasi"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <CloudLightning className="w-3.5 h-3.5 text-amber-400" />
-          <span>7. Integrasi SI-NUSA</span>
-          {syncLogs.length > 0 && (
-            <span className="badge-retro bg-retro-yellow text-retro-black text-[9px] px-1.5 py-0 font-black">
-              {syncLogs.length}
-            </span>
-          )}
-        </button>
+        {onOpenMobileSidebar && (
+          <button
+            type="button"
+            onClick={onOpenMobileSidebar}
+            className="md:hidden text-xs text-emerald-700 font-bold hover:bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200 transition flex items-center gap-1.5"
+          >
+            <span>☰ Menu Sidebar</span>
+          </button>
+        )}
       </div>
 
       {/* ================= TAB 1: VISUALISASI DATA PENILAIAN ================= */}
@@ -3127,6 +3191,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`}
         tahun={activePeriodObj?.tahun || "2026/2027"}
         semester={activePeriodObj?.semester || "1"}
       />
+      </div>
     </div>
   );
 }
