@@ -957,8 +957,17 @@ export function compareRombel(a: string, b: string): number {
   return pa.suffix.localeCompare(pb.suffix, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+export function normalizeKelasName(k: string): string {
+  let clean = (k || "").trim().toUpperCase();
+  clean = clean.replace(/^10[.\-_]?([A-Z0-9]+)$/, "X-$1");
+  clean = clean.replace(/^11[.\-_]?([A-Z0-9]+)$/, "XI-$1");
+  clean = clean.replace(/^12[.\-_]?([A-Z0-9]+)$/, "XII-$1");
+  return clean;
+}
+
 export function sortRombelList(classes: string[]): string[] {
-  return [...classes].sort(compareRombel);
+  const normalized = classes.map(c => normalizeKelasName(c));
+  return Array.from(new Set(normalized)).sort(compareRombel);
 }
 
 export function getDropdownOptions(madrasahId: MadrasahId) {
@@ -972,7 +981,7 @@ export function getDropdownOptions(madrasahId: MadrasahId) {
   const mapel = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
   const ekskul = getLocalData<Ekskul[]>(keys.EKSKUL, defEkskul);
 
-  const rawList = Array.from(new Set(siswa.map(s => s.kelas.trim().toUpperCase())));
+  const rawList = Array.from(new Set(siswa.map(s => normalizeKelasName(s.kelas))));
   const kelasList = sortRombelList(rawList.length > 0 ? rawList : defClasses);
 
   return {
@@ -985,7 +994,11 @@ export function getDropdownOptions(madrasahId: MadrasahId) {
 export function getAllSiswa(madrasahId: MadrasahId): Siswa[] {
   const keys = getStorageKeys(madrasahId);
   const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  return getLocalData<Siswa[]>(keys.SISWA, defSiswa);
+  const list = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
+  return list.map(s => ({
+    ...s,
+    kelas: normalizeKelasName(s.kelas),
+  }));
 }
 
 export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {
@@ -1002,11 +1015,9 @@ export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {
 }
 
 export function getSiswaByKelas(madrasahId: MadrasahId, kelas: string): Siswa[] {
-  const target = kelas.trim().toUpperCase();
-  const keys = getStorageKeys(madrasahId);
-  const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  const siswa = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
-  return siswa.filter(s => s.kelas.trim().toUpperCase() === target);
+  const target = normalizeKelasName(kelas);
+  const list = getAllSiswa(madrasahId);
+  return list.filter(s => normalizeKelasName(s.kelas) === target);
 }
 
 // =====================================================================
