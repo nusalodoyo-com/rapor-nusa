@@ -39,6 +39,7 @@ import {
   Save,
   HelpCircle,
   Info,
+  GraduationCap,
 } from "lucide-react";
 import HelpTooltip from "@/components/ui/HelpTooltip";
 
@@ -198,8 +199,9 @@ export default function WaliDashboard({
                   ))}
                 </select>
               </div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
-                📅 {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
+                <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}</span>
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
@@ -216,10 +218,11 @@ export default function WaliDashboard({
           {onSwitchToGuru && (
             <button
               onClick={onSwitchToGuru}
-              className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 shadow-2xs transition"
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 shadow-2xs transition"
               title="Kembali ke Ruang Guru Mapel"
             >
-              <span>👨‍🏫 Buka Ruang Guru (Nilai Mapel)</span>
+              <GraduationCap className="w-4 h-4 text-emerald-700" />
+              <span>Buka Ruang Guru</span>
             </button>
           )}
 

@@ -235,6 +235,8 @@ export default function NilaiMapelTable({
 
   // Mode Tampilan: 'lengkap' (Semua H1-H4, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
   const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
+  // Toggle Kolom Isian Self Report Harian (agar tabel tetap ramping saat entri angka)
+  const [showSelfReport, setShowSelfReport] = useState(false);
 
   // Status Penyimpanan: 'saved' | 'saving' | 'unsaved' | 'offline'
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "offline">("saved");
@@ -809,6 +811,24 @@ export default function NilaiMapelTable({
               </span>
             </button>
           )}
+
+          {/* Sakelar Tampilan Kolom Self Report */}
+          {viewMode === "lengkap" && (
+            <button
+              type="button"
+              onClick={() => setShowSelfReport(prev => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs ${
+                showSelfReport
+                  ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+              title="Tampilkan atau sembunyikan kolom catatan mandiri (Self Report) pada nilai harian"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="hidden sm:inline">Self Report:</span>
+              <span>{showSelfReport ? "Tampil" : "Ringkas"}</span>
+            </button>
+          )}
         </div>
 
         {/* Sisi Tengah/Kanan: Progres Pengisian & Lompat ke Siswa Belum Diisi */}
@@ -1052,15 +1072,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h1", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h1", "up")}
                         />
-                        <input
-                          type="text"
-                          disabled={readOnly}
-                          placeholder="Self report..."
-                          value={item.self_report_1 || ""}
-                          onChange={e => handleRowChange(item.nis, "self_report_1", e.target.value)}
-                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
-                          title="Self Report / Catatan proses tugas harian 1"
-                        />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_1 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_1", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 1"
+                          />
+                        ) : item.self_report_1 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_1}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_1}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Speaking / H2 */}
@@ -1074,15 +1104,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h2", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h2", "up")}
                         />
-                        <input
-                          type="text"
-                          disabled={readOnly}
-                          placeholder="Self report..."
-                          value={item.self_report_2 || ""}
-                          onChange={e => handleRowChange(item.nis, "self_report_2", e.target.value)}
-                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
-                          title="Self Report / Catatan proses tugas harian 2"
-                        />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_2 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_2", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 2"
+                          />
+                        ) : item.self_report_2 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_2}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_2}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Listening / H3 */}
@@ -1096,15 +1136,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h3", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h3", "up")}
                         />
-                        <input
-                          type="text"
-                          disabled={readOnly}
-                          placeholder="Self report..."
-                          value={item.self_report_3 || ""}
-                          onChange={e => handleRowChange(item.nis, "self_report_3", e.target.value)}
-                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
-                          title="Self Report / Catatan proses tugas harian 3"
-                        />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_3 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_3", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 3"
+                          />
+                        ) : item.self_report_3 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_3}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_3}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Writing / H4 */}
@@ -1118,15 +1168,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h4", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h4", "up")}
                         />
-                        <input
-                          type="text"
-                          disabled={readOnly}
-                          placeholder="Self report..."
-                          value={item.self_report_4 || ""}
-                          onChange={e => handleRowChange(item.nis, "self_report_4", e.target.value)}
-                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
-                          title="Self Report / Catatan proses tugas harian 4"
-                        />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_4 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_4", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 4"
+                          />
+                        ) : item.self_report_4 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_4}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_4}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* STS */}
@@ -1160,7 +1220,7 @@ export default function NilaiMapelTable({
                   )}
 
                   {/* Nilai Akhir NA */}
-                  <td className="py-2 px-1 text-center font-bold">
+                  <td className="py-2 px-2 text-center font-bold bg-emerald-50/40 border-l border-r border-emerald-100">
                     {viewMode === "ringkas" ? (
                       <DebouncedScoreInput
                         inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}

@@ -697,7 +697,7 @@ export default function GuruDashboard({
   // Grouping Hierarki Sidebar Ruang Guru
   const guruSidebarGroups: SidebarGroup[] = useMemo(() => [
     {
-      title: "📝 Penilaian Siswa",
+      title: "Penilaian Siswa",
       items: [
         {
           id: "mapel",
@@ -720,7 +720,7 @@ export default function GuruDashboard({
       ],
     },
     {
-      title: "🎯 Target & Kriteria",
+      title: "Target & Kriteria",
       items: [
         {
           id: "kktp",
@@ -740,13 +740,13 @@ export default function GuruDashboard({
       ],
     },
     {
-      title: "📥 Berkas & Impor",
+      title: "Berkas & Impor",
       items: [
         {
           id: "import_excel",
           label: "Impor Nilai Excel / RDM",
           icon: Upload,
-          badge: "12 Skenario",
+          badge: "Otomatis",
           badgeColor: "bg-emerald-100 text-emerald-800",
           onClick: () => setIsImportModalOpen(true),
         },
@@ -765,7 +765,7 @@ export default function GuruDashboard({
       ],
     },
     {
-      title: "👤 Profil & Bantuan",
+      title: "Profil & Bantuan",
       items: [
         {
           id: "profil_guru",
@@ -864,7 +864,7 @@ export default function GuruDashboard({
             title="Panduan Petunjuk Penggunaan Aplikasi Step-by-Step"
           >
             <HelpCircle className="w-4 h-4 text-amber-700" />
-            <span>📘 Panduan Penggunaan</span>
+            <span>Panduan Penggunaan</span>
           </button>
 
           <button
@@ -874,17 +874,17 @@ export default function GuruDashboard({
             title="Ubah Biodata & Kata Sandi Guru"
           >
             <UserCog className="w-4 h-4 text-slate-600" />
-            <span>Profil & Sandi</span>
+            <span>Profil &amp; Sandi</span>
           </button>
 
           {onSwitchToWali && (
             <button
               onClick={onSwitchToWali}
-              className="btn-secondary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
+              className="btn-secondary px-3.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
               title="Pindah ke Halaman Pengelolaan Wali Kelas"
             >
               <UserCheck className="w-4 h-4 text-teal-700" />
-              <span>📋 Buka Ruang Wali Kelas</span>
+              <span>Buka Ruang Wali Kelas</span>
             </button>
           )}
         </div>
@@ -1068,7 +1068,7 @@ export default function GuruDashboard({
               {/* Selector Rombongan Belajar (Kelas) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-800 uppercase">
+                  <label className="text-xs font-semibold text-slate-700">
                     1. Rombel (Kelas):
                   </label>
                   <HelpTooltip
@@ -1092,8 +1092,8 @@ export default function GuruDashboard({
               {/* Selector Mata Pelajaran (KMA 1503) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-800 uppercase">
-                    2. Mata Pelajaran (KMA 1503):
+                  <label className="text-xs font-semibold text-slate-700">
+                    2. Mata Pelajaran:
                   </label>
                   <HelpTooltip
                     title="Mata Pelajaran KMA 1503"
@@ -1115,8 +1115,8 @@ export default function GuruDashboard({
 
               {/* Semester & Tahun Ajaran */}
               <div>
-                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
-                  Semester & Tahun:
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Semester &amp; Tahun:
                 </label>
                 <div className="flex items-center text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 shadow-sm">
                   <Calendar className="w-4 h-4 mr-1.5 text-emerald-600 shrink-0" />
@@ -1129,7 +1129,7 @@ export default function GuruDashboard({
               {/* Tombol Atur Bobot Penilaian */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-800 uppercase">
+                  <label className="text-xs font-semibold text-slate-700">
                     Bobot Penilaian:
                   </label>
                   <HelpTooltip

@@ -740,7 +740,7 @@ export default function AdminDashboard({
   // Grouping Hierarki Sidebar Operator/Admin
   const adminSidebarGroups: SidebarGroup[] = useMemo(() => [
     {
-      title: "📊 Monitoring & Progres",
+      title: "Monitoring & Progres",
       items: [
         {
           id: "visualisasi",
@@ -762,7 +762,7 @@ export default function AdminDashboard({
       ],
     },
     {
-      title: "👥 Data Madrasah",
+      title: "Data Madrasah",
       items: [
         {
           id: "guru",
@@ -791,7 +791,7 @@ export default function AdminDashboard({
       ],
     },
     {
-      title: "⚙️ Sistem & Integrasi",
+      title: "Sistem & Integrasi",
       items: [
         {
           id: "pengaturan",

@@ -13,7 +13,9 @@ import {
   Calendar,
   Layers,
   ChevronDown,
-  Menu
+  Menu,
+  GraduationCap,
+  Users,
 } from "lucide-react";
 
 interface Props {
@@ -96,24 +98,26 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => onToggleDualRole("guru")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
                   dualRoleMode === "guru"
-                    ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
+                    ? "bg-white text-emerald-800 shadow-xs border border-slate-200"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>👨‍🏫 Ruang Guru (Nilai Mapel)</span>
+                <GraduationCap className="w-4 h-4 text-emerald-700" />
+                <span>Nilai Mapel</span>
               </button>
               <button
                 type="button"
                 onClick={() => onToggleDualRole("wali")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
                   dualRoleMode === "wali"
-                    ? "bg-white text-teal-800 shadow-sm border border-slate-200"
+                    ? "bg-white text-teal-800 shadow-xs border border-slate-200"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>📋 Ruang Wali ({kelasDiampu || "Binaan"})</span>
+                <Users className="w-4 h-4 text-teal-700" />
+                <span>Kelas Binaan {kelasDiampu ? `(${kelasDiampu})` : ""}</span>
               </button>
             </div>
 
@@ -122,14 +126,24 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => onToggleDualRole(dualRoleMode === "guru" ? "wali" : "guru")}
-                className={`px-2 py-1 rounded text-[11px] font-bold flex items-center gap-1 transition ${
+                className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1.5 transition ${
                   dualRoleMode === "wali"
                     ? "bg-teal-700 text-white shadow-2xs"
                     : "bg-emerald-700 text-white shadow-2xs"
                 }`}
-                title="Sentuh untuk ganti ke Ruang Guru / Wali"
+                title="Ganti antara Nilai Mapel dan Kelas Binaan"
               >
-                <span>{dualRoleMode === "guru" ? "👨‍🏫 Mode: Guru" : "📋 Mode: Wali"}</span>
+                {dualRoleMode === "guru" ? (
+                  <>
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>Nilai Mapel</span>
+                  </>
+                ) : (
+                  <>
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Kelas Binaan</span>
+                  </>
+                )}
               </button>
             </div>
           </>

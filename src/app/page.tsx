@@ -44,6 +44,8 @@ import {
   Loader2,
   Eye,
   EyeOff,
+  BarChart3,
+  Printer,
 } from "lucide-react";
 
 export default function HomePage() {
@@ -248,12 +250,12 @@ export default function HomePage() {
     setIsCetakRaporOpen(true);
   };
 
-  // ================= VIEW 0: RETRO LOADING SCREEN =================
+  // ================= VIEW 0: LOADING SCREEN =================
   if (isLoadingApp) {
     return (
-      <main className="min-h-screen bg-[#07130a] retro-dark-grid flex flex-col items-center justify-center p-4">
-        <div className="card-retro bg-white p-6 sm:p-8 max-w-sm w-full text-center space-y-4 border-3 border-retro-border shadow-[8px_8px_0px_0px_#00ab00] animate-pulse">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#06330b] p-2.5 border-2 border-retro-border shadow-retro-sm flex items-center justify-center">
+      <main className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
+        <div className="bg-white p-6 sm:p-8 max-w-sm w-full text-center space-y-4 rounded-2xl border border-slate-200 shadow-xl">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-50 p-2.5 border border-emerald-100 shadow-xs flex items-center justify-center">
             <img
               src="/logo.png"
               alt="Logo Nusa Lodoyo"
@@ -262,35 +264,34 @@ export default function HomePage() {
             />
           </div>
           <div>
-            <span className="badge-retro bg-retro-yellow text-retro-black text-[10px] mb-2 font-black uppercase">
-              MEMUAT SISTEM...
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 mb-2">
+              Memuat Sistem...
             </span>
-            <h2 className="text-sm sm:text-base font-black text-retro-black uppercase tracking-tight">
-              PORTAL RAPOR INTERNAL NUSALODOYO
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+              Rapor Digital Madrasah
             </h2>
-            <p className="text-xs text-slate-500 font-bold mt-1">
+            <p className="text-xs text-slate-500 font-medium mt-1">
               Menyiapkan basis data MTs &amp; MA...
             </p>
           </div>
-          <div className="w-full bg-slate-100 h-2.5 rounded-full border-2 border-retro-border overflow-hidden">
-            <div className="bg-brand-500 h-full w-2/3 animate-pulse" />
+          <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+            <div className="bg-emerald-600 h-full w-2/3 animate-pulse rounded-full" />
           </div>
         </div>
       </main>
     );
   }
 
-  // ================= VIEW 1: PILIHAN MADRASAH (BOLD RETRO-MODERNISM) =================
+  // ================= VIEW 1: PILIHAN MADRASAH (MODERN CLEAN MADRASAH) =================
   if (!selectedMadrasah) {
     return (
-      <main className="min-h-screen bg-[#07130a] retro-dark-grid flex flex-col justify-between p-4 sm:p-8 text-white relative">
+      <main className="min-h-screen bg-gradient-to-b from-slate-900 via-slate-900 to-emerald-950 flex flex-col justify-between p-4 sm:p-8 text-white relative">
         <div className="max-w-4xl w-full mx-auto my-auto py-6 sm:py-10 relative z-10">
           {/* Hero Header with Logo Utama */}
           <div className="text-center space-y-4 mb-8 sm:mb-12">
-            {/* Logo Utama Tersemat */}
             <div className="flex flex-col items-center justify-center">
-              <div className="relative mb-4 group cursor-pointer">
-                <div className="w-24 h-24 sm:w-32 sm:h-32 bg-white rounded-2xl p-2.5 sm:p-3 border-3 border-retro-black shadow-[6px_6px_0px_0px_#00ab00] group-hover:shadow-[8px_8px_0px_0px_#ffc83b] group-hover:-translate-y-1 transition-all duration-200 flex items-center justify-center">
+              <div className="relative mb-3 group">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 bg-white rounded-2xl p-2.5 sm:p-3 border border-slate-200/20 shadow-lg flex items-center justify-center">
                   <img
                     src="/logo.png"
                     alt="Logo Utama Rapor Digital Madrasah"
@@ -299,21 +300,21 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg border-2 border-retro-border bg-retro-yellow text-retro-black font-black text-[11px] sm:text-xs uppercase tracking-wider shadow-retro-sm">
-                <Sparkles className="w-4 h-4 text-retro-black" />
-                <span>STANDAR KMA NOMOR 1503 TAHUN 2025</span>
+              <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full border border-emerald-500/30 bg-emerald-950/60 text-emerald-300 font-semibold text-xs shadow-xs">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Kurikulum Madrasah &bull; KMA 1503 Tahun 2025</span>
               </div>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight uppercase text-white drop-shadow-[2px_2px_0px_#00ab00]">
-              PORTAL RAPOR INTERNAL NUSALODOYO
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Rapor Digital Madrasah
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed px-2 font-medium">
-              Sistem Penilaian &amp; Rapor Internal Terpadu KMA 1503 Tahun 2025 • MTs Ma&apos;arif NU 2 Sutojayan &amp; MA Ma&apos;arif Nurus Salam.
+            <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed px-2 font-normal">
+              Sistem Penilaian Terpadu MTs Ma&apos;arif NU 2 Sutojayan &amp; MA Ma&apos;arif Nurus Salam Lodoyo.
             </p>
 
-            {/* Tombol Khusus Login Admin Utama (Super Admin) */}
-            <div className="pt-2 sm:pt-4 flex flex-col items-center justify-center">
+            {/* Tombol Masuk Admin Utama (Super Admin) */}
+            <div className="pt-2 flex flex-col items-center justify-center">
               <button
                 type="button"
                 onClick={() => {
@@ -321,58 +322,55 @@ export default function HomePage() {
                   setSuperAdminPassword("");
                   setIsSuperAdminModalOpen(true);
                 }}
-                className="btn-retro bg-gradient-to-r from-retro-yellow via-amber-300 to-retro-yellow hover:from-amber-400 hover:to-amber-300 text-retro-black font-black text-xs sm:text-sm px-6 sm:px-8 py-3.5 rounded-2xl border-3 border-retro-border shadow-[4px_4px_0px_0px_#ffffff] hover:shadow-[6px_6px_0px_0px_#00ab00] hover:-translate-y-0.5 active:translate-x-0.5 transition-all flex items-center justify-center gap-2.5 uppercase tracking-wider group"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-white border border-slate-700 shadow-md hover:border-slate-600 transition text-xs font-semibold group cursor-pointer"
               >
-                <Crown className="w-5 h-5 text-retro-black group-hover:scale-110 transition-transform flex-shrink-0" />
-                <span>LOGIN ADMIN UTAMA (SUPER ADMIN)</span>
-                <ArrowRight className="w-4 h-4 text-retro-black group-hover:translate-x-1 transition-transform flex-shrink-0" />
+                <Crown className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+                <span>Masuk sebagai Admin Utama</span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
               </button>
-              <p className="text-[11px] text-emerald-200/90 font-bold mt-2 text-center">
-                Akses Terpadu Seluruh Data MTs Ma&apos;arif NU 2 &amp; MA Ma&apos;arif Nurus Salam
-              </p>
             </div>
           </div>
 
-          {/* Kartu Pilihan Dua Madrasah (Chunky Retro Brutalist Cards) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 max-w-3xl mx-auto">
+          {/* Kartu Pilihan Dua Madrasah */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6 max-w-3xl mx-auto">
             {/* KARTU 1: MTs Ma'arif NU 2 Sutojayan */}
             <div
               onClick={() => handleSelectMadrasah("mts")}
-              className="bg-retro-cream text-retro-black border-3 border-retro-border rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-retro-lg hover:shadow-retro-xl hover:-translate-x-1 hover:-translate-y-1 flex flex-col justify-between group relative"
+              className="bg-white text-slate-800 border border-slate-200 rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-sm hover:shadow-xl hover:border-emerald-500 hover:-translate-y-1 flex flex-col justify-between group relative"
             >
-              <div className="absolute top-3 right-3">
-                <span className="badge-retro bg-brand-500 text-white">
+              <div className="absolute top-4 right-4">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   35 Rombel
                 </span>
               </div>
 
               <div>
-                <div className="w-14 h-14 rounded-xl bg-white p-1.5 border-2 border-retro-border shadow-retro-sm mb-4 group-hover:rotate-3 transition duration-200">
+                <div className="w-14 h-14 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-xs mb-4 flex items-center justify-center group-hover:scale-105 transition duration-200">
                   <img src="/logo-mts.png" alt="Logo MTs Ma'arif NU 2 Sutojayan" className="w-full h-full object-contain" />
                 </div>
                 
-                <span className="badge-retro bg-retro-yellow text-retro-black mb-2">
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 mb-2">
                   Jenjang MTs
                 </span>
                 
-                <h3 className="text-lg sm:text-xl font-black text-retro-black uppercase leading-tight mt-1">
-                  MTs MA&apos;ARIF NU 2 SUTOJAYAN
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                  MTs Ma&apos;arif NU 2 Sutojayan
                 </h3>
-                <p className="text-xs text-slate-600 font-bold mt-1">
-                  LP Ma&apos;arif NU Kabupaten Blitar • nusalodoyo.com
+                <p className="text-xs text-slate-500 font-medium mt-1">
+                  LP Ma&apos;arif NU Kabupaten Blitar &bull; nusalodoyo.com
                 </p>
 
-                <div className="mt-5 pt-4 border-t-2 border-dashed border-slate-300 space-y-1.5 text-xs text-slate-700 font-semibold">
-                  <p>• <strong>Peserta Didik:</strong> 1.280 Siswa Aktif (35 Rombel)</p>
-                  <p>• <strong>NSM / NPSN:</strong> 121235050045 / 20584989</p>
-                  <p>• <strong>Akreditasi:</strong> A (Unggul)</p>
-                  <p>• <strong>Kepala Madrasah:</strong> Ahmad Ulil Amin, Lc., M.S.I.</p>
+                <div className="mt-5 pt-4 border-t border-slate-100 space-y-1.5 text-xs text-slate-600 font-medium">
+                  <p>&bull; <strong>Peserta Didik:</strong> 1.280 Siswa Aktif (35 Rombel)</p>
+                  <p>&bull; <strong>NSM / NPSN:</strong> 121235050045 / 20584989</p>
+                  <p>&bull; <strong>Akreditasi:</strong> A (Unggul)</p>
+                  <p>&bull; <strong>Kepala Madrasah:</strong> Ahmad Ulil Amin, Lc., M.S.I.</p>
                 </div>
               </div>
 
-              <div className="mt-6 pt-4 border-t-2 border-retro-border flex items-center justify-between text-xs font-black uppercase text-brand-700 group-hover:text-retro-black">
+              <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-emerald-700 group-hover:text-emerald-800">
                 <span>Buka Rapor MTs</span>
-                <span className="w-8 h-8 rounded-lg bg-brand-500 text-white border-2 border-retro-border shadow-retro-sm flex items-center justify-center group-hover:translate-x-1 transition">
+                <span className="w-8 h-8 rounded-lg bg-emerald-50 group-hover:bg-emerald-600 group-hover:text-white text-emerald-700 border border-emerald-200 flex items-center justify-center transition">
                   <ArrowRight className="w-4 h-4" />
                 </span>
               </div>
@@ -381,41 +379,41 @@ export default function HomePage() {
             {/* KARTU 2: MA Ma'arif Nurus Salam */}
             <div
               onClick={() => handleSelectMadrasah("ma")}
-              className="bg-retro-cream text-retro-black border-3 border-retro-border rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-retro-lg hover:shadow-retro-xl hover:-translate-x-1 hover:-translate-y-1 flex flex-col justify-between group relative"
+              className="bg-white text-slate-800 border border-slate-200 rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-sm hover:shadow-xl hover:border-emerald-500 hover:-translate-y-1 flex flex-col justify-between group relative"
             >
-              <div className="absolute top-3 right-3">
-                <span className="badge-retro bg-retro-blue text-white">
+              <div className="absolute top-4 right-4">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800 border border-teal-200">
                   Kelas X, XI, XII
                 </span>
               </div>
 
               <div>
-                <div className="w-14 h-14 rounded-xl bg-white p-1.5 border-2 border-retro-border shadow-retro-sm mb-4 group-hover:rotate-3 transition duration-200">
+                <div className="w-14 h-14 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-xs mb-4 flex items-center justify-center group-hover:scale-105 transition duration-200">
                   <img src="/logo-ma.png" alt="Logo MA Ma'arif Nurus Salam" className="w-full h-full object-contain" />
                 </div>
                 
-                <span className="badge-retro bg-retro-yellow text-retro-black mb-2">
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 mb-2">
                   Jenjang MA
                 </span>
                 
-                <h3 className="text-lg sm:text-xl font-black text-retro-black uppercase leading-tight mt-1">
-                  MA MA&apos;ARIF NURUS SALAM
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                  MA Ma&apos;arif Nurus Salam
                 </h3>
-                <p className="text-xs text-slate-600 font-bold mt-1">
-                  Pondok Pesantren Nurus Salam Lodoyo • nusalodoyo.com
+                <p className="text-xs text-slate-500 font-medium mt-1">
+                  Pondok Pesantren Nurus Salam Lodoyo &bull; nusalodoyo.com
                 </p>
 
-                <div className="mt-5 pt-4 border-t-2 border-dashed border-slate-300 space-y-1.5 text-xs text-slate-700 font-semibold">
-                  <p>• <strong>Peminatan:</strong> IPA, IPS, Keagamaan</p>
-                  <p>• <strong>NSM / NPSN:</strong> 131235050062 / 75727401</p>
-                  <p>• <strong>Status:</strong> Terdaftar Kemenag</p>
-                  <p>• <strong>Kepala Madrasah:</strong> M. Zen Pamuji, S.Pd.</p>
+                <div className="mt-5 pt-4 border-t border-slate-100 space-y-1.5 text-xs text-slate-600 font-medium">
+                  <p>&bull; <strong>Peminatan:</strong> IPA, IPS, Keagamaan</p>
+                  <p>&bull; <strong>NSM / NPSN:</strong> 131235050062 / 75727401</p>
+                  <p>&bull; <strong>Status:</strong> Terdaftar Kemenag</p>
+                  <p>&bull; <strong>Kepala Madrasah:</strong> M. Zen Pamuji, S.Pd.</p>
                 </div>
               </div>
 
-              <div className="mt-6 pt-4 border-t-2 border-retro-border flex items-center justify-between text-xs font-black uppercase text-brand-700 group-hover:text-retro-black">
+              <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-emerald-700 group-hover:text-emerald-800">
                 <span>Buka Rapor MA</span>
-                <span className="w-8 h-8 rounded-lg bg-brand-500 text-white border-2 border-retro-border shadow-retro-sm flex items-center justify-center group-hover:translate-x-1 transition">
+                <span className="w-8 h-8 rounded-lg bg-emerald-50 group-hover:bg-emerald-600 group-hover:text-white text-emerald-700 border border-emerald-200 flex items-center justify-center transition">
                   <ArrowRight className="w-4 h-4" />
                 </span>
               </div>
@@ -425,48 +423,48 @@ export default function HomePage() {
 
         {/* Modal Khusus Login Admin Utama (Super Admin) */}
         {isSuperAdminModalOpen && (
-          <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
-            <div className="bg-white rounded-2xl border-3 border-retro-border shadow-retro-xl max-w-md w-full overflow-hidden my-auto text-retro-black">
+          <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden my-auto text-slate-800">
               {/* Header Box */}
-              <div className="p-5 text-center text-white relative bg-[#06330b] border-b-3 border-retro-border">
+              <div className="p-6 text-center text-white relative bg-slate-900 border-b border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsSuperAdminModalOpen(false)}
-                  className="absolute top-4 right-4 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition border border-white/20"
+                  className="absolute top-4 right-4 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
                   title="Tutup Modal"
                 >
                   <X className="w-4 h-4" />
                 </button>
 
-                <div className="w-14 h-14 rounded-2xl bg-retro-yellow text-retro-black p-2 mx-auto mb-3 border-2 border-retro-border shadow-retro-sm flex items-center justify-center">
-                  <Crown className="w-8 h-8 fill-retro-black" />
+                <div className="w-12 h-12 rounded-xl bg-amber-400 text-slate-900 p-2 mx-auto mb-2.5 flex items-center justify-center shadow-sm">
+                  <Crown className="w-6 h-6" />
                 </div>
 
-                <span className="badge-retro bg-retro-yellow text-retro-black text-[10px] font-black uppercase mb-1">
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30 uppercase mb-1">
                   Kredensial Super Admin
                 </span>
 
-                <h3 className="text-base sm:text-lg font-black uppercase tracking-tight text-white mt-1">
-                  LOGIN ADMIN UTAMA
+                <h3 className="text-base font-bold text-white mt-1">
+                  Masuk sebagai Admin Utama
                 </h3>
-                <p className="text-[11px] text-emerald-200 font-bold">
-                  Akses Terpadu MTs Ma&apos;arif NU 2 &amp; MA Ma&apos;arif Nurus Salam
+                <p className="text-xs text-slate-400 font-normal">
+                  Akses terpadu MTs Ma&apos;arif NU 2 &amp; MA Ma&apos;arif Nurus Salam
                 </p>
               </div>
 
               {/* Form Box */}
-              <div className="p-5 sm:p-6 space-y-4 bg-retro-cream">
+              <div className="p-6 space-y-4 bg-white">
                 {superAdminError && (
-                  <div className="p-3 rounded-xl bg-red-100 border-2 border-red-600 text-red-900 text-xs font-black shadow-retro-sm flex items-start gap-2">
-                    <span>⚠️</span>
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-semibold flex items-start gap-2">
+                    <span className="text-red-600">⚠️</span>
                     <span>{superAdminError}</span>
                   </div>
                 )}
 
                 <form onSubmit={handleSuperAdminLogin} className="space-y-3.5">
                   <div>
-                    <label className="text-xs font-black text-retro-black uppercase block mb-1">
-                      Username Admin Utama:
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Username:
                     </label>
                     <input
                       type="text"
@@ -474,12 +472,12 @@ export default function HomePage() {
                       placeholder="Username admin"
                       value={superAdminUsername}
                       onChange={e => setSuperAdminUsername(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg border-2 border-retro-border bg-white text-xs font-mono font-bold text-retro-black shadow-retro-sm focus:outline-none focus:border-brand-500"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                     />
                   </div>
 
                   <div>
-                    <label className="text-xs font-black text-retro-black uppercase block mb-1">
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
                       Kata Sandi:
                     </label>
                     <div className="relative">
@@ -489,12 +487,12 @@ export default function HomePage() {
                         placeholder="Masukkan kata sandi admin"
                         value={superAdminPassword}
                         onChange={e => setSuperAdminPassword(e.target.value)}
-                        className="w-full px-3.5 py-2.5 pr-10 rounded-lg border-2 border-retro-border bg-white text-xs font-bold text-retro-black shadow-retro-sm focus:outline-none focus:border-brand-500"
+                        className="w-full px-3.5 py-2.5 pr-10 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                       />
                       <button
                         type="button"
                         onClick={() => setShowSuperAdminPassword(prev => !prev)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-retro-black focus:outline-none"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 focus:outline-none"
                         title={showSuperAdminPassword ? "Sembunyikan kata sandi" : "Intip kata sandi"}
                         aria-label={showSuperAdminPassword ? "Sembunyikan kata sandi" : "Intip kata sandi"}
                       >
@@ -510,28 +508,26 @@ export default function HomePage() {
                   <button
                     type="submit"
                     disabled={isSuperAdminLoggingIn}
-                    className="w-full py-3 btn-retro-primary text-xs font-black uppercase tracking-wider disabled:opacity-50 mt-3 flex items-center justify-center gap-2 shadow-retro-sm"
+                    className="w-full py-2.5 btn-primary text-xs font-bold disabled:opacity-50 mt-2 flex items-center justify-center gap-2 shadow-sm"
                   >
                     {isSuperAdminLoggingIn ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>MEMVERIFIKASI...</span>
+                        <span>Memverifikasi...</span>
                       </>
                     ) : (
-                      <>
-                        <span>MASUK KE DASHBOARD ADMIN UTAMA →</span>
-                      </>
+                      <span>Masuk ke Dashboard Admin &rarr;</span>
                     )}
                   </button>
                 </form>
 
-                <div className="pt-3 border-t-2 border-dashed border-slate-300 text-center">
+                <div className="pt-2 text-center">
                   <button
                     type="button"
                     onClick={() => setIsSuperAdminModalOpen(false)}
-                    className="text-xs font-bold text-slate-500 hover:text-retro-black underline"
+                    className="text-xs font-medium text-slate-500 hover:text-slate-800 underline"
                   >
-                    Batal dan kembali ke pilihan lembaga
+                    Batal dan kembali
                   </button>
                 </div>
               </div>
@@ -539,8 +535,8 @@ export default function HomePage() {
           </div>
         )}
 
-        <footer className="text-center text-xs text-slate-400 pb-4 relative z-10 font-bold">
-          © {new Date().getFullYear()} Portal Rapor Internal Nusa Lodoyo • Bold Retro-Modernism Edition
+        <footer className="text-center text-xs text-slate-500 pb-4 relative z-10 font-normal">
+          &copy; {new Date().getFullYear()} Rapor Digital Madrasah &bull; MTs &amp; MA Nusalodoyo
         </footer>
       </main>
     );
@@ -552,7 +548,7 @@ export default function HomePage() {
     const activeCfg = schoolConfig || getSchoolConfig(selectedMadrasah);
 
     return (
-      <main className="min-h-screen bg-slate-900 retro-dark-grid flex items-center justify-center p-3 sm:p-6 relative">
+      <main className="min-h-screen bg-slate-900 flex items-center justify-center p-3 sm:p-6 relative">
         <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden my-auto">
           {/* Header Box Clean Madrasah */}
           <div className="p-6 text-center text-white relative bg-emerald-800 border-b border-emerald-700">
@@ -573,14 +569,14 @@ export default function HomePage() {
               />
             </div>
             
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-400 text-slate-900 mb-1.5">
-              {activeCfg.jenjang} &bull; KMA 1503/2025
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-900 mb-1.5">
+              {activeCfg.jenjang} &bull; KMA 1503 Tahun 2025
             </span>
             
-            <h2 className="text-base sm:text-lg font-bold tracking-tight uppercase text-white leading-tight">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">
               {activeCfg.nama_madrasah}
             </h2>
-            <p className="text-xs text-emerald-200 font-medium mt-0.5">
+            <p className="text-xs text-emerald-200 font-normal mt-0.5">
               {activeCfg.nama_yayasan}
             </p>
           </div>
@@ -588,7 +584,7 @@ export default function HomePage() {
           {/* Form Box */}
           <div className="p-6 space-y-4 bg-white">
             {loginError && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-semibold shadow-xs flex items-start gap-2">
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-semibold flex items-start gap-2">
                 <span className="text-red-600">⚠️</span>
                 <span>{loginError}</span>
               </div>
@@ -596,7 +592,7 @@ export default function HomePage() {
 
             <form onSubmit={handleLogin} className="space-y-3.5">
               <div>
-                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
                   Username / Email / No. WhatsApp:
                 </label>
                 <input
@@ -605,15 +601,15 @@ export default function HomePage() {
                   placeholder="Isikan username, email, atau no. WhatsApp"
                   value={usernameInput}
                   onChange={e => setUsernameInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                 />
                 <p className="text-[11px] text-slate-500 font-normal mt-1">
-                  💡 Anda dapat masuk memakai Username, Email, atau No. WhatsApp profil.
+                  Gunakan Username, Email, atau Nomor WhatsApp profil Anda.
                 </p>
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
                   Kata Sandi:
                 </label>
                 <div className="relative">
@@ -623,7 +619,7 @@ export default function HomePage() {
                     placeholder="Masukkan kata sandi"
                     value={passwordInput}
                     onChange={e => setPasswordInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 pr-10 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition"
                   />
                   <button
                     type="button"
@@ -644,15 +640,15 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={isLoggingIn}
-                className="w-full py-2.5 btn-primary text-xs font-bold uppercase tracking-wider disabled:opacity-50 mt-2 flex items-center justify-center gap-2 shadow-sm"
+                className="w-full py-2.5 btn-primary text-xs font-bold disabled:opacity-50 mt-2 flex items-center justify-center gap-2 shadow-sm"
               >
                 {isLoggingIn ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>MEMVERIFIKASI...</span>
+                    <span>Memverifikasi...</span>
                   </>
                 ) : (
-                  <span>MASUK KE SISTEM →</span>
+                  <span>Masuk ke Sistem &rarr;</span>
                 )}
               </button>
             </form>
@@ -765,43 +761,45 @@ export default function HomePage() {
         {/* 4. VIEW KEPALA MADRASAH (KAMAD) */}
         {currentUser.role === "kamad" && (
           <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
-            <div className="card-retro-lg bg-retro-cream p-6 border-3 border-retro-border flex flex-wrap items-center justify-between gap-4">
+            <div className="bg-white p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
               <div>
-                <span className="badge-retro bg-brand-500 text-white mb-2">
-                  DASHBOARD KEPALA MADRASAH
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 mb-2">
+                  Kepala Madrasah &bull; {activeCfg.jenjang}
                 </span>
-                <h2 className="text-xl sm:text-2xl font-black uppercase text-retro-black">
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
                   {currentUser.nama_user}
                 </h2>
-                <p className="text-xs text-slate-600 font-bold mt-1">
-                  {activeCfg.nama_madrasah} • NSM: {activeCfg.nsm}
+                <p className="text-xs text-slate-500 font-medium mt-1">
+                  {activeCfg.nama_madrasah} &bull; NSM: {activeCfg.nsm}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => handleOpenLegger()}
-                  className="btn-retro-white px-4 py-2 text-xs"
+                  className="btn-secondary px-4 py-2 text-xs font-semibold flex items-center gap-2"
                 >
-                  📊 Tinjau Legger Kelas
+                  <BarChart3 className="w-4 h-4 text-emerald-600" />
+                  <span>Tinjau Legger Kelas</span>
                 </button>
                 <button
                   onClick={() => handleOpenCetakRapor()}
-                  className="btn-retro-yellow px-4 py-2 text-xs"
+                  className="btn-primary px-4 py-2 text-xs font-semibold flex items-center gap-2"
                 >
-                  🖨️ Cetak Lembar Rapor
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak Lembar Rapor</span>
                 </button>
               </div>
             </div>
 
             {/* Monitoring per Rombel */}
-            <div className="card-retro p-5 space-y-4">
-              <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
-                <h3 className="text-sm font-black uppercase text-retro-black">
+            <div className="bg-white p-5 border border-slate-200 rounded-xl space-y-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900">
                   Monitoring Progres Nilai Seluruh Rombel ({dropdowns.kelas.length} Kelas)
                 </h3>
-                <span className="badge-retro bg-retro-yellow text-retro-black">
-                  KMA 1503/2025
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  KMA 1503 Tahun 2025
                 </span>
               </div>
               <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
@@ -809,13 +807,13 @@ export default function HomePage() {
                   <div
                     key={k}
                     onClick={() => handleOpenLegger(k)}
-                    className="p-3 rounded-xl border-2 border-retro-border bg-white hover:bg-brand-50 hover:-translate-y-0.5 shadow-retro-sm cursor-pointer transition text-center space-y-1"
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 shadow-xs cursor-pointer transition text-center space-y-1 group"
                   >
-                    <span className="text-xs font-black text-retro-black block">
+                    <span className="text-xs font-bold text-slate-800 group-hover:text-emerald-900 block">
                       Kelas {k}
                     </span>
-                    <span className="text-[10px] text-brand-700 font-black block">
-                      Lihat Legger →
+                    <span className="text-[11px] text-emerald-700 font-semibold block">
+                      Lihat Legger &rarr;
                     </span>
                   </div>
                 ))}
