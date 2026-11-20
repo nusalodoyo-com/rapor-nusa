@@ -8,6 +8,7 @@ import {
   Lock,
   Save,
   Target,
+  Sliders,
   SlidersHorizontal,
   CheckCircle2,
   AlertTriangle,
@@ -206,6 +207,7 @@ interface Props {
   tahun?: string;
   semester?: string;
   statusKirim?: StatusKirimNilai;
+  onOpenBobot?: () => void;
 }
 
 export default function NilaiMapelTable({
@@ -223,6 +225,7 @@ export default function NilaiMapelTable({
   tahun = "2026/2027",
   semester = "1",
   statusKirim,
+  onOpenBobot,
 }: Props) {
   const [data, setData] = useState<NilaiMapelItem[]>([]);
   const [materi1, setMateri1] = useState("");
@@ -789,6 +792,23 @@ export default function NilaiMapelTable({
               Mode Ringkas (Nilai Akhir)
             </button>
           </div>
+
+          {/* Tombol Cepat Atur Bobot Penilaian */}
+          {onOpenBobot && (
+            <button
+              type="button"
+              onClick={onOpenBobot}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-800 transition flex items-center gap-1.5 shadow-2xs"
+              title="Atur Bobot Penilaian (Formatif, STS, SAS) untuk kelas ini atau semua kelas"
+            >
+              <Sliders className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">Bobot:</span>
+              <span>F {bobot?.bobot_formatif ?? 50}% &bull; STS {bobot?.bobot_sts ?? 25}% &bull; SAS {bobot?.bobot_sas ?? 25}%</span>
+              <span className="px-1.5 py-0.2 rounded text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                Ubah
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Sisi Tengah/Kanan: Progres Pengisian & Lompat ke Siswa Belum Diisi */}

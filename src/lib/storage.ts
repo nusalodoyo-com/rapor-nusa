@@ -799,6 +799,40 @@ export function saveBobotNilai(madrasahId: MadrasahId, bobot: BobotNilai): void 
   setLocalData(keys.BOBOT, allBobot);
 }
 
+export function saveBobotNilaiMultiKelas(
+  madrasahId: MadrasahId,
+  baseBobot: BobotNilai,
+  targetKelasList: string[],
+  tahun?: string,
+  semester?: string
+): void {
+  const keys = getStorageKeys(madrasahId);
+  const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
+
+  targetKelasList.forEach(k => {
+    const updated: BobotNilai = {
+      ...baseBobot,
+      id: `bobot-${baseBobot.kode_mapel}-${k}`,
+      kelas: k,
+    };
+    const idx = allBobot.findIndex(
+      b => b.kode_mapel === updated.kode_mapel && b.kelas === k
+    );
+    if (idx >= 0) allBobot[idx] = updated;
+    else allBobot.push(updated);
+
+    // Otomatis hitung ulang NA siswa di kelas tersebut jika tahun & semester diberikan
+    if (tahun && semester) {
+      const grades = getNilaiByKelasMapel(madrasahId, tahun, semester, k, baseBobot.kode_mapel);
+      if (grades.length > 0) {
+        simpanNilaiBatch(madrasahId, tahun, semester, baseBobot.kode_mapel, grades, updated);
+      }
+    }
+  });
+
+  setLocalData(keys.BOBOT, allBobot);
+}
+
 // =====================================================================
 // 6. STATUS KIRIM NILAI KE WALI KELAS (SESUAI VIDEO 1 & 2 RDM)
 // =====================================================================

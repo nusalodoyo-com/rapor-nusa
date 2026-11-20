@@ -26,6 +26,7 @@ import {
   getKKTPConfig,
   saveKKTPConfig,
   getDefaultKKTPConfig,
+  saveBobotNilaiMultiKelas,
 } from "@/lib/storage";
 import {
   SEED_MAPEL_MTS,
@@ -90,6 +91,9 @@ const RiwayatImporModal = dynamic(() => import("./RiwayatImporModal"), {
   ssr: false,
 });
 const KelolaKKTPModal = dynamic(() => import("./KelolaKKTPModal"), {
+  ssr: false,
+});
+const KelolaBobotModal = dynamic(() => import("./KelolaBobotModal"), {
   ssr: false,
 });
 import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
@@ -344,57 +348,68 @@ export default function GuruDashboard({
     setDataNilaiEkskul(listEks);
   }, [madrasahId, selectedKelas, selectedNamaEkskul, tahun, semester]);
 
-  // Simpan Bobot
-  const handleSaveBobot = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedKelas || !selectedKodeMapel) return;
-
-    const total =
-      Number(bobot.bobot_formatif) +
-      Number(bobot.bobot_sts) +
-      Number(bobot.bobot_sas);
-
-    if (total !== 100) {
-      alert(`Total bobot harus tepat 100%! Saat ini total: ${total}%`);
-      return;
-    }
-
-    const updated: BobotNilai = {
-      ...bobot,
-      madrasah_id: madrasahId,
-      guru_id: currentUser.id,
-      kode_mapel: selectedKodeMapel,
-      kelas: selectedKelas,
-    };
-
-    saveBobotNilai(madrasahId, updated);
-    setBobot(updated);
-    setIsBobotOpen(false);
-
-    // Re-simpan nilai dengan bobot baru untuk mengupdate NA
-    if (dataNilai.length > 0) {
-      simpanNilaiBatch(
+  // Simpan Bobot via Modal Dialog Interaktif (Termasuk Opsi Multi-Kelas)
+  const handleSaveBobotModal = (
+    updatedBobot: BobotNilai,
+    applyToAllClasses: boolean,
+    selectedClasses: string[]
+  ) => {
+    if (applyToAllClasses && selectedClasses.length > 0) {
+      saveBobotNilaiMultiKelas(
         madrasahId,
+        updatedBobot,
+        selectedClasses,
         tahun,
-        semester,
-        selectedKodeMapel,
-        dataNilai,
-        updated
+        semester
       );
-      const reloaded = getNilaiByKelasMapel(
-        madrasahId,
-        tahun,
-        semester,
-        selectedKelas,
-        selectedKodeMapel
-      );
-      setDataNilai(reloaded);
-    }
+      setBobot(updatedBobot);
+      setIsBobotOpen(false);
 
-    setNotification({
-      type: "success",
-      message: `Bobot penilaian kelas ${selectedKelas} diperbarui: Formatif ${bobot.bobot_formatif}%, STS ${bobot.bobot_sts}%, SAS ${bobot.bobot_sas}%!`,
-    });
+      // Reload data nilai kelas aktif jika kelas saat ini termasuk yang diupdate
+      if (selectedClasses.includes(selectedKelas)) {
+        const reloaded = getNilaiByKelasMapel(
+          madrasahId,
+          tahun,
+          semester,
+          selectedKelas,
+          selectedKodeMapel
+        );
+        setDataNilai(reloaded);
+      }
+
+      setNotification({
+        type: "success",
+        message: `Bobot penilaian berhasil diterapkan ke ${selectedClasses.length} kelas (${selectedClasses.map(k => `Kelas ${k}`).join(", ")})! Nilai Akhir (NA) siswa telah dihitung ulang secara otomatis.`,
+      });
+    } else {
+      saveBobotNilai(madrasahId, updatedBobot);
+      setBobot(updatedBobot);
+      setIsBobotOpen(false);
+
+      if (dataNilai.length > 0) {
+        simpanNilaiBatch(
+          madrasahId,
+          tahun,
+          semester,
+          selectedKodeMapel,
+          dataNilai,
+          updatedBobot
+        );
+        const reloaded = getNilaiByKelasMapel(
+          madrasahId,
+          tahun,
+          semester,
+          selectedKelas,
+          selectedKodeMapel
+        );
+        setDataNilai(reloaded);
+      }
+
+      setNotification({
+        type: "success",
+        message: `Bobot penilaian kelas ${selectedKelas} berhasil diperbarui: Formatif ${updatedBobot.bobot_formatif}%, STS ${updatedBobot.bobot_sts}%, SAS ${updatedBobot.bobot_sas}%! Nilai Akhir (NA) telah dihitung ulang.`,
+      });
+    }
   };
 
   // Simpan Nilai Mapel
@@ -1027,99 +1042,20 @@ export default function GuruDashboard({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsBobotOpen(!isBobotOpen)}
-                  className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold flex items-center justify-between shadow-sm transition"
+                  onClick={() => setIsBobotOpen(true)}
+                  className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-semibold flex items-center justify-between shadow-sm transition group"
+                  title="Klik untuk membuka dialog pengaturan bobot penilaian formatif, STS, dan SAS"
                 >
                   <div className="flex items-center gap-1.5 truncate">
                     <Sliders className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                     <span className="truncate">F:{bobot.bobot_formatif}% STS:{bobot.bobot_sts}% SAS:{bobot.bobot_sas}%</span>
                   </div>
-                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 group-hover:bg-emerald-200 px-2 py-0.5 rounded-full shrink-0">
                     Atur
                   </span>
                 </button>
               </div>
             </div>
-
-            {/* Panel Form Edit Bobot (Expandable) */}
-            {isBobotOpen && (
-              <form onSubmit={handleSaveBobot} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 shadow-sm animate-in fade-in">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                  <h4 className="text-xs font-bold text-slate-900 uppercase flex items-center gap-1.5">
-                    <Sliders className="w-4 h-4 text-emerald-600" />
-                    <span>Pengaturan Bobot Penilaian &bull; {activeMapelObj?.nama} (Kelas {selectedKelas})</span>
-                  </h4>
-                  <span className="text-xs text-slate-500 font-normal">
-                    Akumulasi total bobot wajib tepat 100%.
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Formatif / Rata Harian (LM 1-4) %:
-                    </label>
-                    <input
-                      type="number"
-                      min={10}
-                      max={80}
-                      value={bobot.bobot_formatif}
-                      onChange={e => setBobot({ ...bobot, bobot_formatif: Number(e.target.value) })}
-                      className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-bold shadow-sm focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Sumatif Tengah Semester (STS) %:
-                    </label>
-                    <input
-                      type="number"
-                      min={10}
-                      max={50}
-                      value={bobot.bobot_sts}
-                      onChange={e => setBobot({ ...bobot, bobot_sts: Number(e.target.value) })}
-                      className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-bold shadow-sm focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Sumatif Akhir Semester (SAS) %:
-                    </label>
-                    <input
-                      type="number"
-                      min={10}
-                      max={50}
-                      value={bobot.bobot_sas}
-                      onChange={e => setBobot({ ...bobot, bobot_sas: Number(e.target.value) })}
-                      className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-bold shadow-sm focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <span className="text-xs font-semibold text-slate-700">
-                    Total: <strong className={bobot.bobot_formatif + bobot.bobot_sts + bobot.bobot_sas === 100 ? "text-emerald-700" : "text-red-600"}>
-                      {bobot.bobot_formatif + bobot.bobot_sts + bobot.bobot_sas}%
-                    </strong> (Wajib 100%)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsBobotOpen(false)}
-                      className="btn-secondary px-3 py-1.5 text-xs"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn-primary px-4 py-1.5 text-xs"
-                    >
-                      Simpan Bobot
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
 
             {/* Toolbar Terpadu: Status Nilai & Dropdown Menu Impor/Ekspor Excel */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
@@ -1330,6 +1266,7 @@ export default function GuruDashboard({
             tahun={tahun}
             semester={semester}
             statusKirim={statusKirim}
+            onOpenBobot={() => setIsBobotOpen(true)}
           />
         </div>
       )}
@@ -1451,6 +1388,19 @@ export default function GuruDashboard({
           semester={semester}
         />
       )}
+
+      {/* MODAL KELOLA BOBOT PENILAIAN FORMATIF, STS & SAS */}
+      <KelolaBobotModal
+        isOpen={isBobotOpen}
+        onClose={() => setIsBobotOpen(false)}
+        bobot={bobot}
+        onSave={handleSaveBobotModal}
+        madrasahId={madrasahId}
+        kodeMapel={selectedKodeMapel}
+        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+        currentKelas={selectedKelas}
+        allKelas={sortedKelas}
+      />
       </div>
     </div>
   );
