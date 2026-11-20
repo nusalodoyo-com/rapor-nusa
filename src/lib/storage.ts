@@ -986,7 +986,12 @@ export function getDropdownOptions(madrasahId: MadrasahId) {
 
   return {
     kelas: kelasList,
-    mapel: mapel.map(m => ({ kode: m.kode_mapel, nama: m.nama_mapel, kelompok: m.kelompok, kkm: m.kkm })),
+    mapel: mapel.map(m => ({
+      kode: m.kode_mapel,
+      nama: m.nama_mapel,
+      kelompok: m.kelompok,
+      kkm: getStandardKKM(m.kode_mapel, m.nama_mapel),
+    })),
     ekskul: ekskul.map(e => e.nama_ekskul),
   };
 }
@@ -1023,6 +1028,34 @@ export function getSiswaByKelas(madrasahId: MadrasahId, kelas: string): Siswa[] 
 // =====================================================================
 // 8. NILAI MAPEL (FORMATIF & SUMATIF DENGAN BOBOT PENILAIAN)
 // =====================================================================
+// =====================================================================
+// STANDARD KKM HELPER (KMA 1503 / 2025)
+// KKM = 75 untuk Matematika, IPA, Bahasa Indonesia, Bahasa Inggris
+// KKM = 80 untuk seluruh mata pelajaran lainnya
+// =====================================================================
+export function getStandardKKM(kodeMapel: string, namaMapel: string = ""): number {
+  const code = (kodeMapel || "").trim().toUpperCase();
+  const name = (namaMapel || "").trim().toUpperCase();
+
+  const isMtk = code === "MTK" || code === "MAT" || name.includes("MATEMATIKA");
+  const isIpa =
+    code === "IPA" ||
+    code === "BIO" ||
+    code === "FIS" ||
+    code === "KIM" ||
+    name.includes("ILMU PENGETAHUAN ALAM") ||
+    name.includes("BIOLOGI") ||
+    name.includes("FISIKA") ||
+    name.includes("KIMIA");
+  const isBIndo = code === "BIN" || code === "BINDO" || code === "BIND" || name.includes("BAHASA INDONESIA");
+  const isBIng = code === "BIG" || code === "BING" || code === "BINGG" || name.includes("BAHASA INGGRIS");
+
+  if (isMtk || isIpa || isBIndo || isBIng) {
+    return 75;
+  }
+  return 80;
+}
+
 export function getNilaiByKelasMapel(
   madrasahId: MadrasahId,
   tahun: string,
@@ -1047,6 +1080,20 @@ export function getNilaiByKelasMapel(
         n.kode_mapel.toLowerCase() === kodeMapel.toLowerCase()
     );
 
+    const h1 = Number(rec?.nilai_harian_1) || 0;
+    const h2 = Number(rec?.nilai_harian_2) || 0;
+    const h3 = Number(rec?.nilai_harian_3) || 0;
+    const h4 = Number(rec?.nilai_harian_4) || 0;
+
+    let count = 0;
+    let tot = 0;
+    if (rec?.materi_1 || h1 > 0) { tot += h1; count++; }
+    if (rec?.materi_2 || h2 > 0) { tot += h2; count++; }
+    if (rec?.materi_3 || h3 > 0) { tot += h3; count++; }
+    if (rec?.materi_4 || h4 > 0) { tot += h4; count++; }
+
+    const rhm = count > 0 ? Math.round(tot / count) : 0;
+
     return {
       madrasah_id: madrasahId,
       tahun_ajaran: tahun,
@@ -1055,18 +1102,29 @@ export function getNilaiByKelasMapel(
       nama_siswa: siswa.nama_siswa,
       kode_mapel: kodeMapel,
       materi_1: rec?.materi_1 ?? existingClassMapel?.materi_1 ?? "",
-      nilai_harian_1: Number(rec?.nilai_harian_1) || 0,
+      nilai_harian_1: h1,
+      self_report_1: rec?.self_report_1 || "",
       materi_2: rec?.materi_2 ?? existingClassMapel?.materi_2 ?? "",
-      nilai_harian_2: Number(rec?.nilai_harian_2) || 0,
+      nilai_harian_2: h2,
+      self_report_2: rec?.self_report_2 || "",
       materi_3: rec?.materi_3 ?? existingClassMapel?.materi_3 ?? "",
-      nilai_harian_3: Number(rec?.nilai_harian_3) || 0,
+      nilai_harian_3: h3,
+      self_report_3: rec?.self_report_3 || "",
       materi_4: rec?.materi_4 ?? existingClassMapel?.materi_4 ?? "",
-      nilai_harian_4: Number(rec?.nilai_harian_4) || 0,
+      nilai_harian_4: h4,
+      self_report_4: rec?.self_report_4 || "",
+      rata_harian_murni: rec?.rata_harian_murni ?? rhm,
+      rata_harian_olahan: rec?.rata_harian_olahan,
       nilai_uts: Number(rec?.nilai_uts) || 0,
+      nilai_uts_olahan: rec?.nilai_uts_olahan,
       nilai_uas: Number(rec?.nilai_uas) || 0,
+      nilai_uas_olahan: rec?.nilai_uas_olahan,
+      nilai_akhir_murni: rec?.nilai_akhir_murni,
       nilai_akhir: Number(rec?.nilai_akhir) || 0,
+      nilai_olahan: rec?.nilai_olahan ?? Number(rec?.nilai_akhir) || 0,
       predikat: rec?.predikat ?? "C",
       catatan_mapel: rec?.catatan_mapel || "",
+      sub_skills: rec?.sub_skills,
     };
   });
 }
@@ -1086,6 +1144,7 @@ export function simpanNilaiBatch(
     const wFormatif = (bobot?.bobot_formatif || 50) / 100;
     const wSts = (bobot?.bobot_sts || 25) / 100;
     const wSas = (bobot?.bobot_sas || 25) / 100;
+    const kkm = getStandardKKM(kodeMapel);
 
     dataNilai.forEach(item => {
       const h1 = Number(item.nilai_harian_1) || 0;
@@ -1100,12 +1159,19 @@ export function simpanNilaiBatch(
       if (item.materi_3 || h3 > 0) { tot += h3; count++; }
       if (item.materi_4 || h4 > 0) { tot += h4; count++; }
 
-      const avg = count > 0 ? tot / count : (h1 + h2 + h3 + h4) / 4;
+      const rataHarianMurni = count > 0 ? Math.round(tot / count) : (h1 + h2 + h3 + h4 > 0 ? Math.round((h1 + h2 + h3 + h4) / 4) : 0);
       const uts = Number(item.nilai_uts) || 0;
       const uas = Number(item.nilai_uas) || 0;
 
-      const na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
-      const predikat: "A" | "B" | "C" | "D" = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+      const hasScores = count > 0 || uts > 0 || uas > 0;
+      const naMurni = hasScores ? Math.round((rataHarianMurni * wFormatif) + (uts * wSts) + (uas * wSas)) : 0;
+      // Nilai Olahan: dikondisikan di atas/setara KKM jika siswa memiliki nilai masuk
+      const naOlahan = hasScores && naMurni > 0 ? Math.max(kkm, naMurni) : naMurni;
+      const rataHarianOlahan = rataHarianMurni > 0 ? Math.max(kkm, rataHarianMurni) : 0;
+      const utsOlahan = uts > 0 ? Math.max(kkm, uts) : 0;
+      const uasOlahan = uas > 0 ? Math.max(kkm, uas) : 0;
+
+      const predikat: "A" | "B" | "C" | "D" = naOlahan >= 90 ? "A" : naOlahan >= 80 ? "B" : naOlahan >= 70 ? "C" : "D";
 
       const enriched: NilaiMapelItem = {
         ...item,
@@ -1113,7 +1179,17 @@ export function simpanNilaiBatch(
         tahun_ajaran: tahun,
         semester: semester,
         kode_mapel: kodeMapel,
-        nilai_akhir: na,
+        self_report_1: item.self_report_1 || "",
+        self_report_2: item.self_report_2 || "",
+        self_report_3: item.self_report_3 || "",
+        self_report_4: item.self_report_4 || "",
+        rata_harian_murni: rataHarianMurni,
+        rata_harian_olahan: rataHarianOlahan,
+        nilai_uts_olahan: utsOlahan,
+        nilai_uas_olahan: uasOlahan,
+        nilai_akhir_murni: naMurni,
+        nilai_akhir: naOlahan,
+        nilai_olahan: naOlahan,
         predikat: predikat,
       };
 
