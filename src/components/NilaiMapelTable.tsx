@@ -840,7 +840,7 @@ export default function NilaiMapelTable({
           )}
 
           {/* Indikator Status Simpan Permanen di Pojok Atas */}
-          <div className="pl-3 border-l border-slate-200 flex items-center gap-1.5 text-xs">
+          <div className="pl-3 border-l border-slate-200 flex items-center gap-2 text-xs">
             {saveStatus === "saving" && (
               <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
@@ -850,7 +850,7 @@ export default function NilaiMapelTable({
             {saveStatus === "saved" && (
               <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold" title="Nilai aman tersimpan secara otomatis">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden sm:inline">✓ Tersimpan otomatis {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
+                <span className="hidden sm:inline">✓ Tersimpan {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
               </span>
             )}
             {saveStatus === "unsaved" && (
@@ -859,6 +859,18 @@ export default function NilaiMapelTable({
                 <span>Belum disimpan</span>
               </span>
             )}
+
+            {/* Tombol Simpan Bertahap (Draft) */}
+            <button
+              type="button"
+              onClick={handleSaveAll}
+              disabled={readOnly || isSaving}
+              className="btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition"
+              title="Simpan Progres Penilaian Ini Secara Bertahap (Draf Lokal)"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Simpan Bertahap</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1040,6 +1052,15 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h1", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h1", "up")}
                         />
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          placeholder="Self report..."
+                          value={item.self_report_1 || ""}
+                          onChange={e => handleRowChange(item.nis, "self_report_1", e.target.value)}
+                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                          title="Self Report / Catatan proses tugas harian 1"
+                        />
                       </td>
 
                       {/* Speaking / H2 */}
@@ -1052,6 +1073,15 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_2", val)}
                           onNavigateDown={() => navigateVertical(idx, "h2", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h2", "up")}
+                        />
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          placeholder="Self report..."
+                          value={item.self_report_2 || ""}
+                          onChange={e => handleRowChange(item.nis, "self_report_2", e.target.value)}
+                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                          title="Self Report / Catatan proses tugas harian 2"
                         />
                       </td>
 
@@ -1066,6 +1096,15 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h3", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h3", "up")}
                         />
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          placeholder="Self report..."
+                          value={item.self_report_3 || ""}
+                          onChange={e => handleRowChange(item.nis, "self_report_3", e.target.value)}
+                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                          title="Self Report / Catatan proses tugas harian 3"
+                        />
                       </td>
 
                       {/* Writing / H4 */}
@@ -1078,6 +1117,15 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_4", val)}
                           onNavigateDown={() => navigateVertical(idx, "h4", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h4", "up")}
+                        />
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          placeholder="Self report..."
+                          value={item.self_report_4 || ""}
+                          onChange={e => handleRowChange(item.nis, "self_report_4", e.target.value)}
+                          className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                          title="Self Report / Catatan proses tugas harian 4"
                         />
                       </td>
 
@@ -1125,9 +1173,16 @@ export default function NilaiMapelTable({
                         onNavigateUp={() => navigateVertical(idx, "na", "up")}
                       />
                     ) : (
-                      <span className="inline-block px-2.5 py-1 rounded-md bg-slate-100 text-slate-900 font-bold font-mono text-xs border border-slate-200">
-                        {na}
-                      </span>
+                      <div className="flex flex-col items-center">
+                        <span className="text-xs font-black text-slate-900" title={`Nilai Olahan: ${item.nilai_olahan || na}`}>
+                          {item.nilai_olahan || na}
+                        </span>
+                        {item.nilai_akhir_murni !== undefined && item.nilai_akhir_murni !== (item.nilai_olahan || na) && (
+                          <span className="text-[10px] font-semibold text-slate-400" title={`Nilai Murni Asli: ${item.nilai_akhir_murni}`}>
+                            Murni: {item.nilai_akhir_murni}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </td>
 

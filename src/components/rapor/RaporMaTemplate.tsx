@@ -43,11 +43,24 @@ export default function RaporMaTemplate({
     );
   };
 
+  // Deteksi Language Development Program (EDP & ADP)
+  const isLanguageDev = (m: Mapel) => {
+    const k = (m.kode_mapel || "").toUpperCase();
+    const n = (m.nama_mapel || "").toLowerCase();
+    return (
+      k === "EDP" ||
+      k === "ADP" ||
+      n.includes("english development") ||
+      n.includes("arabic development") ||
+      n.includes("layanan pengembangan bahasa")
+    );
+  };
+
   const paiMapel = allMapel.filter(isPai);
 
-  // Mapel Kelompok A (Non-PAI)
+  // Mapel Kelompok A (Non-PAI, Non-LDP)
   const mapelANonPai = allMapel.filter(m => {
-    if (isPai(m)) return false;
+    if (isPai(m) || isLanguageDev(m)) return false;
     const k = (m.kode_mapel || "").toUpperCase();
     const n = m.nama_mapel.toLowerCase();
     return (
@@ -64,24 +77,35 @@ export default function RaporMaTemplate({
     );
   });
 
-  // Mapel Kelompok B (Keterampilan, Seni, Olahraga, Mulok)
+  // Mapel Kelompok B (Keterampilan, Seni, Olahraga, Mulok - Non-LDP)
   const mapelB = allMapel.filter(m => {
-    if (isPai(m)) return false;
+    if (isPai(m) || isLanguageDev(m)) return false;
     if (mapelANonPai.some(a => a.kode_mapel === m.kode_mapel)) return false;
     return true;
   });
 
-  // Deteksi Language Development Program (EDP & ADP)
-  const isLanguageDev = (m: Mapel) => {
-    const k = (m.kode_mapel || "").toUpperCase();
-    const n = m.nama_mapel.toLowerCase();
-    return (
-      k === "EDP" ||
-      k === "ADP" ||
-      n.includes("english development") ||
-      n.includes("arabic development")
-    );
+  // Penilaian Aspek Keterampilan Bahasa LDP (EDP & ADP diposisikan seperti ekskul, tanpa nilai angka tunggal)
+  const edpDet = siswa.mapelDetails["EDP"] || siswa.mapelDetails["edp"];
+  const edpSub = edpDet?.sub_skills || {};
+  const edpSkills = {
+    reading: edpSub.reading ?? (edpDet?.lm ? edpDet.lm : 80),
+    writing: edpSub.writing ?? (edpDet?.sas ? edpDet.sas : (edpDet?.lm ? edpDet.lm : 80)),
+    listening: edpSub.listening ?? (edpDet?.lm ? edpDet.lm : 82),
+    speaking: edpSub.speaking ?? (edpDet?.sts ? edpDet.sts : (edpDet?.lm ? edpDet.lm : 85)),
   };
+  const edpAvg = Math.round((Number(edpSkills.reading) + Number(edpSkills.writing) + Number(edpSkills.listening) + Number(edpSkills.speaking)) / 4);
+  const edpPredikat = edpAvg >= 90 ? "A (Sangat Baik)" : edpAvg >= 80 ? "B (Baik)" : edpAvg >= 70 ? "C (Cukup)" : "D (Berkembang)";
+
+  const adpDet = siswa.mapelDetails["ADP"] || siswa.mapelDetails["adp"];
+  const adpSub = adpDet?.sub_skills || {};
+  const adpSkills = {
+    qiraah: adpSub.reading ?? (adpDet?.lm ? adpDet.lm : 80),
+    kitabah: adpSub.writing ?? (adpDet?.sas ? adpDet.sas : (adpDet?.lm ? adpDet.lm : 80)),
+    istima: adpSub.listening ?? (adpDet?.lm ? adpDet.lm : 82),
+    kalam: adpSub.speaking ?? (adpDet?.sts ? adpDet.sts : (adpDet?.lm ? adpDet.lm : 85)),
+  };
+  const adpAvg = Math.round((Number(adpSkills.qiraah) + Number(adpSkills.kitabah) + Number(adpSkills.istima) + Number(adpSkills.kalam)) / 4);
+  const adpPredikat = adpAvg >= 90 ? "A (Sangat Baik)" : adpAvg >= 80 ? "B (Baik)" : adpAvg >= 70 ? "C (Cukup)" : "D (Berkembang)";
 
   return (
     <div className="rapor-single-page bg-white text-slate-900 mx-auto select-text font-sans p-0 leading-tight">
@@ -206,10 +230,11 @@ export default function RaporMaTemplate({
 
         <table className="w-full text-[8.5pt] border border-slate-900 border-collapse table-fixed leading-tight">
           <colgroup>
-            <col style={{ width: "7mm" }} />
-            <col style={{ width: "50mm" }} />
-            <col style={{ width: "11mm" }} />
-            <col style={{ width: "11mm" }} />
+            <col style={{ width: "6mm" }} />
+            <col style={{ width: "46mm" }} />
+            <col style={{ width: "10mm" }} />
+            <col style={{ width: "10mm" }} />
+            <col style={{ width: "10mm" }} />
             <col style={{ width: "11mm" }} />
             <col />
           </colgroup>
@@ -217,19 +242,20 @@ export default function RaporMaTemplate({
             <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center">
               <th className="border border-slate-900 py-1 px-1" rowSpan={2}>No</th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>Mata Pelajaran</th>
-              <th className="border border-slate-900 py-0.5 px-1 text-center" colSpan={3}>Capaian Nilai</th>
+              <th className="border border-slate-900 py-0.5 px-1 text-center" colSpan={4}>Capaian Nilai Murni</th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>Lingkup Materi</th>
             </tr>
-            <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[8pt]">
-              <th className="border border-slate-900 py-0.5 px-1">LM</th>
-              <th className="border border-slate-900 py-0.5 px-1">STS</th>
-              <th className="border border-slate-900 py-0.5 px-1">SAS</th>
+            <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[7.5pt]">
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Rerata Penilaian Harian Murni">Rata PH</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai UTS / STS Murni">STS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai SAS Murni">SAS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai Akhir Murni Berbobot">NA Murni</th>
             </tr>
           </thead>
           <tbody>
             {/* - Kelompok A */}
             <tr className="bg-slate-100 font-bold text-slate-900">
-              <td colSpan={6} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+              <td colSpan={7} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                 - Kelompok A
               </td>
             </tr>
@@ -241,7 +267,7 @@ export default function RaporMaTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold align-top" rowSpan={paiMapel.length + 1}>
                     1
                   </td>
-                  <td colSpan={5} className="border border-slate-900 py-0.5 px-2 font-bold text-slate-900 bg-slate-50 text-[8pt]">
+                  <td colSpan={6} className="border border-slate-900 py-0.5 px-2 font-bold text-slate-900 bg-slate-50 text-[8pt]">
                     Pendidikan Agama Islam
                   </td>
                 </tr>
@@ -250,12 +276,14 @@ export default function RaporMaTemplate({
                   const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
                   const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
                   const sasVal = det?.sas ? det.sas : "-";
+                  const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
                   return (
                     <tr key={m.kode_mapel} className="border-b border-slate-900">
                       <td className="border border-slate-900 py-0.5 px-2 pl-4 text-slate-800 truncate">{m.nama_mapel}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                      <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
                       <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                         <span className="line-clamp-2">
                           {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
@@ -273,6 +301,7 @@ export default function RaporMaTemplate({
               const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
               const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
               const sasVal = det?.sas ? det.sas : "-";
+              const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
               const rowNum = (paiMapel.length > 0 ? 2 : 1) + idx;
               return (
                 <tr key={m.kode_mapel} className="border-b border-slate-900">
@@ -281,6 +310,7 @@ export default function RaporMaTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
                   <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                     <span className="line-clamp-2">
                       {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
@@ -290,9 +320,9 @@ export default function RaporMaTemplate({
               );
             })}
 
-            {/* - Kelompok B */}
+            {/* - Kelompok B (Murni Non-LDP) */}
             <tr className="bg-slate-100 font-bold text-slate-900">
-              <td colSpan={6} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+              <td colSpan={7} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                 - Kelompok B
               </td>
             </tr>
@@ -302,39 +332,18 @@ export default function RaporMaTemplate({
               const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
               const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
               const sasVal = det?.sas ? det.sas : "-";
-              const isDevLang = isLanguageDev(m);
-              const sub = det?.sub_skills || {};
-              const hasSub = isDevLang || !!(sub.reading || sub.speaking || sub.listening || sub.writing);
-
+              const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
               return (
                 <tr key={m.kode_mapel} className="border-b border-slate-900">
-                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold align-top">{idx + 1}</td>
-                  <td className="border border-slate-900 py-0.5 px-2 text-slate-900 font-medium">
-                    <div className="font-bold">{m.nama_mapel}</div>
-                    {hasSub && (
-                      <div className="mt-0.5 pt-0.5 border-t border-slate-300 text-[6.5pt] font-mono leading-tight">
-                        <div className="text-[6pt] font-black text-[#006e14] uppercase tracking-wide">
-                          Sub-Penilaian 4 Aspek Kemampuan:
-                        </div>
-                        <div className="grid grid-cols-2 gap-x-1.5 text-slate-700 mt-0.5">
-                          <span>&bull; Reading: <strong>{sub.reading ?? lmVal}</strong></span>
-                          <span>&bull; Speaking: <strong>{sub.speaking ?? stsVal}</strong></span>
-                          <span>&bull; Listening: <strong>{sub.listening ?? lmVal}</strong></span>
-                          <span>&bull; Writing: <strong>{sub.writing ?? (sasVal !== "-" ? sasVal : lmVal)}</strong></span>
-                        </div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold align-top">{lmVal}</td>
-                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold align-top">{stsVal}</td>
-                  <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400 align-top">{sasVal}</td>
-                  <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700 align-top">
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{idx + 1}</td>
+                  <td className="border border-slate-900 py-0.5 px-2 text-slate-900 font-medium truncate">{m.nama_mapel}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
+                  <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                     <span className="line-clamp-2">
-                      {det?.lingkup_materi && det.lingkup_materi !== "-"
-                        ? det.lingkup_materi
-                        : (hasSub
-                            ? `Penguasaan 4 keterampilan berbahasa (${m.nama_mapel}): Reading, Speaking, Listening, & Writing.`
-                            : `Kompetensi materi pembelajaran ${m.nama_mapel}`)}
+                      {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
                     </span>
                   </td>
                 </tr>
@@ -346,7 +355,7 @@ export default function RaporMaTemplate({
               <td colSpan={2} className="border border-slate-900 py-1 px-2 text-left uppercase text-[8.5pt]">
                 RANGKING SISWA
               </td>
-              <td colSpan={4} className="border border-slate-900 py-1 px-2 text-left font-mono text-[8.5pt]">
+              <td colSpan={5} className="border border-slate-900 py-1 px-2 text-left font-mono text-[8.5pt]">
                 Peringkat: <span className="font-black text-emerald-950 text-[9pt]">{siswa.ranking}</span> &nbsp;dari&nbsp; <span className="font-bold">{totalSiswa}</span> Siswa
               </td>
             </tr>
@@ -356,8 +365,7 @@ export default function RaporMaTemplate({
         {/* Footnote Rapor Tengah Semester */}
         <div className="text-[7.5pt] text-slate-600 mt-1 space-y-0.5 italic leading-none">
           <p className="font-bold not-italic">Keterangan:</p>
-          <p>* Nilai Capaian yang tertera adalah nilai murni hasil tes/ujian.</p>
-          <p>* LM = Lingkup Materi (rerata nilai harian), STS = Sumatif Tengah Semester, SAS = Sumatif Akhir Semester.</p>
+          <p>* Komponen Nilai Murni: Rata PH = Rerata Penilaian Harian Murni, STS = Sumatif Tengah Semester, SAS = Sumatif Akhir Semester, NA Murni = Nilai Akhir Murni dihitung transparan sesuai bobot.</p>
         </div>
       </div>
 
@@ -445,13 +453,70 @@ export default function RaporMaTemplate({
               </tbody>
             </table>
           </div>
+
+          {/* D. Layanan Pengembangan Bahasa (LDP) - Penilaian Per Skill / Keterampilan */}
+          <div>
+            <h5 className="text-[8.5pt] font-black text-slate-900 uppercase tracking-wide leading-none mb-1 flex items-center justify-between">
+              <span>D. LAYANAN PENGEMBANGAN BAHASA (LDP)</span>
+              <span className="text-[7pt] text-slate-500 font-normal lowercase italic">(penilaian per keterampilan)</span>
+            </h5>
+            <table className="w-full text-[8pt] border border-slate-900 border-collapse table-fixed leading-snug">
+              <thead>
+                <tr className="bg-slate-100 text-slate-900 font-bold text-center">
+                  <th className="border border-slate-900 py-0.5 w-6">No</th>
+                  <th className="border border-slate-900 py-0.5 px-1.5 text-left w-32">Program Bahasa</th>
+                  <th className="border border-slate-900 py-0.5 px-1.5 text-left">Penilaian Aspek Keterampilan (Skills)</th>
+                  <th className="border border-slate-900 py-0.5 w-20 text-center">Predikat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {/* 1. English Development Program (EDP) */}
+                <tr>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono align-top">1</td>
+                  <td className="border border-slate-900 py-0.5 px-1.5 font-bold text-slate-900 align-top">
+                    <div>English Dev. Program (EDP)</div>
+                  </td>
+                  <td className="border border-slate-900 py-0.5 px-1.5 align-top text-[7.5pt]">
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono">
+                      <span>&bull; Reading: <strong className="text-slate-950">{edpSkills.reading}</strong></span>
+                      <span>&bull; Writing: <strong className="text-slate-950">{edpSkills.writing}</strong></span>
+                      <span>&bull; Listening: <strong className="text-slate-950">{edpSkills.listening}</strong></span>
+                      <span>&bull; Speaking: <strong className="text-slate-950">{edpSkills.speaking}</strong></span>
+                    </div>
+                  </td>
+                  <td className="border border-slate-900 py-0.5 text-center font-bold font-mono align-middle text-emerald-900 text-[7.5pt]">
+                    {edpPredikat}
+                  </td>
+                </tr>
+
+                {/* 2. Arabic Development Program (ADP) */}
+                <tr>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono align-top">2</td>
+                  <td className="border border-slate-900 py-0.5 px-1.5 font-bold text-slate-900 align-top">
+                    <div>Arabic Dev. Program (ADP)</div>
+                  </td>
+                  <td className="border border-slate-900 py-0.5 px-1.5 align-top text-[7.5pt]">
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono">
+                      <span>&bull; Qira&apos;ah: <strong className="text-slate-950">{adpSkills.qiraah}</strong></span>
+                      <span>&bull; Kitabah: <strong className="text-slate-950">{adpSkills.kitabah}</strong></span>
+                      <span>&bull; Istima&apos;: <strong className="text-slate-950">{adpSkills.istima}</strong></span>
+                      <span>&bull; Kalam: <strong className="text-slate-950">{adpSkills.kalam}</strong></span>
+                    </div>
+                  </td>
+                  <td className="border border-slate-900 py-0.5 text-center font-bold font-mono align-middle text-emerald-900 text-[7.5pt]">
+                    {adpPredikat}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Kolom Kanan (5 cols): Catatan Wali Kelas */}
         <div className="col-span-5 flex flex-col justify-between">
           <div className="h-full flex flex-col">
             <h5 className="text-[8.5pt] font-black text-slate-900 uppercase tracking-wide leading-none mb-1">
-              D. CATATAN WALI KELAS
+              E. CATATAN WALI KELAS
             </h5>
             <div className="border border-slate-900 p-2.5 text-[8.5pt] text-slate-800 bg-white leading-relaxed flex-1 flex items-start rounded-xs">
               {siswa.catatan || "Ananda menunjukkan kesungguhan belajar, akhlaqul karimah, dan ketekunan yang baik. Terus tingkatkan prestasi akademik dan spiritualitas."}

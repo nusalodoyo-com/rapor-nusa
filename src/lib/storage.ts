@@ -834,6 +834,25 @@ export function saveBobotNilaiMultiKelas(
 }
 
 // =====================================================================
+// KUNCI UPLOAD TEMPLATE (UPLOAD LOCK)
+// =====================================================================
+export function isUploadLocked(madrasahId: MadrasahId, kodeMapel: string, kelas: string): boolean {
+  if (typeof window === "undefined") return false;
+  const key = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${(kelas || "").toLowerCase()}`;
+  return localStorage.getItem(key) === "true";
+}
+
+export function setUploadLocked(madrasahId: MadrasahId, kodeMapel: string, kelas: string, isLocked: boolean): void {
+  if (typeof window === "undefined") return;
+  const key = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${(kelas || "").toLowerCase()}`;
+  if (isLocked) {
+    localStorage.setItem(key, "true");
+  } else {
+    localStorage.removeItem(key);
+  }
+}
+
+// =====================================================================
 // 6. STATUS KIRIM NILAI KE WALI KELAS (SESUAI VIDEO 1 & 2 RDM)
 // =====================================================================
 export function getStatusKirimNilai(
@@ -1121,7 +1140,7 @@ export function getNilaiByKelasMapel(
       nilai_uas_olahan: rec?.nilai_uas_olahan,
       nilai_akhir_murni: rec?.nilai_akhir_murni,
       nilai_akhir: Number(rec?.nilai_akhir) || 0,
-      nilai_olahan: rec?.nilai_olahan ?? Number(rec?.nilai_akhir) || 0,
+      nilai_olahan: rec?.nilai_olahan ?? (Number(rec?.nilai_akhir) || 0),
       predikat: rec?.predikat ?? "C",
       catatan_mapel: rec?.catatan_mapel || "",
       sub_skills: rec?.sub_skills,
@@ -1432,6 +1451,19 @@ export function getLeggerDataByKelas(
     const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
     const allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
 
+    // Filter mapel Leger: EDP dan ADP DIKECUALIKAN 100% dari Leger (sesuai spesifikasi)
+    const isLdpMapel = (m: Mapel) => {
+      const code = (m.kode_mapel || "").toUpperCase();
+      const name = (m.nama_mapel || "").toUpperCase();
+      return (
+        code === "EDP" ||
+        code === "ADP" ||
+        name.includes("ENGLISH DEVELOPMENT") ||
+        name.includes("ARABIC DEVELOPMENT")
+      );
+    };
+    const legerMapelList = mapelList.filter(m => !isLdpMapel(m));
+
     // Ekstraksi nilai per siswa
     const rawSiswa: Omit<SiswaLegger, "ranking">[] = siswaList.map(siswa => {
       const mapelDetails: Record<string, any> = {};
@@ -1466,13 +1498,18 @@ export function getLeggerDataByKelas(
         if (rec?.materi_3) mat.push(rec.materi_3);
         if (rec?.materi_4) mat.push(rec.materi_4);
 
+        const lmVal = count > 0 ? Math.round(tot / count) : 0;
+        const utsVal = Number(rec?.nilai_uts) || 0;
+        const uasVal = Number(rec?.nilai_uas) || 0;
+        const naMurni = Number(rec?.nilai_akhir_murni) || (count > 0 || utsVal > 0 || uasVal > 0 ? Math.round((lmVal * 0.5) + (utsVal * 0.25) + (uasVal * 0.25)) : 0);
         const na = Number(rec?.nilai_akhir) || 0;
         const predikat = rec?.predikat || (na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D");
 
         mapelDetails[m.kode_mapel] = {
-          lm: count > 0 ? Math.round(tot / count) : 0,
-          sts: Number(rec?.nilai_uts) || 0,
-          sas: Number(rec?.nilai_uas) || 0,
+          lm: lmVal,
+          sts: utsVal,
+          sas: uasVal,
+          na_murni: naMurni,
           lingkup_materi: mat.join("; ") || "-",
           nilai_akhir: na,
           predikat: predikat,
@@ -1480,7 +1517,8 @@ export function getLeggerDataByKelas(
         };
 
         scores[m.kode_mapel] = na;
-        if (na > 0) {
+        // Pengecualian Leger: EDP dan ADP TIDAK masuk ke perhitungan totalScore & averageScore Leger
+        if (!isLdpMapel(m) && na > 0) {
           totalScore += na;
           mapelCount++;
         }
@@ -1533,9 +1571,9 @@ export function getLeggerDataByKelas(
       return { ...s, ranking: rank };
     });
 
-    // Hitung Rata-rata Kelas per Mata Pelajaran
+    // Hitung Rata-rata Kelas per Mata Pelajaran (Hanya Leger Non-LDP)
     const classAverageMapel: Record<string, number> = {};
-    mapelList.forEach(m => {
+    legerMapelList.forEach(m => {
       let sum = 0;
       let count = 0;
       dataSiswa.forEach(s => {
@@ -1560,7 +1598,7 @@ export function getLeggerDataByKelas(
 
     return {
       success: true,
-      mapel: mapelList,
+      mapel: legerMapelList,
       siswa: dataSiswa,
       classAverageMapel,
       totalClassAverage,
@@ -1924,7 +1962,7 @@ export function getSyncLogs(madrasahId: MadrasahId): SyncLogItem[] {
       student_nisn: madrasahId === "mts" ? "3103430551" : "0081234567",
       student_nis: madrasahId === "mts" ? "160045" : "262005",
       student_name: madrasahId === "mts" ? "ADIB ZYAD MAULANA" : "ALVIN CAESAR CRISTHIAN",
-      class_name: madrasahId === "mts" ? "VII A" : "10A",
+      class_name: madrasahId === "mts" ? "VII A" : "X-A",
       academic_year: "2026/2027",
       semester: "1",
       total_grades: 18,

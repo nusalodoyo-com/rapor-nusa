@@ -198,6 +198,7 @@ export interface MapelDetail {
   sts: number;
   sas: number;
   lingkup_materi: string;
+  na_murni?: number;
   nilai_akhir: number;
   predikat: string;
   sub_skills?: SubSkillsLanguage;

@@ -192,10 +192,11 @@ export default function RaporMtsTemplate({
 
         <table className="w-full text-[8.5pt] border border-slate-900 border-collapse table-fixed leading-tight">
           <colgroup>
-            <col style={{ width: "7mm" }} />
-            <col style={{ width: "50mm" }} />
-            <col style={{ width: "11mm" }} />
-            <col style={{ width: "11mm" }} />
+            <col style={{ width: "6mm" }} />
+            <col style={{ width: "46mm" }} />
+            <col style={{ width: "10mm" }} />
+            <col style={{ width: "10mm" }} />
+            <col style={{ width: "10mm" }} />
             <col style={{ width: "11mm" }} />
             <col />
           </colgroup>
@@ -203,19 +204,20 @@ export default function RaporMtsTemplate({
             <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center">
               <th className="border border-slate-900 py-1 px-1" rowSpan={2}>No</th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>Mata Pelajaran</th>
-              <th className="border border-slate-900 py-0.5 px-1 text-center" colSpan={3}>Capaian Nilai</th>
+              <th className="border border-slate-900 py-0.5 px-1 text-center" colSpan={4}>Capaian Nilai Murni</th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>Lingkup Materi</th>
             </tr>
-            <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[8pt]">
-              <th className="border border-slate-900 py-0.5 px-1">LM</th>
-              <th className="border border-slate-900 py-0.5 px-1">STS</th>
-              <th className="border border-slate-900 py-0.5 px-1">SAS</th>
+            <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[7.5pt]">
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Rerata Penilaian Harian Murni">Rata PH</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai UTS / STS Murni">STS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai SAS Murni">SAS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5" title="Nilai Akhir Murni Berbobot">NA Murni</th>
             </tr>
           </thead>
           <tbody>
             {/* - Kelompok A */}
             <tr className="bg-slate-100 font-bold text-slate-900">
-              <td colSpan={6} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+              <td colSpan={7} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                 - Kelompok A
               </td>
             </tr>
@@ -227,7 +229,7 @@ export default function RaporMtsTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold align-top" rowSpan={paiMapel.length + 1}>
                     1
                   </td>
-                  <td colSpan={5} className="border border-slate-900 py-0.5 px-2 font-bold text-slate-900 bg-slate-50 text-[8pt]">
+                  <td colSpan={6} className="border border-slate-900 py-0.5 px-2 font-bold text-slate-900 bg-slate-50 text-[8pt]">
                     Pendidikan Agama Islam
                   </td>
                 </tr>
@@ -236,12 +238,14 @@ export default function RaporMtsTemplate({
                   const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
                   const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
                   const sasVal = det?.sas ? det.sas : "-";
+                  const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
                   return (
                     <tr key={m.kode_mapel} className="border-b border-slate-900">
                       <td className="border border-slate-900 py-0.5 px-2 pl-4 text-slate-800 truncate">{m.nama_mapel}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
                       <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                      <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
                       <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                         <span className="line-clamp-2">
                           {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
@@ -259,6 +263,7 @@ export default function RaporMtsTemplate({
               const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
               const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
               const sasVal = det?.sas ? det.sas : "-";
+              const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
               const rowNum = (paiMapel.length > 0 ? 2 : 1) + idx;
               return (
                 <tr key={m.kode_mapel} className="border-b border-slate-900">
@@ -267,6 +272,7 @@ export default function RaporMtsTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
                   <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                     <span className="line-clamp-2">
                       {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
@@ -278,7 +284,7 @@ export default function RaporMtsTemplate({
 
             {/* - Kelompok B */}
             <tr className="bg-slate-100 font-bold text-slate-900">
-              <td colSpan={6} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+              <td colSpan={7} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                 - Kelompok B
               </td>
             </tr>
@@ -288,6 +294,7 @@ export default function RaporMtsTemplate({
               const lmVal = det?.lm ? det.lm : (siswa.scores[m.kode_mapel] || "-");
               const stsVal = det?.sts ? det.sts : (siswa.scores[m.kode_mapel] || "-");
               const sasVal = det?.sas ? det.sas : "-";
+              const naVal = det?.na_murni ? det.na_murni : (det?.nilai_akhir || siswa.scores[m.kode_mapel] || "-");
               return (
                 <tr key={m.kode_mapel} className="border-b border-slate-900">
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{idx + 1}</td>
@@ -295,6 +302,7 @@ export default function RaporMtsTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{lmVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">{stsVal}</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-400">{sasVal}</td>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono font-bold bg-emerald-50/40 text-emerald-950">{naVal}</td>
                   <td className="border border-slate-900 py-0.5 px-2 text-[8pt] leading-tight text-slate-700">
                     <span className="line-clamp-2">
                       {det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi : `Kompetensi materi pembelajaran ${m.nama_mapel}`}
@@ -309,7 +317,7 @@ export default function RaporMtsTemplate({
               <td colSpan={2} className="border border-slate-900 py-1 px-2 text-left uppercase text-[8.5pt]">
                 RANGKING SISWA
               </td>
-              <td colSpan={4} className="border border-slate-900 py-1 px-2 text-left font-mono text-[8.5pt]">
+              <td colSpan={5} className="border border-slate-900 py-1 px-2 text-left font-mono text-[8.5pt]">
                 Peringkat: <span className="font-black text-emerald-950 text-[9pt]">{siswa.ranking}</span> &nbsp;dari&nbsp; <span className="font-bold">{totalSiswa}</span> Siswa
               </td>
             </tr>
@@ -319,8 +327,7 @@ export default function RaporMtsTemplate({
         {/* Footnote Rapor Tengah Semester */}
         <div className="text-[7.5pt] text-slate-600 mt-1 space-y-0.5 italic leading-none">
           <p className="font-bold not-italic">Keterangan:</p>
-          <p>* Nilai Capaian yang tertera adalah nilai murni hasil tes/ujian.</p>
-          <p>* LM = Lingkup Materi (rerata nilai harian), STS = Sumatif Tengah Semester, SAS = Sumatif Akhir Semester.</p>
+          <p>* Komponen Nilai Murni: Rata PH = Rerata Penilaian Harian Murni, STS = Sumatif Tengah Semester, SAS = Sumatif Akhir Semester, NA Murni = Nilai Akhir Murni dihitung transparan sesuai bobot.</p>
         </div>
       </div>
 

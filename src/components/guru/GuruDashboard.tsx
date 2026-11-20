@@ -27,6 +27,9 @@ import {
   saveKKTPConfig,
   getDefaultKKTPConfig,
   saveBobotNilaiMultiKelas,
+  getStandardKKM,
+  isUploadLocked,
+  setUploadLocked,
 } from "@/lib/storage";
 import {
   SEED_MAPEL_MTS,
@@ -36,6 +39,7 @@ import {
 } from "@/lib/constants/seedData";
 import {
   downloadExcelMapel,
+  downloadTemplateTerintegrasi,
   downloadExcelEkskul,
   downloadTemplateRdmHarian,
   downloadTemplateRdmSumatif,
@@ -48,6 +52,7 @@ import NilaiEkskulTable from "@/components/NilaiEkskulTable";
 import {
   BookOpen,
   Send,
+  Lock,
   Unlock,
   Sliders,
   FileSpreadsheet,
@@ -94,6 +99,9 @@ const KelolaKKTPModal = dynamic(() => import("./KelolaKKTPModal"), {
   ssr: false,
 });
 const KelolaBobotModal = dynamic(() => import("./KelolaBobotModal"), {
+  ssr: false,
+});
+const SessionLockModal = dynamic(() => import("./SessionLockModal"), {
   ssr: false,
 });
 import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
@@ -188,7 +196,7 @@ export default function GuruDashboard({
   // Mode Penilaian: Mapel (Intrakurikuler) atau Ekskul (Ekstrakurikuler)
   const [tipePenilaian, setTipePenilaian] = useState<"mapel" | "ekskul">("mapel");
 
-  // Rombel List yang diurutkan rapi VII -> VIII -> IX atau 10A -> 10D
+  // Rombel List yang diurutkan rapi VII -> VIII -> IX atau X-A -> X-D
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
   // Fallback mapel jika allMapel kosong
@@ -210,8 +218,87 @@ export default function GuruDashboard({
   const [selectedKodeMapel, setSelectedKodeMapel] = useState<string>("");
   const [selectedNamaEkskul, setSelectedNamaEkskul] = useState<string>("");
 
-  // Stepper state: 1 (Pilih Kelas & Mapel), 2 (Atur Bobot & KKTP), 3 (Input Nilai), 4 (Ringkasan & Kirim)
-  const [activeStep, setActiveStep] = useState<number>(3);
+  // Sesi Penguncian Mapel & Kelas saat Pertama Kali Masuk
+  const [isSessionLocked, setIsSessionLocked] = useState<boolean>(false);
+  const [isSessionModalOpen, setIsSessionModalOpen] = useState<boolean>(false);
+  const [isUploadLockedState, setIsUploadLockedState] = useState<boolean>(false);
+
+  // Stepper state: 1 (Unduh Template), 2 (Olah Nilai), 3 (Upload Nilai Lokal), 4 (Finalisasi / Simpan)
+  const [activeStep, setActiveStep] = useState<number>(2);
+
+  // Inisialisasi Sesi Terkunci dari localStorage
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const lockKey = `rapor_nusa_locked_session_${currentUser.id}_${madrasahId}`;
+      const savedLock = localStorage.getItem(lockKey);
+      if (savedLock) {
+        try {
+          const parsed = JSON.parse(savedLock);
+          if (parsed.kodeMapel && parsed.kelas) {
+            setSelectedKodeMapel(parsed.kodeMapel);
+            setSelectedKelas(parsed.kelas);
+            setIsSessionLocked(true);
+            return;
+          }
+        } catch {}
+      }
+      // Jika belum ada sesi terkunci, munculkan modal kunci sesi
+      setIsSessionModalOpen(true);
+    }
+  }, [currentUser.id, madrasahId]);
+
+  const handleLockSession = (km: string, kl: string) => {
+    setSelectedKodeMapel(km);
+    setSelectedKelas(kl);
+    setIsSessionLocked(true);
+    setIsSessionModalOpen(false);
+    if (typeof window !== "undefined") {
+      const lockKey = `rapor_nusa_locked_session_${currentUser.id}_${madrasahId}`;
+      localStorage.setItem(lockKey, JSON.stringify({ kodeMapel: km, kelas: kl }));
+    }
+  };
+
+  // Cek Status Kunci Upload (Upload Lock)
+  useEffect(() => {
+    if (selectedKodeMapel && selectedKelas) {
+      setIsUploadLockedState(isUploadLocked(madrasahId, selectedKodeMapel, selectedKelas));
+    }
+  }, [madrasahId, selectedKodeMapel, selectedKelas]);
+
+  const handleToggleUploadLock = () => {
+    const next = !isUploadLockedState;
+    setUploadLocked(madrasahId, selectedKodeMapel, selectedKelas, next);
+    setIsUploadLockedState(next);
+    setNotification({
+      type: "success",
+      message: next
+        ? `Upload Template & Pengisian nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIKUNCI!`
+        : `Kunci upload nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIBUKA!`,
+    });
+  };
+
+  // Unduh Template Terintegrasi (Single All-In-One File)
+  const handleDownloadTerintegrasi = async (includeExistingScores: boolean) => {
+    if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
+    try {
+      await downloadTemplateTerintegrasi(
+        selectedKelas,
+        selectedKodeMapel,
+        activeMapelObj.nama,
+        dataNilai,
+        { includeExistingScores }
+      );
+      setNotification({
+        type: "success",
+        message: `Template Terintegrasi ${activeMapelObj.nama} (Kelas ${selectedKelas}) berhasil diunduh!`,
+      });
+    } catch (err: any) {
+      setNotification({
+        type: "error",
+        message: "Gagal mengunduh template terintegrasi: " + err.message,
+      });
+    }
+  };
 
   // Inisialisasi activeStep dari localStorage
   useEffect(() => {
@@ -746,15 +833,24 @@ export default function GuruDashboard({
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
                 Pendidik &bull; {config.jenjang}
               </span>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-                NIP: {currentUser.nip || "-"}
-              </span>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-700 text-white shadow-2xs">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Sesi: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSessionModalOpen(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
+                title="Ganti Mapel atau Kelas untuk mengunci sesi lain"
+              >
+                Ganti Mapel / Kelas
+              </button>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
               {currentUser.nama_user}
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              {config.nama_madrasah} &bull; Bebas Memilih Kelas & Mata Pelajaran
+              {config.nama_madrasah} &bull; Sesi Kerja Terkunci: {activeMapelObj?.nama} (Kelas {selectedKelas})
             </p>
           </div>
         </div>
@@ -848,10 +944,10 @@ export default function GuruDashboard({
       {/* ================= SECTION 1: NILAI MATA PELAJARAN ================= */}
       {tipePenilaian === "mapel" && (
         <div className="space-y-4">
-          {/* STEPPER HORIZONTAL ALUR KERJA BERPANDU */}
+          {/* STEPPER HORIZONTAL ALUR KERJA BERPANDU (4 LANGKAH INTUITIF) */}
           <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm sticky top-16 z-20">
             <div className="flex items-center justify-between gap-1 sm:gap-2 overflow-x-auto">
-              {/* Step 1 */}
+              {/* Step 1: Unduh Template */}
               <button
                 type="button"
                 onClick={() => handleSetStep(1)}
@@ -862,16 +958,16 @@ export default function GuruDashboard({
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  stepStatus.step1 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
+                  activeStep === 1 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
                 }`}>
-                  {stepStatus.step1 ? "✓" : "1"}
+                  1
                 </span>
-                <span>Pilih Kelas & Mapel</span>
+                <span>1. Unduh Template</span>
               </button>
 
               <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
 
-              {/* Step 2 */}
+              {/* Step 2: Olah Nilai */}
               <button
                 type="button"
                 onClick={() => handleSetStep(2)}
@@ -882,16 +978,16 @@ export default function GuruDashboard({
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  stepStatus.step2 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
+                  activeStep === 2 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
                 }`}>
-                  {stepStatus.step2 ? "✓" : "2"}
+                  2
                 </span>
-                <span>Atur Bobot & KKTP</span>
+                <span>2. Olah Nilai</span>
               </button>
 
               <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
 
-              {/* Step 3 */}
+              {/* Step 3: Upload Nilai Lokal */}
               <button
                 type="button"
                 onClick={() => handleSetStep(3)}
@@ -902,16 +998,16 @@ export default function GuruDashboard({
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  stepStatus.step3 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
+                  activeStep === 3 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
                 }`}>
-                  {stepStatus.step3 ? "✓" : "3"}
+                  3
                 </span>
-                <span>Isi Nilai Siswa</span>
+                <span>3. Upload Nilai Lokal</span>
               </button>
 
               <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
 
-              {/* Step 4 */}
+              {/* Step 4: Finalisasi / Simpan */}
               <button
                 type="button"
                 onClick={() => handleSetStep(4)}
@@ -922,11 +1018,11 @@ export default function GuruDashboard({
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  stepStatus.step4 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
+                  activeStep === 4 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
                 }`}>
-                  {stepStatus.step4 ? "✓" : "4"}
+                  4
                 </span>
-                <span>Simpan & Kirim</span>
+                <span>4. Finalisasi &amp; Simpan</span>
               </button>
             </div>
 
@@ -935,10 +1031,10 @@ export default function GuruDashboard({
               <div className="flex items-center gap-1.5">
                 <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>
-                  {activeStep === 1 && "Langkah 1 dari 4 — Pilih rombongan belajar (kelas) dan mata pelajaran yang Anda ampu."}
-                  {activeStep === 2 && "Langkah 2 dari 4 — Atur persentase bobot penilaian dan kriteria KKTP Kurikulum Merdeka."}
-                  {activeStep === 3 && "Langkah 3 dari 4 — Ketik nilai tiap siswa atau unggah melalui Excel. Nilai tersimpan otomatis."}
-                  {activeStep === 4 && "Langkah 4 dari 4 — Periksa ringkasan dan kirim nilai ke Wali Kelas untuk pengesahan rapor."}
+                  {activeStep === 1 && "Langkah 1 dari 4 — Unduh berkas template nilai Excel (Template Terintegrasi Satu Berkas atau Bertahap RDM Kemenag)."}
+                  {activeStep === 2 && "Langkah 2 dari 4 — Olah nilai siswa secara langsung (Dual-grade Murni & Olahan, input Self Report, Simpan Bertahap)."}
+                  {activeStep === 3 && "Langkah 3 dari 4 — Upload nilai lokal dari berkas Excel dengan pengecekan diff dan perlindungan Kunci Upload."}
+                  {activeStep === 4 && "Langkah 4 dari 4 — Periksa ringkasan capaian kelas, atur Kunci Upload Template, dan kirim nilai ke Wali Kelas."}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1251,24 +1347,408 @@ export default function GuruDashboard({
             </div>
           )}
 
-          {/* TABEL NILAI MAPEL DENGAN FROZEN COLUMN & FLOATING BAR */}
-          <NilaiMapelTable
-            initialData={dataNilai}
-            onSave={handleSaveNilai}
-            onKirimNilai={handleKirimNilai}
-            onBatalKirim={handleBatalKirim}
-            isSaving={isSaving}
-            bobot={bobot}
-            readOnly={statusKirim.is_sent}
-            madrasahId={madrasahId}
-            kodeMapel={selectedKodeMapel}
-            namaMapel={activeMapelObj?.nama || selectedKodeMapel}
-            kelas={selectedKelas}
-            tahun={tahun}
-            semester={semester}
-            statusKirim={statusKirim}
-            onOpenBobot={() => setIsBobotOpen(true)}
-          />
+          {/* STEP 1: UNDUH TEMPLATE */}
+          {activeStep === 1 && (
+            <div className="space-y-4">
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black">
+                    1
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-emerald-950">
+                      Langkah 1: Unduh Berkas Template Penilaian
+                    </h3>
+                    <p className="text-xs text-emerald-800">
+                      Pilih format template yang Anda butuhkan untuk mata pelajaran <strong>{activeMapelObj?.nama}</strong> (Kelas {selectedKelas}).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSetStep(2)}
+                  className="btn-primary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                >
+                  <span>Lanjut ke Olah Nilai &rarr;</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Opsi A: Template Terintegrasi (All-in-One) */}
+                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center">
+                        <FileSpreadsheet className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-black text-slate-900">
+                          Template Terintegrasi (All-In-One)
+                        </h4>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          Satu Berkas Lengkap
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Menampung seluruh komponen nilai dalam 1 lembar kerja: <strong>PH 1-4</strong> beserta kolom <strong>Self Report</strong>, <strong>STS (UTS)</strong>, <strong>SAS (UAS)</strong>, dan <strong>Catatan Mapel</strong>.
+                  </p>
+                  <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadTerintegrasi(false)}
+                      className="btn-secondary flex-1 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Unduh Format Kosong</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadTerintegrasi(true)}
+                      className="btn-primary flex-1 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Unduh Berisi Nilai</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Opsi B: Template Bertahap (Modular RDM Kemenag) */}
+                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-lg bg-teal-100 text-teal-800 flex items-center justify-center">
+                        <Layers className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-black text-slate-900">
+                          Template Bertahap (Modular RDM)
+                        </h4>
+                        <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
+                          Alur Parsial RDM Kemenag
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Unduh file Excel terpisah untuk masing-masing fase penilaian sesuai standar resmi RDM Kemenag RI:
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadRdm("ph")}
+                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Download className="w-3 h-3 text-emerald-600" />
+                      <span>1. Harian (PH)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadRdm("sum")}
+                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Download className="w-3 h-3 text-amber-600" />
+                      <span>2. Sumatif (LM)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadRdm("pts")}
+                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Download className="w-3 h-3 text-blue-600" />
+                      <span>3. Tes STS (PTS)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadRdm("pas")}
+                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Download className="w-3 h-3 text-purple-600" />
+                      <span>4. Tes SAS (PAS)</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: OLAH NILAI */}
+          {activeStep === 2 && (
+            <div className="space-y-4">
+              <NilaiMapelTable
+                initialData={dataNilai}
+                onSave={handleSaveNilai}
+                onKirimNilai={handleKirimNilai}
+                onBatalKirim={handleBatalKirim}
+                isSaving={isSaving}
+                bobot={bobot}
+                readOnly={statusKirim.is_sent || isUploadLockedState}
+                madrasahId={madrasahId}
+                kodeMapel={selectedKodeMapel}
+                namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+                kelas={selectedKelas}
+                tahun={tahun}
+                semester={semester}
+                statusKirim={statusKirim}
+                onOpenBobot={() => setIsBobotOpen(true)}
+              />
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => handleSetStep(1)}
+                  className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>&larr; Langkah 1: Unduh Template</span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(3)}
+                    className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <span>Langkah 3: Upload Nilai Lokal</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(4)}
+                    className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <span>Langkah 4: Finalisasi &amp; Simpan &rarr;</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: UPLOAD NILAI LOKAL */}
+          {activeStep === 3 && (
+            <div className="card-retro p-6 bg-white border border-slate-200 rounded-xl space-y-5 shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    Langkah 3: Upload Nilai Lokal dari Berkas Excel
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Unggah template Excel hasil olahan Anda. Sistem mendukung Template Terintegrasi dan Template Bertahap RDM.
+                  </p>
+                </div>
+                {isUploadLockedState && (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Upload Dikunci</span>
+                  </span>
+                )}
+              </div>
+
+              {isUploadLockedState ? (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-amber-700" />
+                    <span>Upload Template Sedang Terkunci!</span>
+                  </p>
+                  <p>
+                    Periode pengisian nilai untuk mapel <strong>{activeMapelObj?.nama}</strong> kelas <strong>{selectedKelas}</strong> telah dikunci. Buka kunci di <strong>Langkah 4 (Finalisasi)</strong> jika ingin mengunggah perubahan.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-8 border-2 border-dashed border-emerald-300 bg-emerald-50/20 rounded-2xl text-center space-y-3">
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto shadow-xs">
+                    <Upload className="w-7 h-7" />
+                  </div>
+                  <h4 className="text-sm font-bold text-slate-800">
+                    Mulai Unggah Berkas Excel Penilaian
+                  </h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                    Klik tombol di bawah ini untuk membuka dialog impor pintar dengan pratinjau perbedaan (diff), perlindungan konflik, dan riwayat snapshot undo.
+                  </p>
+                  <div className="pt-2 flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      disabled={statusKirim.is_sent}
+                      onClick={() => setIsImportModalOpen(true)}
+                      className="btn-primary px-5 py-2.5 text-xs font-bold flex items-center gap-2 shadow-sm"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Buka Jendela Upload Excel (.xlsx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsHistoryModalOpen(true)}
+                      className="btn-secondary px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <History className="w-4 h-4 text-slate-600" />
+                      <span>Riwayat &amp; Undo</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => handleSetStep(2)}
+                  className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>&larr; Kembali ke Olah Nilai</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetStep(4)}
+                  className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <span>Lanjut ke Finalisasi &amp; Simpan &rarr;</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4: FINALISASI & SIMPAN */}
+          {activeStep === 4 && (
+            <div className="space-y-4">
+              <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">
+                      Langkah 4: Finalisasi &amp; Pengesahan Nilai Rapor
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Periksa kelengkapan nilai siswa, amankan data dengan Kunci Upload, dan kirimkan ke Wali Kelas.
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                    Standar KKM: {getStandardKKM(selectedKodeMapel, activeMapelObj?.nama)}
+                  </span>
+                </div>
+
+                {/* 4 Kartu Statistik Ringkas */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                    <span className="text-[11px] font-semibold text-slate-500 block">Total Siswa</span>
+                    <span className="text-xl font-black text-slate-900">{dataNilai.length}</span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                    <span className="text-[11px] font-semibold text-emerald-800 block">Siswa Terisi</span>
+                    <span className="text-xl font-black text-emerald-950">
+                      {dataNilai.filter(d => (d.nilai_akhir || 0) > 0).length} / {dataNilai.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-center">
+                    <span className="text-[11px] font-semibold text-teal-800 block">Rata-Rata Olahan</span>
+                    <span className="text-xl font-black text-teal-950">
+                      {dataNilai.length > 0
+                        ? Math.round(dataNilai.reduce((a, b) => a + (b.nilai_akhir || 0), 0) / (dataNilai.filter(d => (d.nilai_akhir || 0) > 0).length || 1))
+                        : 0}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-center">
+                    <span className="text-[11px] font-semibold text-purple-800 block">Rata-Rata Murni</span>
+                    <span className="text-xl font-black text-purple-950">
+                      {dataNilai.length > 0
+                        ? Math.round(dataNilai.reduce((a, b) => a + (b.nilai_akhir_murni || 0), 0) / (dataNilai.filter(d => (d.nilai_akhir_murni || 0) > 0).length || 1))
+                        : 0}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Pengaturan Kunci Upload & Pengiriman ke Wali Kelas */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                  {/* Fitur Kunci Upload */}
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-slate-700" />
+                        <h4 className="text-xs font-bold text-slate-900 uppercase">Kunci Upload Template</h4>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        isUploadLockedState ? "bg-amber-100 text-amber-800 border border-amber-200" : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                      }`}>
+                        {isUploadLockedState ? "TERKUNCI" : "TERBUKA"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-snug">
+                      Kunci upload template untuk mengamankan data setelah periode pengisian selesai agar tidak terjadi pengunggahan nilai susulan yang tidak disengaja.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleToggleUploadLock}
+                      className={`w-full py-2 px-3 text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                        isUploadLockedState
+                          ? "bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300"
+                          : "bg-slate-200 text-slate-800 hover:bg-slate-300 border border-slate-300"
+                      }`}
+                    >
+                      {isUploadLockedState ? (
+                        <>
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>Buka Kunci Upload Template</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Kunci Upload Template Sekarang</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Pengiriman Nilai ke Wali Kelas */}
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Send className="w-4 h-4 text-emerald-700" />
+                        <h4 className="text-xs font-bold text-slate-900 uppercase">Status Pengesahan Nilai</h4>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        statusKirim.is_sent ? "bg-emerald-100 text-emerald-800 border border-emerald-200" : "bg-slate-200 text-slate-700"
+                      }`}>
+                        {statusKirim.is_sent ? "TERKIRIM KE WALI" : "DRAF GURU"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-snug">
+                      {statusKirim.is_sent
+                        ? `Nilai telah disahkan dan dikirim ke Wali Kelas pada ${statusKirim.tanggal_kirim || "hari ini"}.`
+                        : "Kirimkan nilai akhir ini ke Wali Kelas agar dapat dimasukkan ke dalam pencetakan buku rapor."}
+                    </p>
+                    {statusKirim.is_sent ? (
+                      <button
+                        type="button"
+                        onClick={handleBatalKirim}
+                        className="w-full py-2 px-3 text-xs font-bold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1.5"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>Batalkan Kirim (Buka Kunci Edit)</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleKirimNilai}
+                        className="w-full btn-primary py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Kirim Nilai ke Wali Kelas Sekarang</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2 flex items-center justify-between border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(2)}
+                    className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>&larr; Kembali ke Olah Nilai</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1401,6 +1881,19 @@ export default function GuruDashboard({
         namaMapel={activeMapelObj?.nama || selectedKodeMapel}
         currentKelas={selectedKelas}
         allKelas={sortedKelas}
+      />
+
+      {/* MODAL KUNCI SESI MAPEL & KELAS */}
+      <SessionLockModal
+        isOpen={isSessionModalOpen}
+        onClose={() => setIsSessionModalOpen(false)}
+        currentUser={currentUser}
+        allKelas={sortedKelas}
+        allMapel={mapelList}
+        currentKelas={selectedKelas}
+        currentKodeMapel={selectedKodeMapel}
+        onLockSession={handleLockSession}
+        canDismiss={isSessionLocked}
       />
       </div>
     </div>

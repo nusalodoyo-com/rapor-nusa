@@ -6,15 +6,12 @@ import {
   User,
   SchoolConfig,
   RaporWaliItem,
-  NilaiP5RAItem,
   NilaiEkskulItem,
   StatusKirimNilai,
 } from "@/types";
 import {
   getRaporWaliByKelas,
   simpanRaporWaliBatch,
-  getNilaiP5RA,
-  saveNilaiP5RABatch,
   getNilaiEkskulByKelas,
   simpanNilaiEkskulBatch,
   getStatusKirimNilai,
@@ -25,7 +22,6 @@ import NilaiEkskulTable from "@/components/NilaiEkskulTable";
 import {
   ClipboardCheck,
   Award,
-  Heart,
   Users,
   CheckCircle2,
   Clock,
@@ -84,7 +80,7 @@ export default function WaliDashboard({
       : sortedKelas[0] || "VII.A";
 
   const [activeKelas, setActiveKelas] = useState(defaultKelas);
-  const [activeTab, setActiveTab] = useState<"monitoring" | "presensi" | "catatan" | "p5ra" | "ekskul">("monitoring");
+  const [activeTab, setActiveTab] = useState<"monitoring" | "presensi" | "catatan" | "ekskul">("monitoring");
 
   const tahun = propTahun || "2026/2027";
   const semester = propSemester || "1";
@@ -97,10 +93,7 @@ export default function WaliDashboard({
   // Tab 2 & 3: Presensi & Catatan Wali
   const [dataWali, setDataWali] = useState<RaporWaliItem[]>([]);
 
-  // Tab 4: P5RA (KBC)
-  const [dataP5RA, setDataP5RA] = useState<NilaiP5RAItem[]>([]);
-
-  // Tab 5: Ekstrakurikuler
+  // Tab 4: Ekstrakurikuler
   const [selectedEkskul, setSelectedEkskul] = useState(allEkskul[0] || "Sholawat & Banjari");
   const [dataEkskul, setDataEkskul] = useState<NilaiEkskulItem[]>([]);
 
@@ -130,11 +123,7 @@ export default function WaliDashboard({
     const rw = getRaporWaliByKelas(madrasahId, tahun, semester, activeKelas);
     setDataWali(rw);
 
-    // 3. Data P5RA
-    const p5 = getNilaiP5RA(madrasahId, activeKelas);
-    setDataP5RA(p5);
-
-    // 4. Data Ekskul
+    // 3. Data Ekskul
     if (selectedEkskul) {
       const eks = getNilaiEkskulByKelas(madrasahId, tahun, semester, activeKelas, selectedEkskul);
       setDataEkskul(eks);
@@ -145,18 +134,6 @@ export default function WaliDashboard({
   const handleSaveWali = () => {
     setIsSaving(true);
     const res = simpanRaporWaliBatch(madrasahId, tahun, semester, dataWali);
-    setIsSaving(false);
-    if (res.success) {
-      setNotification({ type: "success", message: res.message });
-    } else {
-      setNotification({ type: "error", message: res.message });
-    }
-  };
-
-  // Simpan P5RA (KBC)
-  const handleSaveP5RA = () => {
-    setIsSaving(true);
-    const res = saveNilaiP5RABatch(madrasahId, dataP5RA);
     setIsSaving(false);
     if (res.success) {
       setNotification({ type: "success", message: res.message });
@@ -437,18 +414,6 @@ export default function WaliDashboard({
         </button>
 
         <button
-          onClick={() => setActiveTab("p5ra")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "p5ra"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <Heart className="w-3.5 h-3.5 text-red-600" />
-          <span>4. Kokurikuler P5RA (KBC)</span>
-        </button>
-
-        <button
           onClick={() => setActiveTab("ekskul")}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
             activeTab === "ekskul"
@@ -457,7 +422,7 @@ export default function WaliDashboard({
           }`}
         >
           <Award className="w-3.5 h-3.5 text-amber-600" />
-          <span>5. Ekstrakurikuler</span>
+          <span>4. Ekstrakurikuler</span>
         </button>
       </div>
 
@@ -730,122 +695,7 @@ export default function WaliDashboard({
         </div>
       )}
 
-      {/* TAB 4: KOKURIKULER P5RA (KBC - PANCA CINTA KMA 1503/2025) */}
-      {activeTab === "p5ra" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Heart className="w-5 h-5 text-red-600" />
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
-                  Kokurikuler P5RA Terintegrasi KBC (Kurikulum Berbasis Cinta)
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 font-normal">
-                Sesuai KMA Nomor 1503 Tahun 2025, dimensi projek berlandaskan <strong>Panca Cinta</strong>.
-              </p>
-            </div>
-            <button
-              onClick={handleSaveP5RA}
-              disabled={isSaving}
-              className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
-            >
-              <Save className="w-4 h-4" />
-              <span>{isSaving ? "Menyimpan..." : "Simpan P5RA / KBC"}</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                <tr>
-                  <th className="py-3 px-3 text-center w-24">NIS</th>
-                  <th className="py-3 px-3 w-44">Nama Lengkap Siswa</th>
-                  <th className="py-3 px-3 w-44">Tema Projek</th>
-                  <th className="py-3 px-3 w-44">Dimensi Panca Cinta</th>
-                  <th className="py-3 px-3 text-center w-36">Predikat</th>
-                  <th className="py-3 px-3">Catatan Deskripsi Projek</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {dataP5RA.map(row => (
-                  <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {row.nis}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {row.nama_siswa}
-                    </td>
-                    <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={row.tema}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setDataP5RA(prev =>
-                            prev.map(p => (p.nis === row.nis ? { ...p, tema: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                    <td className="p-1.5">
-                      <select
-                        value={row.dimensi}
-                        onChange={e => {
-                          const val = e.target.value as any;
-                          setDataP5RA(prev =>
-                            prev.map(p => (p.nis === row.nis ? { ...p, dimensi: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white font-semibold shadow-xs focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="Cinta Allah & Rasul">Cinta Allah & Rasul</option>
-                        <option value="Cinta Ilmu">Cinta Ilmu</option>
-                        <option value="Cinta Lingkungan">Cinta Lingkungan</option>
-                        <option value="Cinta Sesama">Cinta Sesama</option>
-                        <option value="Cinta Tanah Air">Cinta Tanah Air</option>
-                      </select>
-                    </td>
-                    <td className="p-1.5 text-center">
-                      <select
-                        value={row.predikat}
-                        onChange={e => {
-                          const val = e.target.value as any;
-                          setDataP5RA(prev =>
-                            prev.map(p => (p.nis === row.nis ? { ...p, predikat: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-slate-50 font-bold text-center shadow-xs focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="MB">MB (Mulai Berkembang)</option>
-                        <option value="BSh">BSh (Berkembang Sesuai Harapan)</option>
-                        <option value="BSB">BSB (Berkembang Sangat Baik)</option>
-                        <option value="SAB">SAB (Sangat Amat Berkembang)</option>
-                      </select>
-                    </td>
-                    <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={row.deskripsi}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setDataP5RA(prev =>
-                            prev.map(p => (p.nis === row.nis ? { ...p, deskripsi: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: EKSTRAKURIKULER (SELEKSI SISWA & EXCEL) */}
+      {/* TAB 4: EKSTRAKURIKULER (SELEKSI SISWA & EXCEL) */}
       {activeTab === "ekskul" && (
         <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
           <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">

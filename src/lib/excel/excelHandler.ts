@@ -824,6 +824,115 @@ export async function downloadExcelMapel(
   await triggerDownload(wb, `${prefix}_${cleanFilename(namaMapel)}_Kelas_${cleanFilename(kelas)}.xlsx`);
 }
 
+// =====================================================================
+// 2B. TEMPLATE TERINTEGRASI (ALL-IN-ONE: HARIAN 1-4, SELF REPORT, STS, SAS)
+// =====================================================================
+export async function downloadTemplateTerintegrasi(
+  kelas: string,
+  kodeMapel: string,
+  namaMapel: string,
+  data: NilaiMapelItem[],
+  options?: { includeExistingScores?: boolean }
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(`Terintegrasi_${cleanFilename(kodeMapel)}`);
+
+  const includeScores = Boolean(options?.includeExistingScores);
+
+  ws.getColumn(1).width = 16;  // A: NIS
+  ws.getColumn(2).width = 30;  // B: Nama Siswa
+  ws.getColumn(3).width = 11;  // C: PH 1
+  ws.getColumn(4).width = 24;  // D: Self Report 1
+  ws.getColumn(5).width = 11;  // E: PH 2
+  ws.getColumn(6).width = 24;  // F: Self Report 2
+  ws.getColumn(7).width = 11;  // G: PH 3
+  ws.getColumn(8).width = 24;  // H: Self Report 3
+  ws.getColumn(9).width = 11;  // I: PH 4
+  ws.getColumn(10).width = 24; // J: Self Report 4
+  ws.getColumn(11).width = 12; // K: STS (UTS)
+  ws.getColumn(12).width = 12; // L: SAS (UAS)
+  ws.getColumn(13).width = 32; // M: Catatan Mapel
+
+  const first = data.length > 0 ? data[0] : null;
+
+  // Baris 1: Peringatan & Judul Materi
+  const row1 = ws.addRow([
+    "JANGAN UBAH NIS & NAMA", "",
+    "Materi 1", "",
+    "Materi 2", "",
+    "Materi 3", "",
+    "Materi 4", "",
+    "", "", ""
+  ]);
+  row1.getCell(1).font = { bold: true, color: { argb: "FFDC2626" } };
+  row1.getCell(3).font = { bold: true };
+  row1.getCell(5).font = { bold: true };
+  row1.getCell(7).font = { bold: true };
+  row1.getCell(9).font = { bold: true };
+
+  // Baris 2: Input Judul Materi
+  const row2 = ws.addRow([
+    "", "",
+    first?.materi_1 || "Materi PH 1", "",
+    first?.materi_2 || "Materi PH 2", "",
+    first?.materi_3 || "Materi PH 3", "",
+    first?.materi_4 || "Materi PH 4", "",
+    "", "", ""
+  ]);
+  [3, 5, 7, 9].forEach(c => {
+    row2.getCell(c).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF08A" } };
+    row2.getCell(c).font = { bold: true, color: { argb: "FF854D0E" } };
+  });
+
+  // Baris 3: Header Kolom Nilai & Self Report
+  const row3 = ws.addRow([
+    "NIS", "Nama Siswa",
+    "Harian 1", "Self Report 1",
+    "Harian 2", "Self Report 2",
+    "Harian 3", "Self Report 3",
+    "Harian 4", "Self Report 4",
+    "STS (UTS)", "SAS (UAS)", "Catatan Mapel"
+  ]);
+  row3.eachCell((cell) => {
+    cell.fill = HEADER_FILL;
+    cell.font = HEADER_FONT;
+    cell.alignment = { vertical: "middle", horizontal: "center" };
+  });
+
+  // Baris 4+: Data Siswa
+  data.forEach((s) => {
+    const r = ws.addRow([
+      s.nis,
+      s.nama_siswa,
+      includeScores ? (s.nilai_harian_1 || "") : "",
+      includeScores ? (s.self_report_1 || "") : "",
+      includeScores ? (s.nilai_harian_2 || "") : "",
+      includeScores ? (s.self_report_2 || "") : "",
+      includeScores ? (s.nilai_harian_3 || "") : "",
+      includeScores ? (s.self_report_3 || "") : "",
+      includeScores ? (s.nilai_harian_4 || "") : "",
+      includeScores ? (s.self_report_4 || "") : "",
+      includeScores ? (s.nilai_uts || "") : "",
+      includeScores ? (s.nilai_uas || "") : "",
+      includeScores ? (s.catatan_mapel || "") : "",
+    ]);
+
+    r.getCell(1).fill = LOCKED_FILL;
+    r.getCell(1).font = LOCKED_FONT;
+    r.getCell(1).alignment = { horizontal: "center" };
+
+    r.getCell(2).fill = LOCKED_FILL;
+    r.getCell(2).font = LOCKED_FONT;
+
+    [3, 5, 7, 9, 11, 12].forEach(col => {
+      r.getCell(col).alignment = { horizontal: "center" };
+    });
+  });
+
+  const prefix = includeScores ? "Template_Terintegrasi_Isi" : "Template_Terintegrasi_Kosong";
+  await triggerDownload(wb, `${prefix}_${cleanFilename(namaMapel)}_Kelas_${cleanFilename(kelas)}.xlsx`);
+}
+
 export async function downloadExcelEkskul(
   kelas: string,
   namaEkskul: string,
@@ -1032,29 +1141,70 @@ export async function parseExcelUpload(
       return { dataMapel };
     }
 
-    // Format Default / Standar Single Worksheet
+    // Format Default / Standar Single Worksheet (Mendukung Template Terintegrasi & Legacy)
     const ws = wb.worksheets[0];
+    const row3 = ws.getRow(3);
+    const headerCols = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(c =>
+      String(row3.getCell(c).value || "").toLowerCase()
+    );
+    const isIntegrated = headerCols.some(h => h.includes("self report"));
+
     const row2 = ws.getRow(2);
-    const m1 = String(row2.getCell(3).value || "").trim();
-    const m2 = String(row2.getCell(4).value || "").trim();
-    const m3 = String(row2.getCell(5).value || "").trim();
-    const m4 = String(row2.getCell(6).value || "").trim();
+    const m1 = isIntegrated
+      ? String(row2.getCell(3).value || "").trim()
+      : String(row2.getCell(3).value || "").trim();
+    const m2 = isIntegrated
+      ? String(row2.getCell(5).value || "").trim()
+      : String(row2.getCell(4).value || "").trim();
+    const m3 = isIntegrated
+      ? String(row2.getCell(7).value || "").trim()
+      : String(row2.getCell(5).value || "").trim();
+    const m4 = isIntegrated
+      ? String(row2.getCell(9).value || "").trim()
+      : String(row2.getCell(6).value || "").trim();
+
+    const cleanCell = (v: any): any => {
+      if (v === null || v === undefined) return "";
+      if (typeof v === "object") {
+        if ("result" in v) return v.result;
+        if ("richText" in v && Array.isArray(v.richText)) {
+          return v.richText.map((t: any) => t.text || "").join("");
+        }
+      }
+      return v;
+    };
 
     const dataMapel: Partial<NilaiMapelItem>[] = [];
 
     ws.eachRow((row, rowNum) => {
       if (rowNum >= 4) {
-        const nis = String(row.getCell(1).value || "").trim();
-        const nama = String(row.getCell(2).value || "").trim();
+        const nis = String(cleanCell(row.getCell(1).value) || "").trim();
+        const nama = String(cleanCell(row.getCell(2).value) || "").trim();
         if (!nis) return;
 
-        const rawH1 = row.getCell(3).value;
-        const rawH2 = row.getCell(4).value;
-        const rawH3 = row.getCell(5).value;
-        const rawH4 = row.getCell(6).value;
-        const rawUts = row.getCell(7).value;
-        const rawUas = row.getCell(8).value;
-        const rawCat = row.getCell(9).value;
+        let rawH1, rawSR1, rawH2, rawSR2, rawH3, rawSR3, rawH4, rawSR4, rawUts, rawUas, rawCat;
+
+        if (isIntegrated) {
+          rawH1 = cleanCell(row.getCell(3).value);
+          rawSR1 = cleanCell(row.getCell(4).value);
+          rawH2 = cleanCell(row.getCell(5).value);
+          rawSR2 = cleanCell(row.getCell(6).value);
+          rawH3 = cleanCell(row.getCell(7).value);
+          rawSR3 = cleanCell(row.getCell(8).value);
+          rawH4 = cleanCell(row.getCell(9).value);
+          rawSR4 = cleanCell(row.getCell(10).value);
+          rawUts = cleanCell(row.getCell(11).value);
+          rawUas = cleanCell(row.getCell(12).value);
+          rawCat = cleanCell(row.getCell(13).value);
+        } else {
+          rawH1 = cleanCell(row.getCell(3).value);
+          rawH2 = cleanCell(row.getCell(4).value);
+          rawH3 = cleanCell(row.getCell(5).value);
+          rawH4 = cleanCell(row.getCell(6).value);
+          rawUts = cleanCell(row.getCell(7).value);
+          rawUas = cleanCell(row.getCell(8).value);
+          rawCat = cleanCell(row.getCell(9).value);
+        }
 
         const rowItem: any = {
           nis: nis,
@@ -1066,9 +1216,13 @@ export async function parseExcelUpload(
         };
 
         if (rawH1 !== null && rawH1 !== undefined && String(rawH1).trim() !== "") rowItem.nilai_harian_1 = rawH1;
+        if (rawSR1 !== null && rawSR1 !== undefined && String(rawSR1).trim() !== "") rowItem.self_report_1 = String(rawSR1).trim();
         if (rawH2 !== null && rawH2 !== undefined && String(rawH2).trim() !== "") rowItem.nilai_harian_2 = rawH2;
+        if (rawSR2 !== null && rawSR2 !== undefined && String(rawSR2).trim() !== "") rowItem.self_report_2 = String(rawSR2).trim();
         if (rawH3 !== null && rawH3 !== undefined && String(rawH3).trim() !== "") rowItem.nilai_harian_3 = rawH3;
+        if (rawSR3 !== null && rawSR3 !== undefined && String(rawSR3).trim() !== "") rowItem.self_report_3 = String(rawSR3).trim();
         if (rawH4 !== null && rawH4 !== undefined && String(rawH4).trim() !== "") rowItem.nilai_harian_4 = rawH4;
+        if (rawSR4 !== null && rawSR4 !== undefined && String(rawSR4).trim() !== "") rowItem.self_report_4 = String(rawSR4).trim();
         if (rawUts !== null && rawUts !== undefined && String(rawUts).trim() !== "") rowItem.nilai_uts = rawUts;
         if (rawUas !== null && rawUas !== undefined && String(rawUas).trim() !== "") rowItem.nilai_uas = rawUas;
         if (rawCat !== null && rawCat !== undefined && String(rawCat).trim() !== "") rowItem.catatan_mapel = String(rawCat).trim();
