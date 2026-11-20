@@ -697,10 +697,10 @@ export default function GuruDashboard({
   ], [selectedKodeMapel, selectedKelas, tipePenilaian, selectedNamaEkskul, bobot]);
 
   const guruFooterActions = useMemo(() => [
-    ...(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && onSwitchToWali
+    ...(onSwitchToWali
       ? [
           {
-            label: `Ke Tugas Wali (${currentUser.kelas_diampu})`,
+            label: "Pindah ke Ruang Wali Kelas",
             icon: UserCheck,
             onClick: onSwitchToWali,
             variant: "brand" as const,
@@ -713,7 +713,7 @@ export default function GuruDashboard({
       onClick: onLogout,
       variant: "danger" as const,
     },
-  ], [currentUser.kelas_diampu, onSwitchToWali, onLogout]);
+  ], [onSwitchToWali, onLogout]);
 
   return (
     <div className="flex w-full min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-4.5rem)]">
@@ -781,13 +781,14 @@ export default function GuruDashboard({
             <span>Profil & Sandi</span>
           </button>
 
-          {currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && onSwitchToWali && (
+          {onSwitchToWali && (
             <button
               onClick={onSwitchToWali}
-              className="btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
+              className="btn-secondary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
+              title="Pindah ke Halaman Pengelolaan Wali Kelas"
             >
-              <UserCheck className="w-4 h-4 text-emerald-700" />
-              <span>Ke Tugas Wali ({currentUser.kelas_diampu})</span>
+              <UserCheck className="w-4 h-4 text-teal-700" />
+              <span>📋 Buka Ruang Wali Kelas</span>
             </button>
           )}
         </div>

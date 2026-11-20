@@ -679,7 +679,8 @@ export default function HomePage() {
 
   // ================= VIEW 3: MAIN DASHBOARD POST-LOGIN =================
   const activeCfg = schoolConfig || getSchoolConfig(selectedMadrasah);
-  const isDualRole = currentUser.role === "guru_walikelas" || Boolean(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-");
+  const isTeacherUser = currentUser.role !== "admin" && currentUser.role !== "kamad";
+  const isDualRole = isTeacherUser || currentUser.role === "guru_walikelas" || Boolean(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-");
 
   return (
     <div className={`min-h-screen bg-slate-50 flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
@@ -695,10 +696,10 @@ export default function HomePage() {
           onOpenLegger={() => handleOpenLegger()}
           onOpenCetakRapor={() => handleOpenCetakRapor()}
           onOpenSearch={() => setIsSearchOpen(true)}
-          isWali={currentUser.role === "wali_kelas" || currentUser.role === "guru_walikelas" || isDualRole}
+          isWali={isTeacherUser || currentUser.role === "wali_kelas" || currentUser.role === "guru_walikelas" || isDualRole}
           dualRoleMode={dualRoleMode}
-          onToggleDualRole={isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" ? mode => setDualRoleMode(mode) : undefined}
-          kelasDiampu={currentUser.kelas_diampu}
+          onToggleDualRole={isTeacherUser ? mode => setDualRoleMode(mode) : undefined}
+          kelasDiampu={currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" ? currentUser.kelas_diampu : undefined}
           onToggleMobileMenu={() => setIsMobileSidebarOpen(prev => !prev)}
         />
       </div>
@@ -721,7 +722,7 @@ export default function HomePage() {
         )}
 
         {/* 2. VIEW GURU MAPEL */}
-        {(currentUser.role === "guru" || (isDualRole && dualRoleMode === "guru")) && currentUser.role !== "admin" && (
+        {isTeacherUser && dualRoleMode === "guru" && (
           <GuruDashboard
             madrasahId={selectedMadrasah}
             currentUser={currentUser}
@@ -732,7 +733,7 @@ export default function HomePage() {
             tahun={filterTahun}
             semester={filterSemester}
             activePeriodLabel={activePeriod?.label}
-            onSwitchToWali={isDualRole ? () => setDualRoleMode("wali") : undefined}
+            onSwitchToWali={() => setDualRoleMode("wali")}
             onUserUpdated={u => setCurrentUser(u)}
             onLogout={handleLogout}
             isMobileSidebarOpen={isMobileSidebarOpen}
@@ -742,7 +743,7 @@ export default function HomePage() {
         )}
 
         {/* 3. VIEW WALI KELAS */}
-        {(currentUser.role === "wali_kelas" || (isDualRole && dualRoleMode === "wali")) && currentUser.role !== "admin" && (
+        {isTeacherUser && dualRoleMode === "wali" && (
           <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
             <WaliDashboard
               madrasahId={selectedMadrasah}
@@ -756,7 +757,7 @@ export default function HomePage() {
               activePeriodLabel={activePeriod?.label}
               onOpenLegger={k => handleOpenLegger(k)}
               onOpenCetakRapor={k => handleOpenCetakRapor(k)}
-              onSwitchToGuru={isDualRole ? () => setDualRoleMode("guru") : undefined}
+              onSwitchToGuru={() => setDualRoleMode("guru")}
             />
           </div>
         )}

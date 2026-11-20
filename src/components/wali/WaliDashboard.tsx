@@ -206,9 +206,21 @@ export default function WaliDashboard({
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">
                 Wali Kelas &bull; {config.jenjang}
               </span>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-                Kelas {activeKelas}
-              </span>
+              <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-600">Pilih Kelas:</span>
+                <select
+                  value={activeKelas}
+                  onChange={e => setActiveKelas(e.target.value)}
+                  className="text-xs font-bold text-teal-900 bg-white border border-slate-200 rounded px-1.5 py-0.5 outline-none cursor-pointer shadow-2xs"
+                  title="Pilih Kelas yang Ingin Dikelola"
+                >
+                  {sortedKelas.map(k => (
+                    <option key={k} value={k}>
+                      Kelas {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
                 📅 {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
               </span>
@@ -217,7 +229,7 @@ export default function WaliDashboard({
               {currentUser.nama_user}
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              {config.nama_madrasah} &bull; Membina {dataWali.length} Peserta Didik
+              {config.nama_madrasah} &bull; Membina {dataWali.length} Peserta Didik (Kelas {activeKelas})
             </p>
           </div>
         </div>
@@ -227,9 +239,10 @@ export default function WaliDashboard({
           {onSwitchToGuru && (
             <button
               onClick={onSwitchToGuru}
-              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 shadow-2xs transition"
+              title="Kembali ke Ruang Guru Mapel"
             >
-              <span>👨‍🏫 Ke Guru Mapel</span>
+              <span>👨‍🏫 Buka Ruang Guru (Nilai Mapel)</span>
             </button>
           )}
 

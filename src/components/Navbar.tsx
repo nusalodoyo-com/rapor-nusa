@@ -89,32 +89,50 @@ export default function Navbar({
           </div>
         </div>
 
-        {/* Center: Segmented Switcher Ruang Guru vs Ruang Wali Kelas (Tampil jika Peran Ganda) */}
+        {/* Center: Segmented Switcher Ruang Guru vs Ruang Wali Kelas */}
         {currentUser && onToggleDualRole && (
-          <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">
-            <button
-              type="button"
-              onClick={() => onToggleDualRole("guru")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                dualRoleMode === "guru"
-                  ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <span>👨‍🏫 Ruang Guru (Nilai Mapel)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleDualRole("wali")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                dualRoleMode === "wali"
-                  ? "bg-white text-teal-800 shadow-sm border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <span>📋 Ruang Wali ({kelasDiampu || "Binaan"})</span>
-            </button>
-          </div>
+          <>
+            <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">
+              <button
+                type="button"
+                onClick={() => onToggleDualRole("guru")}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                  dualRoleMode === "guru"
+                    ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span>👨‍🏫 Ruang Guru (Nilai Mapel)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleDualRole("wali")}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                  dualRoleMode === "wali"
+                    ? "bg-white text-teal-800 shadow-sm border border-slate-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span>📋 Ruang Wali ({kelasDiampu || "Binaan"})</span>
+              </button>
+            </div>
+
+            {/* Mobile Switcher */}
+            <div className="flex md:hidden items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => onToggleDualRole(dualRoleMode === "guru" ? "wali" : "guru")}
+                className={`px-2 py-1 rounded text-[11px] font-bold flex items-center gap-1 transition ${
+                  dualRoleMode === "wali"
+                    ? "bg-teal-700 text-white shadow-2xs"
+                    : "bg-emerald-700 text-white shadow-2xs"
+                }`}
+                title="Sentuh untuk ganti ke Ruang Guru / Wali"
+              >
+                <span>{dualRoleMode === "guru" ? "👨‍🏫 Mode: Guru" : "📋 Mode: Wali"}</span>
+              </button>
+            </div>
+          </>
         )}
 
         {/* Right side controls */}
