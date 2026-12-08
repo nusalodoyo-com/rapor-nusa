@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  ArrowLeft
+  Lock
 } from "lucide-react";
 import { NilaiMapelItem, MadrasahId } from "@/types";
 import {
@@ -21,11 +21,14 @@ import {
 interface RiwayatImporModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onRestore: (restoredData: NilaiMapelItem[], message: string) => void;
+  onRestore: (restoredData: NilaiMapelItem[], message: string) => boolean | void;
   madrasahId: MadrasahId;
   kodeMapel: string;
   namaMapel: string;
   kelas: string;
+  tahun: string;
+  semester: string;
+  isLocked?: boolean;
 }
 
 export default function RiwayatImporModal({
@@ -36,6 +39,9 @@ export default function RiwayatImporModal({
   kodeMapel,
   namaMapel,
   kelas,
+  tahun,
+  semester,
+  isLocked = false,
 }: RiwayatImporModalProps) {
   const [historyList, setHistoryList] = useState<ImportHistoryRecord[]>([]);
   const [selectedRecord, setSelectedRecord] = useState<ImportHistoryRecord | null>(null);
@@ -49,19 +55,27 @@ export default function RiwayatImporModal({
       setIsConfirmingUndo(false);
       setActionMsg(null);
     }
-  }, [isOpen, madrasahId, kodeMapel, kelas]);
+  }, [isOpen, madrasahId, kodeMapel, kelas, tahun, semester]);
 
   const loadHistory = () => {
-    const list = getImportHistory(madrasahId, kodeMapel, kelas);
+    const list = getImportHistory(madrasahId, kodeMapel, kelas, tahun, semester);
     setHistoryList(list);
   };
 
   if (!isOpen) return null;
 
   const handleExecuteRollback = (record: ImportHistoryRecord) => {
-    const res = rollbackImport(madrasahId, kodeMapel, kelas, record.id);
+    if (isLocked) {
+      alert("Tidak dapat mengurungkan impor: Nilai kelas ini sudah terkunci / terkirim ke wali kelas.");
+      return;
+    }
+
+    const res = rollbackImport(madrasahId, kodeMapel, kelas, record.id, tahun, semester, isLocked);
     if (res.success && res.restoredData) {
-      onRestore(res.restoredData, res.message);
+      const restored = onRestore(res.restoredData, res.message);
+      if (restored === false) {
+        return;
+      }
       loadHistory();
       setIsConfirmingUndo(false);
       setSelectedRecord(null);
@@ -86,7 +100,7 @@ export default function RiwayatImporModal({
                 Riwayat Impor & Fitur Urungkan (Undo)
               </h3>
               <p className="text-xs sm:text-sm text-slate-500">
-                {namaMapel} • Kelas {kelas}
+                {namaMapel} • Kelas {kelas} • {tahun} (Sem. {semester})
               </p>
             </div>
           </div>
@@ -101,6 +115,15 @@ export default function RiwayatImporModal({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+          {isLocked && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Nilai kelas ini sedang <strong>terkunci / terkirim</strong> ke Wali Kelas. Fitur Urungkan (Undo) dinonaktifkan sampai kunci dibuka.
+              </span>
+            </div>
+          )}
+
           {actionMsg && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -203,11 +226,13 @@ export default function RiwayatImporModal({
                     {!item.isUndone && (
                       <button
                         type="button"
+                        disabled={isLocked}
                         onClick={() => {
+                          if (isLocked) return;
                           setSelectedRecord(item);
                           setIsConfirmingUndo(true);
                         }}
-                        className="w-full sm:w-auto px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:border-rose-400 hover:text-rose-600 transition-colors shadow-xs flex items-center justify-center gap-1.5"
+                        className="w-full sm:w-auto px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:border-rose-400 hover:text-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs flex items-center justify-center gap-1.5"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Urungkan (Undo)</span>

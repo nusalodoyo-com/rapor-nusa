@@ -4,9 +4,12 @@ import React, { useState, useEffect, useMemo } from "react";
 import {
   MadrasahId,
   User,
+  TeacherAssignment,
   HomeroomAssignment,
   SchoolConfig,
   Siswa,
+  Mapel,
+  Ekskul,
   AcademicPeriod,
   LoginLogItem,
   MatriksOverviewMadrasah,
@@ -14,18 +17,30 @@ import {
   ApiIntegrationConfig,
   SyncLogItem,
   SiNusaStudentPayload,
-  SyncBatchResult,
 } from "@/types";
+import { getTingkatFromKelas } from "@/lib/grading";
 import {
   getTeachers,
   addTeacher,
   updateTeacher,
   deleteTeacher,
+  getTeacherAssignments,
+  addTeacherAssignment,
+  deleteTeacherAssignment,
   getHomeroomAssignments,
   setHomeroomAssignment,
-  getRekapKirimNilaiKelas,
   updateSchoolConfig,
   getAllSiswa,
+  addSiswa,
+  updateSiswa,
+  deleteSiswa,
+  getMapelList,
+  addMapel,
+  updateMapel,
+  deleteMapel,
+  getEkskulList,
+  addEkskul,
+  deleteEkskul,
   sortRombelList,
   getAcademicPeriods,
   getActivePeriod,
@@ -34,20 +49,21 @@ import {
   getLoginLogs,
   clearLoginLogs,
   getMatriksNilaiMadrasah,
+  invalidateQueryCache,
   getIntegrationConfig,
   saveIntegrationConfig,
   getSyncLogs,
+  appendSyncLogs,
   clearSyncLogs,
   buildSiNusaPayloads,
   DEFAULT_SINUSA_CONFIG,
   saveKamadTtd,
   resetTeacherPassword,
   resetAllTeachersPassword,
+  exportMadrasahBackup,
+  importMadrasahBackup,
 } from "@/lib/storage";
 import dynamic from "next/dynamic";
-const CetakDataGuruModal = dynamic(() => import("./CetakDataGuruModal"), {
-  ssr: false,
-});
 import { downloadBulkLeggerExcel } from "@/lib/excel/excelHandler";
 import {
   Users,
@@ -67,20 +83,14 @@ import {
   GraduationCap,
   BarChart3,
   Check,
-  AlertTriangle,
-  XCircle,
   Eye,
   RefreshCw,
   Laptop,
-  Calendar,
   Grid,
   List,
-  Sparkles,
   Globe,
   Radio,
   Send,
-  Key,
-  ExternalLink,
   Code,
   Lock,
   Unlock,
@@ -88,21 +98,89 @@ import {
   Upload,
   Download,
   FileSpreadsheet,
-  HelpCircle,
   Copy,
-  ArrowLeftRight,
   KeyRound,
   RotateCcw,
   Printer,
+  ClipboardList,
+  Database,
+  Layers,
 } from "lucide-react";
+
+const CetakDataGuruModal = dynamic(() => import("./CetakDataGuruModal"), {
+  ssr: false,
+});
 
 interface Props {
   madrasahId: MadrasahId;
   config: SchoolConfig;
   allKelas: string[];
   allMapel: { kode: string; nama: string; kelompok?: string; kkm?: number }[];
+  activePeriod?: AcademicPeriod;
+  academicPeriods?: AcademicPeriod[];
+  onSelectPeriod?: (periodId: string) => void;
+  onPeriodsUpdated?: (periods: AcademicPeriod[]) => void;
   onConfigUpdated: (cfg: SchoolConfig) => void;
+  onMasterDataUpdated?: () => void;
   onSwitchMadrasah?: (mid?: MadrasahId) => void;
+}
+
+type AdminTab =
+  | "visualisasi"
+  | "guru"
+  | "plotting"
+  | "wali"
+  | "siswa"
+  | "kurikulum"
+  | "logs"
+  | "pengaturan"
+  | "integrasi";
+
+function getNextSuggestedStartYear(periodList: AcademicPeriod[]): number {
+  let maxYear = new Date().getFullYear();
+  for (const p of periodList) {
+    const start = parseInt((p.tahun || "").split("/")[0], 10);
+    if (Number.isFinite(start) && start > maxYear) {
+      maxYear = start;
+    }
+  }
+  return maxYear + 1;
+}
+
+function compressSignatureImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.onload = ev => {
+      const dataUrl = String(ev.target?.result || "");
+      const img = new Image();
+      img.onerror = () => reject(new Error("Format gambar tidak dapat dibaca."));
+      img.onload = () => {
+        const MAX_W = 600;
+        const MAX_H = 240;
+        let { width, height } = img;
+        const ratio = Math.min(1, MAX_W / width, MAX_H / height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        // Pertahankan transparansi PNG untuk tanda tangan
+        const compressed = canvas.toDataURL("image/png", 0.85);
+        resolve(compressed);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function AdminDashboard({
@@ -110,22 +188,27 @@ export default function AdminDashboard({
   config,
   allKelas,
   allMapel,
+  activePeriod: propActivePeriod,
+  academicPeriods: propAcademicPeriods,
+  onSelectPeriod,
+  onPeriodsUpdated,
   onConfigUpdated,
+  onMasterDataUpdated,
   onSwitchMadrasah,
 }: Props) {
-  const [activeTab, setActiveTab] = useState<
-    "visualisasi" | "guru" | "wali" | "siswa" | "monitoring" | "logs" | "pengaturan" | "integrasi"
-  >("visualisasi");
+  const [activeTab, setActiveTab] = useState<AdminTab>("visualisasi");
 
   const [teachers, setTeachers] = useState<User[]>([]);
+  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
   const [homerooms, setHomerooms] = useState<HomeroomAssignment[]>([]);
   const [allSiswa, setAllSiswa] = useState<Siswa[]>([]);
+  const [mapelList, setMapelList] = useState<Mapel[]>([]);
+  const [ekskulList, setEkskulList] = useState<Ekskul[]>([]);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Urutan rombel yang rapi VII -> VIII -> IX atau X -> XI -> XII
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
-  // Visualisasi Data Penilaian State
+  // Tab 1: Visualisasi Data Penilaian State
   const [matriksOverview, setMatriksOverview] = useState<MatriksOverviewMadrasah | null>(null);
   const [visViewMode, setVisViewMode] = useState<"grid" | "matrix">("grid");
   const [visFilterStatus, setVisFilterStatus] = useState<"all" | "lengkap" | "sebagian" | "kosong">("all");
@@ -133,24 +216,10 @@ export default function AdminDashboard({
   const [visSearchKelas, setVisSearchKelas] = useState<string>("");
   const [selectedDetailKelas, setSelectedDetailKelas] = useState<MatriksKelasProgress | null>(null);
 
-  // Riwayat Log Login State
-  const [loginLogs, setLoginLogs] = useState<LoginLogItem[]>([]);
-  const [logSearchQuery, setLogSearchQuery] = useState("");
-  const [logFilterRole, setLogFilterRole] = useState("all");
-  const [logFilterStatus, setLogFilterStatus] = useState("all");
-  const [logsPage, setLogsPage] = useState(1);
-  const LOGS_PER_PAGE = 15;
-
-  // Search filter for teacher table
+  // Tab 2: Manajemen Guru State
   const [searchTeacher, setSearchTeacher] = useState("");
   const [teacherPage, setTeacherPage] = useState(1);
   const TEACHERS_PER_PAGE = 15;
-
-  // Search filter for siswa table
-  const [searchSiswaQuery, setSearchSiswaQuery] = useState("");
-  const [filterSiswaKelas, setFilterSiswaKelas] = useState("all");
-
-  // Form states: Tambah Guru
   const [newNama, setNewNama] = useState("");
   const [newNip, setNewNip] = useState("-");
   const [newJk, setNewJk] = useState<"L" | "P">("L");
@@ -165,25 +234,62 @@ export default function AdminDashboard({
   const [editUsername, setEditUsername] = useState("");
   const [editPassword, setEditPassword] = useState("");
 
-  // Form states: Penugasan Wali Kelas
+  // Tab 3: Plotting Mengajar (TeacherAssignment) State
+  const [plotGuruId, setPlotGuruId] = useState("");
+  const [plotKodeMapel, setPlotKodeMapel] = useState("");
+  const [plotKelasTarget, setPlotKelasTarget] = useState("");
+  const [plotFilterKelas, setPlotFilterKelas] = useState("all");
+  const [plotSearch, setPlotSearch] = useState("");
+
+  // Tab 4: Penugasan Wali Kelas State
   const [waliKelasTarget, setWaliKelasTarget] = useState("");
   const [waliGuruTarget, setWaliGuruTarget] = useState("");
 
-  // Monitoring selected class
-  const [monitorKelas, setMonitorKelas] = useState("");
+  // Tab 5: Database Siswa State (CRUD + Pagination)
+  const [searchSiswaQuery, setSearchSiswaQuery] = useState("");
+  const [filterSiswaKelas, setFilterSiswaKelas] = useState("all");
+  const [siswaPage, setSiswaPage] = useState(1);
+  const SISWA_PER_PAGE = 25;
+  const [isSiswaModalOpen, setIsSiswaModalOpen] = useState(false);
+  const [editingSiswa, setEditingSiswa] = useState<Siswa | null>(null);
+  const [formSiswaNis, setFormSiswaNis] = useState("");
+  const [formSiswaNisn, setFormSiswaNisn] = useState("");
+  const [formSiswaNama, setFormSiswaNama] = useState("");
+  const [formSiswaJk, setFormSiswaJk] = useState<"L" | "P">("L");
+  const [formSiswaKelas, setFormSiswaKelas] = useState("");
+  const [formSiswaOrtu, setFormSiswaOrtu] = useState("");
 
-  // Form config
+  // Tab 6: Kurikulum (Mapel & KKM + Ekskul) State
+  const [newMapelKode, setNewMapelKode] = useState("");
+  const [newMapelNama, setNewMapelNama] = useState("");
+  const [newMapelKelompok, setNewMapelKelompok] = useState<"A" | "B" | "C">("B");
+  const [newMapelKkm, setNewMapelKkm] = useState(75);
+  const [newMapelFase, setNewMapelFase] = useState<"D" | "E" | "F">(madrasahId === "mts" ? "D" : "E");
+  const [editingMapel, setEditingMapel] = useState<Mapel | null>(null);
+  const [newEkskulNama, setNewEkskulNama] = useState("");
+  const [newEkskulPembina, setNewEkskulPembina] = useState("");
+
+  // Tab 7: Riwayat Log Login State
+  const [loginLogs, setLoginLogs] = useState<LoginLogItem[]>([]);
+  const [logSearchQuery, setLogSearchQuery] = useState("");
+  const [logFilterRole, setLogFilterRole] = useState("all");
+  const [logFilterStatus, setLogFilterStatus] = useState("all");
+  const [logsPage, setLogsPage] = useState(1);
+  const LOGS_PER_PAGE = 15;
+
+  // Tab 8: Pengaturan & Periode & Backup State
   const [cfgNamaKamad, setCfgNamaKamad] = useState(config.kepala_madrasah);
   const [cfgNipKamad, setCfgNipKamad] = useState(config.nip_kepala);
   const [cfgTglRapor, setCfgTglRapor] = useState(config.tanggal_rapor || "19 Desember 2026");
   const [cfgKotaTgl, setCfgKotaTgl] = useState(config.kota_tanggal || "Blitar");
+  const [periods, setPeriods] = useState<AcademicPeriod[]>(propAcademicPeriods || []);
+  const [activePeriodId, setActivePeriodId] = useState(propActivePeriod?.id || "");
+  const [newYearInput, setNewYearInput] = useState(2031);
+  const [kamadTtdBase64, setKamadTtdBase64] = useState<string>(config.ttd_kamad_url || "");
+  const [isDownloadingBulk, setIsDownloadingBulk] = useState(false);
+  const [isCetakGuruModalOpen, setIsCetakGuruModalOpen] = useState(false);
 
-  // Academic Periods State
-  const [periods, setPeriods] = useState<AcademicPeriod[]>([]);
-  const [activePeriodId, setActivePeriodId] = useState("");
-  const [newYearInput, setNewYearInput] = useState(2028);
-
-  // Integrasi SI-NUSA State
+  // Tab 9: Integrasi SI-NUSA State
   const [integrationConfig, setIntegrationConfig] = useState<ApiIntegrationConfig>(DEFAULT_SINUSA_CONFIG);
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
   const [inputTargetName, setInputTargetName] = useState("SI-NUSA Portal (Pusat)");
@@ -199,40 +305,99 @@ export default function AdminDashboard({
   const [syncLogSearch, setSyncLogSearch] = useState("");
   const [syncLogFilterStatus, setSyncLogFilterStatus] = useState<"all" | "SUCCESS" | "FAILED">("all");
   const [previewSamplePayload, setPreviewSamplePayload] = useState<SiNusaStudentPayload | null>(null);
-
-  // TTD Kepala Madrasah & Bulk Download State
-  const [kamadTtdBase64, setKamadTtdBase64] = useState<string>(config.ttd_kamad_url || "");
-  const [isDownloadingBulk, setIsDownloadingBulk] = useState(false);
-  const [isCetakGuruModalOpen, setIsCetakGuruModalOpen] = useState(false);
   const [activeApiDocTab, setActiveApiDocTab] = useState<"laravel" | "express" | "curl" | "json">("laravel");
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
+  // Sinkronkan seluruh form pengaturan saat config atau madrasahId berubah
   useEffect(() => {
+    setCfgNamaKamad(config.kepala_madrasah || "");
+    setCfgNipKamad(config.nip_kepala || "");
+    setCfgTglRapor(config.tanggal_rapor || "24 Oktober 2026");
+    setCfgKotaTgl(config.kota_tanggal || "Blitar");
     setKamadTtdBase64(config.ttd_kamad_url || "");
+    setNewMapelFase(madrasahId === "mts" ? "D" : "E");
   }, [config, madrasahId]);
 
-  const refreshData = () => {
+  // Reset seluruh filter & paginasi ketika pindah madrasah (MTs <-> MA)
+  useEffect(() => {
+    setVisFilterStatus("all");
+    setVisFilterTingkat("all");
+    setVisSearchKelas("");
+    setSelectedDetailKelas(null);
+    setSearchTeacher("");
+    setTeacherPage(1);
+    setPlotFilterKelas("all");
+    setPlotSearch("");
+    setSearchSiswaQuery("");
+    setFilterSiswaKelas("all");
+    setSiswaPage(1);
+    setLogSearchQuery("");
+    setLogFilterRole("all");
+    setLogFilterStatus("all");
+    setLogsPage(1);
+    setSyncLogSearch("");
+    setSyncLogFilterStatus("all");
+    setShowToken(false);
+    setEditingTeacher(null);
+    setEditingMapel(null);
+    setIsSiswaModalOpen(false);
+  }, [madrasahId]);
+
+  // Sinkronkan target kelas setiap kali sortedKelas (madrasah) berubah
+  useEffect(() => {
+    const first = sortedKelas[0] || "";
+    setWaliKelasTarget(prev => (prev && sortedKelas.includes(prev) ? prev : first));
+    setSelectedSyncClass(prev => (prev && sortedKelas.includes(prev) ? prev : first));
+    setPlotKelasTarget(prev => (prev && sortedKelas.includes(prev) ? prev : first));
+    setFormSiswaKelas(prev => (prev && sortedKelas.includes(prev) ? prev : first));
+  }, [sortedKelas]);
+
+  // Sinkronkan pre-selected waliGuruTarget sesuai kelas yang dipilih di Tab Wali Kelas
+  useEffect(() => {
+    if (!waliKelasTarget) {
+      setWaliGuruTarget("");
+      return;
+    }
+    const existing = homerooms.find(h => h.kelas === waliKelasTarget);
+    setWaliGuruTarget(existing?.wali_guru_id || "");
+  }, [waliKelasTarget, homerooms]);
+
+  const refreshData = (forceInvalidateCache = false) => {
+    if (forceInvalidateCache) {
+      invalidateQueryCache(madrasahId);
+    }
+
     const t = getTeachers(madrasahId);
     setTeachers(t);
+    const a = getTeacherAssignments(madrasahId);
+    setAssignments(a);
     const h = getHomeroomAssignments(madrasahId);
     setHomerooms(h);
     const s = getAllSiswa(madrasahId);
     setAllSiswa(s);
+    const mp = getMapelList(madrasahId);
+    setMapelList(mp);
+    const eks = getEkskulList(madrasahId);
+    setEkskulList(eks);
+
+    if (t.length > 0 && !plotGuruId) setPlotGuruId(t[0].id);
+    if (mp.length > 0 && (!plotKodeMapel || !mp.some(m => m.kode_mapel === plotKodeMapel))) {
+      setPlotKodeMapel(mp[0].kode_mapel);
+    }
 
     const pers = getAcademicPeriods(madrasahId);
     setPeriods(pers);
-    const curActive = getActivePeriod(madrasahId);
+    setNewYearInput(getNextSuggestedStartYear(pers));
+
+    const curActive = propActivePeriod || getActivePeriod(madrasahId);
     setActivePeriodId(curActive.id);
 
-    // Refresh Matriks Visualisasi Pengisian Nilai
     const overview = getMatriksNilaiMadrasah(madrasahId, curActive.tahun, curActive.semester);
     setMatriksOverview(overview);
 
-    // Refresh Log Riwayat Login
     const logs = getLoginLogs(madrasahId);
     setLoginLogs(logs);
 
-    // Refresh Konfigurasi Integrasi SI-NUSA & Sync Logs
     const intCfg = getIntegrationConfig(madrasahId);
     setIntegrationConfig(intCfg);
     setInputTargetName(intCfg.target_name);
@@ -242,17 +407,27 @@ export default function AdminDashboard({
 
     const sLogs = getSyncLogs(madrasahId);
     setSyncLogs(sLogs);
-
-    if (sortedKelas.length > 0 && !waliKelasTarget) setWaliKelasTarget(sortedKelas[0]);
-    if (sortedKelas.length > 0 && !monitorKelas) setMonitorKelas(sortedKelas[0]);
-    if (sortedKelas.length > 0 && !selectedSyncClass) setSelectedSyncClass(sortedKelas[0]);
   };
 
+  // Sinkronisasi dua arah ketika madrasahId, activePeriod dari Navbar, atau daftar periode berubah
   useEffect(() => {
-    refreshData();
-  }, [madrasahId]);
+    refreshData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, propActivePeriod?.id, propActivePeriod?.tahun, propActivePeriod?.semester, propAcademicPeriods?.length]);
 
-  // Guru Handlers
+  const effectiveActivePeriod = useMemo(() => {
+    if (propActivePeriod) return propActivePeriod;
+    return periods.find(p => p.id === activePeriodId) || getActivePeriod(madrasahId);
+  }, [propActivePeriod, periods, activePeriodId, madrasahId]);
+
+  const effectiveMapelHeaders = useMemo(() => {
+    if (mapelList.length > 0) {
+      return mapelList.map(m => ({ kode: m.kode_mapel, nama: m.nama_mapel, kelompok: m.kelompok, kkm: m.kkm }));
+    }
+    return allMapel;
+  }, [mapelList, allMapel]);
+
+  // ==================== HANDLERS: GURU ====================
   const handleAddTeacher = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNama.trim() || !newUsername.trim()) {
@@ -264,7 +439,7 @@ export default function AdminDashboard({
       nip: newNip,
       jenis_kelamin: newJk,
       username: newUsername,
-      password: newPassword,
+      password: newPassword.trim() || "Lodoyo2026",
     });
     if (res.success) {
       setMessage({ type: "success", text: res.message });
@@ -272,7 +447,7 @@ export default function AdminDashboard({
       setNewNip("-");
       setNewUsername("");
       setNewPassword("Lodoyo2026");
-      refreshData();
+      refreshData(true);
     } else {
       setMessage({ type: "error", text: res.message });
     }
@@ -284,7 +459,8 @@ export default function AdminDashboard({
     setEditNip(t.nip || "-");
     setEditJk(t.jenis_kelamin || "L");
     setEditUsername(t.username);
-    setEditPassword(t.password || "Matsamuda22");
+    // Jangan menampilkan password pribadi eksisting secara terbuka; kosong berarti tidak diubah
+    setEditPassword("");
   };
 
   const handleSaveEditTeacher = (e: React.FormEvent) => {
@@ -295,56 +471,86 @@ export default function AdminDashboard({
       return;
     }
 
+    const nextPassword = editPassword.trim()
+      ? editPassword.trim()
+      : editingTeacher.password || "Lodoyo2026";
+
     const res = updateTeacher(madrasahId, {
       ...editingTeacher,
       nama_user: editNama.trim(),
       nip: editNip.trim(),
       jenis_kelamin: editJk,
       username: editUsername.trim().toLowerCase(),
-      password: editPassword.trim(),
+      password: nextPassword,
     });
 
     if (res.success) {
       setMessage({ type: "success", text: res.message });
       setEditingTeacher(null);
-      refreshData();
+      refreshData(true);
     } else {
       setMessage({ type: "error", text: res.message });
     }
   };
 
   const handleDeleteTeacher = (id: string, nama: string) => {
-    if (confirm(`Hapus guru ${nama} dari sistem? Penugasan wali kelas terkait juga akan dibersihkan.`)) {
+    if (confirm(`Hapus guru ${nama} dari sistem? Penugasan mengajar & wali kelas terkait juga akan dibersihkan.`)) {
       deleteTeacher(madrasahId, id);
       setMessage({ type: "success", text: `Guru ${nama} telah dihapus.` });
-      refreshData();
+      refreshData(true);
     }
   };
 
   const handleResetSinglePassword = (t: User) => {
     if (confirm(`Reset kata sandi guru "${t.nama_user}" (@${t.username}) ke default "Lodoyo2026"?`)) {
       const res = resetTeacherPassword(madrasahId, t.id);
-      if (res.success) {
-        setMessage({ type: "success", text: res.message });
-        refreshData();
-      } else {
-        setMessage({ type: "error", text: res.message });
-      }
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) refreshData(false);
     }
   };
 
   const handleResetAllPasswords = () => {
-    if (confirm(`Apakah Anda yakin ingin me-reset seluruh kata sandi (${teachers.length} guru) ke default "Lodoyo2026"? Tindakan ini akan mengembalikan semua password guru menjadi Lodoyo2026.`)) {
+    if (
+      confirm(
+        `Apakah Anda yakin ingin me-reset seluruh kata sandi (${teachers.length} guru) ke default "Lodoyo2026"?`
+      )
+    ) {
       const res = resetAllTeachersPassword(madrasahId);
-      if (res.success) {
-        setMessage({ type: "success", text: res.message });
-        refreshData();
-      } else {
-        setMessage({ type: "error", text: res.message });
-      }
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) refreshData(false);
     }
   };
 
+  // ==================== HANDLERS: PLOTTING MENGAJAR ====================
+  const handleAddAssignment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const guru = teachers.find(t => t.id === plotGuruId);
+    const mapel = mapelList.find(m => m.kode_mapel === plotKodeMapel);
+    if (!guru || !mapel || !plotKelasTarget) {
+      setMessage({ type: "error", text: "Pilih Guru, Mata Pelajaran, dan Kelas terlebih dahulu!" });
+      return;
+    }
+
+    const res = addTeacherAssignment(madrasahId, {
+      guru_id: guru.id,
+      guru_nama: guru.nama_user,
+      kode_mapel: mapel.kode_mapel,
+      nama_mapel: mapel.nama_mapel,
+      kelas: plotKelasTarget,
+    });
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    if (res.success) refreshData(true);
+  };
+
+  const handleDeleteAssignment = (a: TeacherAssignment) => {
+    if (confirm(`Hapus plotting ${a.guru_nama} (${a.nama_mapel} - Kelas ${a.kelas})?`)) {
+      deleteTeacherAssignment(madrasahId, a.id);
+      setMessage({ type: "success", text: `Plotting ${a.nama_mapel} di Kelas ${a.kelas} dihapus.` });
+      refreshData(true);
+    }
+  };
+
+  // ==================== HANDLERS: WALI KELAS ====================
   const handleSetWali = (e: React.FormEvent) => {
     e.preventDefault();
     if (!waliKelasTarget) return;
@@ -358,25 +564,184 @@ export default function AdminDashboard({
     );
 
     setMessage({ type: "success", text: res.message });
-    refreshData();
+    refreshData(true);
   };
 
-  // Periode & Konfigurasi Handlers
+  const handleClearWaliRow = (kelas: string) => {
+    if (confirm(`Kosongkan penugasan Wali Kelas ${kelas}?`)) {
+      const res = setHomeroomAssignment(madrasahId, kelas, "", "");
+      setMessage({ type: "success", text: res.message });
+      refreshData(true);
+    }
+  };
+
+  // ==================== HANDLERS: CRUD SISWA ====================
+  const openAddSiswaModal = () => {
+    setEditingSiswa(null);
+    setFormSiswaNis("");
+    setFormSiswaNisn("");
+    setFormSiswaNama("");
+    setFormSiswaJk("L");
+    setFormSiswaKelas(filterSiswaKelas !== "all" ? filterSiswaKelas : sortedKelas[0] || "");
+    setFormSiswaOrtu("");
+    setIsSiswaModalOpen(true);
+  };
+
+  const openEditSiswaModal = (s: Siswa) => {
+    setEditingSiswa(s);
+    setFormSiswaNis(s.nis);
+    setFormSiswaNisn(s.nisn || "");
+    setFormSiswaNama(s.nama_siswa);
+    setFormSiswaJk(s.jenis_kelamin || "L");
+    setFormSiswaKelas(s.kelas);
+    setFormSiswaOrtu(s.nama_ortu || "");
+    setIsSiswaModalOpen(true);
+  };
+
+  const handleSaveSiswa = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formSiswaNis.trim() || !formSiswaNama.trim() || !formSiswaKelas.trim()) {
+      setMessage({ type: "error", text: "NIS, Nama Siswa, dan Rombel/Kelas wajib diisi!" });
+      return;
+    }
+
+    const res = editingSiswa
+      ? updateSiswa(madrasahId, {
+          ...editingSiswa,
+          nis: formSiswaNis.trim(),
+          nisn: formSiswaNisn.trim(),
+          nama_siswa: formSiswaNama.trim(),
+          jenis_kelamin: formSiswaJk,
+          kelas: formSiswaKelas.trim(),
+          nama_ortu: formSiswaOrtu.trim(),
+        })
+      : addSiswa(madrasahId, {
+          nis: formSiswaNis.trim(),
+          nisn: formSiswaNisn.trim(),
+          nama_siswa: formSiswaNama.trim(),
+          jenis_kelamin: formSiswaJk,
+          kelas: formSiswaKelas.trim(),
+          nama_ortu: formSiswaOrtu.trim(),
+        });
+
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    if (res.success) {
+      setIsSiswaModalOpen(false);
+      refreshData(true);
+      onMasterDataUpdated?.();
+    }
+  };
+
+  const handleDeleteSiswa = (s: Siswa) => {
+    if (confirm(`Hapus siswa "${s.nama_siswa}" (NIS: ${s.nis}, Kelas ${s.kelas})?`)) {
+      const res = deleteSiswa(madrasahId, s.id);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
+  // ==================== HANDLERS: KURIKULUM (MAPEL & EKSKUL) ====================
+  const handleAddMapel = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = addMapel(madrasahId, {
+      kode_mapel: newMapelKode,
+      nama_mapel: newMapelNama,
+      kelompok: newMapelKelompok,
+      kkm: Number(newMapelKkm) || 75,
+      fase: newMapelFase,
+    });
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    if (res.success) {
+      setNewMapelKode("");
+      setNewMapelNama("");
+      setNewMapelKkm(75);
+      refreshData(true);
+      onMasterDataUpdated?.();
+    }
+  };
+
+  const handleSaveEditMapel = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMapel) return;
+    const res = updateMapel(madrasahId, editingMapel);
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    if (res.success) {
+      setEditingMapel(null);
+      refreshData(true);
+      onMasterDataUpdated?.();
+    }
+  };
+
+  const handleDeleteMapel = (m: Mapel) => {
+    if (confirm(`Hapus mata pelajaran "${m.nama_mapel}" (${m.kode_mapel})?`)) {
+      const res = deleteMapel(madrasahId, m.id);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
+  const handleAddEkskul = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = addEkskul(madrasahId, {
+      nama_ekskul: newEkskulNama,
+      pembina: newEkskulPembina,
+    });
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    if (res.success) {
+      setNewEkskulNama("");
+      setNewEkskulPembina("");
+      refreshData(true);
+      onMasterDataUpdated?.();
+    }
+  };
+
+  const handleDeleteEkskul = (eks: Ekskul) => {
+    if (confirm(`Hapus kegiatan ekstrakurikuler "${eks.nama_ekskul}"?`)) {
+      const res = deleteEkskul(madrasahId, eks.id);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
+  // ==================== HANDLERS: PERIODE, CONFIG, TTD & BACKUP ====================
   const handleSelectActivePeriod = (periodId: string) => {
+    if (onSelectPeriod) {
+      onSelectPeriod(periodId);
+      setActivePeriodId(periodId);
+      const target = periods.find(p => p.id === periodId);
+      setMessage({
+        type: "success",
+        text: target ? `Periode aktif diubah ke ${target.label}!` : "Periode aktif diperbarui!",
+      });
+      if (target) {
+        invalidateQueryCache(madrasahId);
+        setMatriksOverview(getMatriksNilaiMadrasah(madrasahId, target.tahun, target.semester));
+      }
+      return;
+    }
+
     const res = setActivePeriod(madrasahId, periodId);
     if (res.success) {
       setActivePeriodId(periodId);
       setMessage({ type: "success", text: res.message });
       const curPer = periods.find(p => p.id === periodId);
       if (curPer) {
-        const updatedCfg: SchoolConfig = {
+        onConfigUpdated({
           ...config,
           tahun_ajaran_aktif: curPer.tahun,
           semester_aktif: curPer.semester,
-        };
-        onConfigUpdated(updatedCfg);
+        });
       }
-      refreshData();
+      refreshData(true);
     } else {
       setMessage({ type: "error", text: res.message });
     }
@@ -384,52 +749,135 @@ export default function AdminDashboard({
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
-    if (activePeriodId) {
-      setActivePeriod(madrasahId, activePeriodId);
-    }
-
-    const curPer = periods.find(p => p.id === activePeriodId);
+    const curPer = periods.find(p => p.id === activePeriodId) || effectiveActivePeriod;
     const updated: SchoolConfig = {
       ...config,
-      kepala_madrasah: cfgNamaKamad,
-      nip_kepala: cfgNipKamad,
-      tanggal_rapor: cfgTglRapor,
-      kota_tanggal: cfgKotaTgl,
+      kepala_madrasah: cfgNamaKamad.trim(),
+      nip_kepala: cfgNipKamad.trim(),
+      tanggal_rapor: cfgTglRapor.trim(),
+      kota_tanggal: cfgKotaTgl.trim(),
       tahun_ajaran_aktif: curPer ? curPer.tahun : config.tahun_ajaran_aktif,
       semester_aktif: curPer ? curPer.semester : config.semester_aktif,
     };
     updateSchoolConfig(madrasahId, updated);
     onConfigUpdated(updated);
-    setMessage({ type: "success", text: "Pengaturan madrasah & tahun ajaran aktif berhasil disimpan!" });
-    refreshData();
+    setMessage({ type: "success", text: "Pengaturan madrasah & periode aktif berhasil disimpan!" });
+    refreshData(true);
   };
 
   const handleAddAcademicYear = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newYearInput || newYearInput < 2024 || newYearInput > 2050) {
-      setMessage({ type: "error", text: "Masukkan tahun awal yang valid (misal 2028)!" });
+    if (!newYearInput || newYearInput < 2024 || newYearInput > 2060) {
+      setMessage({ type: "error", text: "Masukkan tahun awal yang valid (2024–2060)!" });
       return;
     }
     const res = addAcademicYear(madrasahId, newYearInput);
     if (res.success) {
       setMessage({ type: "success", text: res.message });
       setPeriods(res.periods);
-      setNewYearInput(newYearInput + 1);
-      refreshData();
+      onPeriodsUpdated?.(res.periods);
+      setNewYearInput(getNextSuggestedStartYear(res.periods));
     } else {
       setMessage({ type: "error", text: res.message });
     }
+  };
+
+  const handleUploadKamadTtd = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setMessage({ type: "error", text: "File harus berupa gambar (PNG/JPG/WEBP)!" });
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setMessage({ type: "error", text: "Ukuran file tanda tangan maksimal 3MB!" });
+      return;
+    }
+    try {
+      const compressedBase64 = await compressSignatureImage(file);
+      const updatedCfg = saveKamadTtd(madrasahId, compressedBase64);
+      setKamadTtdBase64(compressedBase64);
+      onConfigUpdated(updatedCfg);
+      setMessage({
+        type: "success",
+        text: `Tanda tangan digital Kepala ${config.jenjang} berhasil dikompres & disimpan!`,
+      });
+    } catch (err: any) {
+      setMessage({
+        type: "error",
+        text: "Gagal menyimpan tanda tangan (cek ukuran file atau kuota penyimpanan): " + (err?.message || ""),
+      });
+    }
+  };
+
+  const handleRemoveKamadTtd = () => {
+    if (confirm(`Apakah Anda yakin ingin menghapus tanda tangan digital Kepala ${config.jenjang}?`)) {
+      setKamadTtdBase64("");
+      const updatedCfg = saveKamadTtd(madrasahId, "");
+      onConfigUpdated(updatedCfg);
+      setMessage({ type: "success", text: `Tanda tangan Kepala ${config.jenjang} berhasil direset.` });
+    }
+  };
+
+  const handleExportBackupJson = () => {
+    try {
+      const backup = exportMadrasahBackup(madrasahId);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `BACKUP_RAPOR_${madrasahId.toUpperCase()}_${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setMessage({ type: "success", text: `Backup JSON ${config.jenjang} berhasil diunduh!` });
+    } catch (err: any) {
+      setMessage({ type: "error", text: "Gagal membuat file backup: " + err.message });
+    }
+  };
+
+  const handleImportBackupJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const parsed = JSON.parse(String(ev.target?.result || "{}"));
+        if (
+          !confirm(
+            `Pulihkan seluruh data ${config.jenjang} dari file "${file.name}"? Data lokal ${config.jenjang} saat ini akan diganti dengan isi backup.`
+          )
+        ) {
+          return;
+        }
+        const res = importMadrasahBackup(madrasahId, parsed);
+        setMessage({ type: res.success ? "success" : "error", text: res.message });
+        if (res.success) {
+          refreshData(true);
+          onMasterDataUpdated?.();
+        }
+      } catch {
+        setMessage({ type: "error", text: "File JSON tidak valid atau rusak!" });
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleClearLogs = () => {
     if (confirm("Apakah Anda yakin ingin membersihkan seluruh riwayat log login?")) {
       clearLoginLogs(madrasahId);
       setLoginLogs([]);
+      setLogsPage(1);
       setMessage({ type: "success", text: "Riwayat log login berhasil dibersihkan." });
     }
   };
 
-  // Handlers Integrasi SI-NUSA
+  // ==================== HANDLERS: INTEGRASI SI-NUSA ====================
   const handleSaveIntegration = (e: React.FormEvent) => {
     e.preventDefault();
     const updated = saveIntegrationConfig(madrasahId, {
@@ -456,11 +904,10 @@ export default function AdminDashboard({
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        setMessage({ type: "success", text: data.message || "Endpoint terhubung dengan sukses!" });
-      } else {
-        setMessage({ type: "error", text: data.message || "Gagal menghubungi endpoint SI-NUSA." });
-      }
+      setMessage({
+        type: data.success ? "success" : "error",
+        text: data.message || (data.success ? "Endpoint terhubung dengan sukses!" : "Gagal menghubungi endpoint SI-NUSA."),
+      });
     } catch (err: any) {
       setMessage({ type: "error", text: "Error tes koneksi: " + err.message });
     } finally {
@@ -470,17 +917,41 @@ export default function AdminDashboard({
 
   const handleTriggerSync = async () => {
     if (!inputIsActive) {
-      setMessage({ type: "error", text: "Integrasi sedang Nonaktif! Aktifkan terlebih dahulu untuk mengirim sinkronisasi data." });
+      setMessage({
+        type: "error",
+        text: "Integrasi sedang Nonaktif! Aktifkan terlebih dahulu untuk mengirim sinkronisasi data.",
+      });
       return;
     }
-    const targetLabel = syncScope === "all" ? "SELURUH SISWA satu madrasah" : `seluruh siswa KELAS ${selectedSyncClass || sortedKelas[0]}`;
-    if (!confirm(`Apakah Anda yakin ingin menyinkronkan data nilai rapor ${targetLabel} langsung ke SI-NUSA?`)) {
+
+    const targetClass = syncScope === "class" ? selectedSyncClass || sortedKelas[0] : undefined;
+    const payloads = buildSiNusaPayloads(
+      madrasahId,
+      effectiveActivePeriod.tahun,
+      effectiveActivePeriod.semester,
+      targetClass
+    );
+
+    if (payloads.length === 0) {
+      setMessage({
+        type: "error",
+        text: `Belum ada nilai nyata yang terisi pada periode ${effectiveActivePeriod.label}${
+          targetClass ? ` untuk Kelas ${targetClass}` : ""
+        }. Input nilai siswa terlebih dahulu sebelum sinkronisasi.`,
+      });
+      return;
+    }
+
+    const targetLabel =
+      syncScope === "all"
+        ? `${payloads.length} siswa bernilai (semua rombel)`
+        : `${payloads.length} siswa bernilai di KELAS ${targetClass}`;
+    if (!confirm(`Kirim data nilai rapor nyata untuk ${targetLabel} ke SI-NUSA?`)) {
       return;
     }
 
     setIsSyncing(true);
     try {
-      const targetClassParam = syncScope === "all" ? "all" : (selectedSyncClass || sortedKelas[0]);
       const res = await fetch("/api/admin/sync-to-si-nusa", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -488,14 +959,19 @@ export default function AdminDashboard({
           madrasah_id: madrasahId,
           endpoint_url: inputEndpointUrl.trim(),
           secret_token: inputSecretToken.trim(),
-          target_class: targetClassParam,
+          payloads,
         }),
       });
       const data = await res.json();
+      if (Array.isArray(data.logs) && data.logs.length > 0) {
+        const updatedLogs = appendSyncLogs(madrasahId, data.logs);
+        setSyncLogs(updatedLogs);
+      }
+
       if (data.success) {
         setMessage({
           type: "success",
-          text: `Proses sinkronisasi selesai! Berhasil: ${data.synced_count}, Gagal: ${data.failed_count} dari total ${data.total_processed} siswa.`,
+          text: `Sinkronisasi selesai! Berhasil: ${data.synced_count}, Gagal: ${data.failed_count} dari total ${data.total_processed} siswa.`,
         });
       } else {
         setMessage({
@@ -503,9 +979,6 @@ export default function AdminDashboard({
           text: data.message || "Terjadi kesalahan saat memproses sinkronisasi data.",
         });
       }
-      // Reload logs
-      const updatedLogs = getSyncLogs(madrasahId);
-      setSyncLogs(updatedLogs);
     } catch (err: any) {
       setMessage({ type: "error", text: "Gagal memproses sinkronisasi: " + err.message });
     } finally {
@@ -522,62 +995,29 @@ export default function AdminDashboard({
   };
 
   const handleInspectSamplePayload = () => {
-    const curPer = getActivePeriod(madrasahId);
     const payloads = buildSiNusaPayloads(
       madrasahId,
-      curPer.tahun,
-      curPer.semester,
+      effectiveActivePeriod.tahun,
+      effectiveActivePeriod.semester,
       syncScope === "class" && selectedSyncClass ? selectedSyncClass : undefined
     );
     if (payloads.length > 0) {
       setPreviewSamplePayload(payloads[0]);
     } else {
-      setMessage({ type: "error", text: "Belum ada data siswa / nilai untuk di-generate sebagai payload contoh." });
+      setMessage({
+        type: "error",
+        text: `Belum ada data nilai siswa nyata pada periode ${effectiveActivePeriod.label} untuk dipratinjau.`,
+      });
     }
   };
 
-  // Upload Tanda Tangan Kepala Madrasah
-  const handleUploadKamadTtd = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setMessage({ type: "error", text: "Ukuran file tanda tangan maksimal 3MB!" });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = ev => {
-      if (ev.target?.result) {
-        const base64 = String(ev.target.result);
-        setKamadTtdBase64(base64);
-        const updatedCfg = saveKamadTtd(madrasahId, base64);
-        onConfigUpdated(updatedCfg);
-        setMessage({
-          type: "success",
-          text: `Tanda tangan digital Kepala ${config.jenjang} (${config.kepala_madrasah}) berhasil disimpan dan otomatis disematkan pada seluruh cetak rapor!`,
-        });
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleRemoveKamadTtd = () => {
-    if (confirm(`Apakah Anda yakin ingin menghapus tanda tangan digital Kepala ${config.jenjang}?`)) {
-      setKamadTtdBase64("");
-      const updatedCfg = saveKamadTtd(madrasahId, "");
-      onConfigUpdated(updatedCfg);
-      setMessage({ type: "success", text: `Tanda tangan Kepala ${config.jenjang} berhasil direset.` });
-    }
-  };
-
-  // Unduh Massal Seluruh Legger Nilai (Multi-Sheet Excel)
   const handleDownloadBulkLegger = async () => {
     setIsDownloadingBulk(true);
     try {
-      const curActive = getActivePeriod(madrasahId);
       await downloadBulkLeggerExcel(
         madrasahId,
-        curActive.tahun,
-        curActive.semester,
+        effectiveActivePeriod.tahun,
+        effectiveActivePeriod.semester,
         sortedKelas,
         config
       );
@@ -598,7 +1038,7 @@ export default function AdminDashboard({
     setTimeout(() => setCopiedSnippet(false), 2000);
   };
 
-  // Data Filtering: Guru
+  // ==================== FILTERING & PAGINATION ====================
   const filteredTeachers = useMemo(() => {
     const q = searchTeacher.trim().toLowerCase();
     if (!q) return teachers;
@@ -606,17 +1046,37 @@ export default function AdminDashboard({
       t =>
         t.nama_user.toLowerCase().includes(q) ||
         t.username.toLowerCase().includes(q) ||
-        (t.nip && t.nip.includes(q))
+        (t.nip && t.nip.toLowerCase().includes(q)) ||
+        (t.email && t.email.toLowerCase().includes(q)) ||
+        (t.no_wa && t.no_wa.toLowerCase().includes(q))
     );
   }, [teachers, searchTeacher]);
 
   const totalTeacherPages = Math.ceil(filteredTeachers.length / TEACHERS_PER_PAGE) || 1;
   const paginatedTeachers = useMemo(() => {
-    const start = (teacherPage - 1) * TEACHERS_PER_PAGE;
+    const safePage = Math.min(teacherPage, totalTeacherPages);
+    const start = (safePage - 1) * TEACHERS_PER_PAGE;
     return filteredTeachers.slice(start, start + TEACHERS_PER_PAGE);
-  }, [filteredTeachers, teacherPage]);
+  }, [filteredTeachers, teacherPage, totalTeacherPages]);
 
-  // Data Filtering: Siswa
+  const filteredAssignments = useMemo(() => {
+    let list = assignments;
+    if (plotFilterKelas !== "all") {
+      list = list.filter(a => a.kelas.trim().toUpperCase() === plotFilterKelas.trim().toUpperCase());
+    }
+    const q = plotSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        a =>
+          a.guru_nama.toLowerCase().includes(q) ||
+          a.nama_mapel.toLowerCase().includes(q) ||
+          a.kode_mapel.toLowerCase().includes(q) ||
+          a.kelas.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [assignments, plotFilterKelas, plotSearch]);
+
   const filteredSiswaList = useMemo(() => {
     let list = allSiswa;
     if (filterSiswaKelas !== "all") {
@@ -635,31 +1095,27 @@ export default function AdminDashboard({
     return list;
   }, [allSiswa, filterSiswaKelas, searchSiswaQuery]);
 
-  // Data Filtering: Visualisasi Nilai Per Kelas
+  const totalSiswaPages = Math.ceil(filteredSiswaList.length / SISWA_PER_PAGE) || 1;
+  const paginatedSiswa = useMemo(() => {
+    const safePage = Math.min(siswaPage, totalSiswaPages);
+    const start = (safePage - 1) * SISWA_PER_PAGE;
+    return filteredSiswaList.slice(start, start + SISWA_PER_PAGE);
+  }, [filteredSiswaList, siswaPage, totalSiswaPages]);
+
+  // Filter Visualisasi menggunakan getTingkatFromKelas (presisi VII vs VIII vs IX, X vs XI vs XII)
   const filteredVisKelas = useMemo(() => {
     if (!matriksOverview) return [];
     let list = matriksOverview.list_kelas;
 
-    // Filter Status
     if (visFilterStatus !== "all") {
       list = list.filter(k => k.status_kelas === visFilterStatus);
     }
 
-    // Filter Tingkat Kelas
     if (visFilterTingkat !== "all") {
-      list = list.filter(k => {
-        const u = k.kelas.toUpperCase();
-        if (visFilterTingkat === "7") return u.startsWith("VII") || u.startsWith("7");
-        if (visFilterTingkat === "8") return u.startsWith("VIII") || u.startsWith("8");
-        if (visFilterTingkat === "9") return u.startsWith("IX") || u.startsWith("9");
-        if (visFilterTingkat === "10") return u.startsWith("X") || u.startsWith("10");
-        if (visFilterTingkat === "11") return u.startsWith("XI") || u.startsWith("11");
-        if (visFilterTingkat === "12") return u.startsWith("XII") || u.startsWith("12");
-        return true;
-      });
+      const targetGrade = Number(visFilterTingkat);
+      list = list.filter(k => getTingkatFromKelas(k.kelas) === targetGrade);
     }
 
-    // Filter Search Kelas
     const q = visSearchKelas.trim().toLowerCase();
     if (q) {
       list = list.filter(k => k.kelas.toLowerCase().includes(q));
@@ -668,7 +1124,6 @@ export default function AdminDashboard({
     return list;
   }, [matriksOverview, visFilterStatus, visFilterTingkat, visSearchKelas]);
 
-  // Data Filtering: Log Riwayat Login
   const filteredLogs = useMemo(() => {
     let list = loginLogs;
     if (logFilterRole !== "all") {
@@ -692,21 +1147,11 @@ export default function AdminDashboard({
 
   const totalLogPages = Math.ceil(filteredLogs.length / LOGS_PER_PAGE) || 1;
   const paginatedLogs = useMemo(() => {
-    const start = (logsPage - 1) * LOGS_PER_PAGE;
+    const safePage = Math.min(logsPage, totalLogPages);
+    const start = (safePage - 1) * LOGS_PER_PAGE;
     return filteredLogs.slice(start, start + LOGS_PER_PAGE);
-  }, [filteredLogs, logsPage]);
+  }, [filteredLogs, logsPage, totalLogPages]);
 
-  // Monitoring Kirim (Tab Monitoring)
-  const rekapKirim = useMemo(() => {
-    if (!monitorKelas) return [];
-    return getRekapKirimNilaiKelas(madrasahId, monitorKelas);
-  }, [madrasahId, monitorKelas]);
-
-  const mapelSudahKirim = useMemo(() => {
-    return rekapKirim.filter(r => r.is_sent).length;
-  }, [rekapKirim]);
-
-  // Data Filtering: Log Sinkronisasi SI-NUSA
   const filteredSyncLogs = useMemo(() => {
     let list = syncLogs;
     if (syncLogFilterStatus !== "all") {
@@ -726,7 +1171,133 @@ export default function AdminDashboard({
     return list;
   }, [syncLogs, syncLogFilterStatus, syncLogSearch]);
 
-  const activePeriodObj = periods.find(p => p.id === activePeriodId);
+  // Token yang ditampilkan di snippet dokumentasi: disensor otomatis jika showToken === false
+  const snippetTokenDisplay = showToken ? inputSecretToken : "<YOUR_SINUSA_SECRET_TOKEN>";
+
+  const activeDocSnippet = useMemo(() => {
+    if (activeApiDocTab === "laravel") {
+      return `<?php
+
+namespace App\\Http\\Controllers\\Api;
+
+use App\\Http\\Controllers\\Controller;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Log;
+
+class SyncGradesController extends Controller
+{
+    public function syncGrades(Request $request)
+    {
+        // 1. Validasi Bearer Token
+        $token = $request->bearerToken();
+        $expectedToken = config('services.sinusa.api_secret', '${snippetTokenDisplay}');
+
+        if (!$token || $token !== $expectedToken) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized: Token Bearer tidak valid.'
+            ], 401);
+        }
+
+        // 2. Baca Payload Siswa & Nilai
+        $academicYear = $request->input('academic_year');
+        $semester     = $request->input('semester');
+        $student      = $request->input('student');
+        $grades       = $request->input('grades', []);
+
+        if (!$student || empty($student['nisn'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'NISN siswa wajib disertakan.'
+            ], 422);
+        }
+
+        // 3. Simpan ke database SI-NUSA
+        Log::info("Sinkronisasi rapor berhasil untuk {$student['name']}");
+
+        return response()->json([
+            'success' => true,
+            'message' => "Data nilai siswa {$student['name']} berhasil diterima SI-NUSA.",
+            'synced_at' => now()->toIso8601String(),
+        ], 200);
+    }
+}`;
+    }
+    if (activeApiDocTab === "express") {
+      return `const express = require('express');
+const app = express();
+app.use(express.json());
+
+const SECRET_TOKEN = process.env.SINUSA_SECRET_TOKEN || '${snippetTokenDisplay}';
+
+app.post('/api/v1/sync-grades', async (req, res) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+
+  if (!token || token !== SECRET_TOKEN) {
+    return res.status(401).json({ success: false, message: 'Unauthorized: Token Bearer tidak cocok!' });
+  }
+
+  const { academic_year, semester, student, grades } = req.body;
+  if (!student || !student.nisn) {
+    return res.status(400).json({ success: false, message: 'Payload tidak lengkap.' });
+  }
+
+  console.log(\`Sinkronisasi nilai \${student.name} (\${student.class_name}) - \${grades.length} mapel diterima.\`);
+  return res.status(200).json({
+    success: true,
+    message: \`Data rapor siswa \${student.name} berhasil disimpan di SI-NUSA.\`
+  });
+});
+
+app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
+    }
+    if (activeApiDocTab === "curl") {
+      return `curl -X POST ${inputEndpointUrl} \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${snippetTokenDisplay}" \\
+  -d '{
+    "academic_year": "${effectiveActivePeriod.tahun}",
+    "semester": "${effectiveActivePeriod.semester}",
+    "student": {
+      "nisn": "0081234567",
+      "nis": "1234",
+      "name": "Ahmad Siswa",
+      "class_name": "${sortedKelas[0] || "VII A"}"
+    },
+    "grades": [
+      {
+        "subject_code": "MTK",
+        "subject_name": "Matematika",
+        "score_knowledge": 85,
+        "score_skill": 88,
+        "predicate": "B",
+        "description": "Menunjukkan penguasaan baik pada materi."
+      }
+    ]
+  }'`;
+    }
+    return `{
+  "academic_year": "${effectiveActivePeriod.tahun}",
+  "semester": "${effectiveActivePeriod.semester}",
+  "student": {
+    "nisn": "0081234567",
+    "nis": "1234",
+    "name": "Ahmad Siswa",
+    "class_name": "${sortedKelas[0] || "VII A"}"
+  },
+  "grades": [
+    {
+      "subject_code": "MTK",
+      "subject_name": "Matematika",
+      "score_knowledge": 85,
+      "score_skill": 88,
+      "predicate": "B",
+      "description": "Menunjukkan penguasaan baik pada materi."
+    }
+  ]
+}`;
+  }, [activeApiDocTab, snippetTokenDisplay, inputEndpointUrl, effectiveActivePeriod, sortedKelas]);
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -741,19 +1312,23 @@ export default function AdminDashboard({
         >
           <div className="flex items-center gap-2">
             {message.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-brand-700" />
+              <CheckCircle2 className="w-4 h-4 text-brand-700 shrink-0" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-red-700" />
+              <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
             )}
             <span>{message.text}</span>
           </div>
-          <button onClick={() => setMessage(null)} className="text-retro-black hover:text-red-700 font-black">
+          <button
+            type="button"
+            onClick={() => setMessage(null)}
+            className="text-retro-black hover:text-red-700 font-black ml-2"
+          >
             ✕
           </button>
         </div>
       )}
 
-      {/* Header Operator Retro */}
+      {/* Header Operator */}
       <div className="card-retro-lg bg-retro-cream p-5 sm:p-6 border-3 border-retro-border flex flex-wrap items-center justify-between gap-4 shadow-retro-lg">
         <div className="flex items-center space-x-3.5">
           <div className="w-12 h-12 rounded-xl bg-white p-1 border-2 border-retro-border shadow-retro-sm flex items-center justify-center overflow-hidden flex-shrink-0">
@@ -764,12 +1339,12 @@ export default function AdminDashboard({
             />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="badge-retro bg-brand-500 text-white">
                 OPERATOR • {config.jenjang}
               </span>
               <span className="badge-retro bg-retro-yellow text-retro-black font-black">
-                {activePeriodObj?.label || "Gasal 2026/2027"}
+                {effectiveActivePeriod.label}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-black uppercase text-retro-black mt-1">
@@ -781,7 +1356,6 @@ export default function AdminDashboard({
 
         {/* Quick Actions & Super Admin Switcher */}
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          {/* Switcher Lembaga untuk Super Admin */}
           {onSwitchMadrasah && (
             <div className="flex items-center bg-white border-2 border-retro-border rounded-lg p-1 shadow-retro-sm gap-1">
               <span className="text-[9px] font-black uppercase text-slate-500 px-1 hidden sm:inline">Pindah:</span>
@@ -812,7 +1386,6 @@ export default function AdminDashboard({
             </div>
           )}
 
-          {/* Tombol Unduh Seluruh Legger Nilai (Backup Massal Excel) */}
           <button
             type="button"
             onClick={handleDownloadBulkLegger}
@@ -834,7 +1407,7 @@ export default function AdminDashboard({
           </div>
           <div className="bg-retro-yellow border-2 border-retro-border px-3 py-1.5 rounded-lg shadow-retro-sm hidden md:block">
             <span className="text-retro-black block text-[9px] font-black uppercase">Rombel</span>
-            <span className="font-black text-retro-black text-sm">{allKelas.length}</span>
+            <span className="font-black text-retro-black text-sm">{sortedKelas.length}</span>
           </div>
           <div className="bg-brand-500 text-white border-2 border-retro-border px-3 py-1.5 rounded-lg shadow-retro-sm">
             <span className="text-brand-100 block text-[9px] font-black uppercase">Progres</span>
@@ -843,102 +1416,47 @@ export default function AdminDashboard({
         </div>
       </div>
 
-      {/* Nav Tabs Bold Retro (Responsive Horizontal Scroll on Mobile/Tablet) */}
+      {/* Nav Tabs */}
       <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 bg-retro-cream p-2 rounded-xl border-2 border-retro-border shadow-retro-sm overflow-x-auto scrollbar-thin">
-        <button
-          onClick={() => setActiveTab("visualisasi")}
-          className={
-            activeTab === "visualisasi"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <BarChart3 className="w-3.5 h-3.5" />
-          <span>1. Dashboard Nilai ({matriksOverview?.rata_rata_persen || 0}%)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("guru")}
-          className={
-            activeTab === "guru"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>2. Guru & Akun ({teachers.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("wali")}
-          className={
-            activeTab === "wali"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <UserCheck className="w-3.5 h-3.5" />
-          <span>3. Wali Kelas ({homerooms.length}/{sortedKelas.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("siswa")}
-          className={
-            activeTab === "siswa"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <GraduationCap className="w-3.5 h-3.5" />
-          <span>4. Database Siswa ({allSiswa.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("logs")}
-          className={
-            activeTab === "logs"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Shield className="w-3.5 h-3.5" />
-          <span>5. Riwayat Login ({loginLogs.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("pengaturan")}
-          className={
-            activeTab === "pengaturan"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>6. Semester & Pengaturan</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("integrasi")}
-          className={
-            activeTab === "integrasi"
-              ? "btn-retro-primary px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-              : "btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
-          }
-        >
-          <CloudLightning className="w-3.5 h-3.5 text-amber-400" />
-          <span>7. Integrasi SI-NUSA</span>
-          {syncLogs.length > 0 && (
-            <span className="badge-retro bg-retro-yellow text-retro-black text-[9px] px-1.5 py-0 font-black">
-              {syncLogs.length}
-            </span>
-          )}
-        </button>
+        {[
+          { id: "visualisasi" as const, icon: BarChart3, label: `1. Dashboard Nilai (${matriksOverview?.rata_rata_persen || 0}%)` },
+          { id: "guru" as const, icon: Users, label: `2. Guru & Akun (${teachers.length})` },
+          { id: "plotting" as const, icon: ClipboardList, label: `3. Plotting Mengajar (${assignments.length})` },
+          { id: "wali" as const, icon: UserCheck, label: `4. Wali Kelas (${homerooms.length}/${sortedKelas.length})` },
+          { id: "siswa" as const, icon: GraduationCap, label: `5. Siswa (${allSiswa.length})` },
+          { id: "kurikulum" as const, icon: Layers, label: `6. Mapel & Ekskul (${mapelList.length})` },
+          { id: "logs" as const, icon: Shield, label: `7. Riwayat Login (${loginLogs.length})` },
+          { id: "pengaturan" as const, icon: Settings, label: "8. Pengaturan & Backup" },
+          { id: "integrasi" as const, icon: CloudLightning, label: "9. Integrasi SI-NUSA" },
+        ].map(tab => {
+          const Icon = tab.icon;
+          const isAct = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={
+                isAct
+                  ? "btn-retro-primary px-3 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
+                  : "btn-retro-white px-3 py-2 text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap"
+              }
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+              {tab.id === "integrasi" && syncLogs.length > 0 && (
+                <span className="badge-retro bg-retro-yellow text-retro-black text-[9px] px-1.5 py-0 font-black">
+                  {syncLogs.length}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* ================= TAB 1: VISUALISASI DATA PENILAIAN ================= */}
       {activeTab === "visualisasi" && (
         <div className="space-y-5">
-          {/* 4 Card KPI Statistik Visual */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
             <div className="card-retro p-4 bg-white space-y-1">
               <span className="text-[10px] font-black uppercase text-slate-500 block">Total Rombongan Belajar</span>
@@ -959,7 +1477,7 @@ export default function AdminDashboard({
                 <div
                   className="bg-brand-600 h-full transition-all duration-500"
                   style={{ width: `${matriksOverview?.rata_rata_persen || 0}%` }}
-                ></div>
+                />
               </div>
             </div>
 
@@ -985,7 +1503,7 @@ export default function AdminDashboard({
                 <span className="text-xs font-bold text-slate-500">Siswa</span>
               </div>
               <p className="text-[10px] text-brand-700 font-bold">
-                {allMapel.length} Mapel Wajib (KMA 1503)
+                {effectiveMapelHeaders.length} Mapel Aktif (KMA 1503)
               </p>
             </div>
           </div>
@@ -993,7 +1511,6 @@ export default function AdminDashboard({
           {/* Toolbar Filter & View Switcher */}
           <div className="card-retro p-4 bg-retro-cream flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              {/* Filter Status */}
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-black uppercase text-retro-black">Status:</span>
                 <select
@@ -1008,7 +1525,6 @@ export default function AdminDashboard({
                 </select>
               </div>
 
-              {/* Filter Tingkat */}
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-black uppercase text-retro-black">Tingkat:</span>
                 <select
@@ -1033,7 +1549,6 @@ export default function AdminDashboard({
                 </select>
               </div>
 
-              {/* Input Cari Kelas */}
               <div className="relative w-40 sm:w-48">
                 <input
                   type="text"
@@ -1046,7 +1561,6 @@ export default function AdminDashboard({
               </div>
             </div>
 
-            {/* View Mode Switcher (Grid vs Matrix Heatmap) */}
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-black uppercase text-retro-black hidden sm:inline">Tampilan:</span>
               <div className="flex items-center bg-white rounded-lg border-2 border-retro-border p-0.5 shadow-retro-sm">
@@ -1054,11 +1568,8 @@ export default function AdminDashboard({
                   type="button"
                   onClick={() => setVisViewMode("grid")}
                   className={`px-2.5 py-1 rounded text-xs font-black flex items-center gap-1 transition ${
-                    visViewMode === "grid"
-                      ? "bg-brand-500 text-white"
-                      : "text-slate-600 hover:text-retro-black"
+                    visViewMode === "grid" ? "bg-brand-500 text-white" : "text-slate-600 hover:text-retro-black"
                   }`}
-                  title="Tampilan Kartu Grid"
                 >
                   <Grid className="w-3.5 h-3.5" />
                   <span>Grid</span>
@@ -1067,11 +1578,8 @@ export default function AdminDashboard({
                   type="button"
                   onClick={() => setVisViewMode("matrix")}
                   className={`px-2.5 py-1 rounded text-xs font-black flex items-center gap-1 transition ${
-                    visViewMode === "matrix"
-                      ? "bg-brand-500 text-white"
-                      : "text-slate-600 hover:text-retro-black"
+                    visViewMode === "matrix" ? "bg-brand-500 text-white" : "text-slate-600 hover:text-retro-black"
                   }`}
-                  title="Tampilan Matriks Panas Kelas vs Mapel"
                 >
                   <List className="w-3.5 h-3.5" />
                   <span>Matriks</span>
@@ -1080,16 +1588,15 @@ export default function AdminDashboard({
 
               <button
                 type="button"
-                onClick={refreshData}
+                onClick={() => refreshData(true)}
                 className="btn-retro-white p-1.5 text-xs font-black"
-                title="Segarkan Data"
+                title="Segarkan Data (Bersihkan Cache)"
               >
                 <RefreshCw className="w-3.5 h-3.5 text-slate-700" />
               </button>
             </div>
           </div>
 
-          {/* VIEW MODE 1: GRID KARTU KELAS */}
           {visViewMode === "grid" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {filteredVisKelas.map(k => {
@@ -1101,7 +1608,7 @@ export default function AdminDashboard({
                   badgeClass = "bg-emerald-500 text-white border-emerald-700";
                   badgeText = "✓ Lengkap 100%";
                   borderHighlight = "border-emerald-600 shadow-retro-sm";
-                } else if (k.persen_progres > 0) {
+                } else if (k.persen_progres > 0 || k.mapel_sebagian > 0) {
                   badgeClass = "bg-amber-400 text-retro-black border-amber-600";
                   badgeText = `⏳ ${k.persen_progres}% Selesai`;
                   borderHighlight = "border-amber-500 shadow-retro-sm";
@@ -1123,7 +1630,6 @@ export default function AdminDashboard({
                         </span>
                       </div>
 
-                      {/* Progress bar visual */}
                       <div className="space-y-1 mt-3">
                         <div className="flex items-center justify-between text-xs font-bold">
                           <span className="text-slate-600">Mapel Terisi:</span>
@@ -1141,11 +1647,10 @@ export default function AdminDashboard({
                                 : "bg-slate-300"
                             }`}
                             style={{ width: `${k.persen_progres}%` }}
-                          ></div>
+                          />
                         </div>
                       </div>
 
-                      {/* Detail mini info */}
                       <div className="grid grid-cols-2 gap-2 mt-3 pt-2 border-t border-slate-100 text-[11px] font-bold">
                         <div>
                           <span className="text-slate-400 text-[9px] uppercase block">Jumlah Siswa:</span>
@@ -1169,21 +1674,23 @@ export default function AdminDashboard({
                   </div>
                 );
               })}
+              {filteredVisKelas.length === 0 && (
+                <div className="col-span-full card-retro p-8 text-center text-xs text-slate-500 font-bold">
+                  Tidak ada kelas yang cocok dengan filter yang dipilih.
+                </div>
+              )}
             </div>
           )}
 
-          {/* VIEW MODE 2: MATRIKS LENGKAP KELAS VS MAPEL */}
           {visViewMode === "matrix" && (
             <div className="card-retro p-4 bg-white space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase">
-                    Matriks Pengisian Nilai (Kelas × Mata Pelajaran KMA 1503)
-                  </h4>
-                  <p className="text-[11px] text-slate-500 font-bold">
-                    Hijau (✓) = Nilai Terisi Penuh / Terkirim • Kuning (⏳) = Terisi Sebagian • Abu/Silang (✕) = Belum Terisi
-                  </p>
-                </div>
+              <div>
+                <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase">
+                  Matriks Pengisian Nilai (Kelas × Mata Pelajaran KMA 1503)
+                </h4>
+                <p className="text-[11px] text-slate-500 font-bold">
+                  Hijau (✓) = Terisi Penuh / Terkirim • Kuning (⏳) = Terisi Sebagian • Abu (✕) = Belum Terisi
+                </p>
               </div>
 
               <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[600px] overflow-y-auto">
@@ -1193,10 +1700,8 @@ export default function AdminDashboard({
                       <th className="py-2.5 px-3 w-28 bg-retro-yellow sticky left-0 z-30 border-r-2 border-retro-border">
                         Kelas
                       </th>
-                      <th className="py-2.5 px-3 w-24 text-center border-r-2 border-retro-border">
-                        Progres
-                      </th>
-                      {allMapel.map(m => (
+                      <th className="py-2.5 px-3 w-24 text-center border-r-2 border-retro-border">Progres</th>
+                      {effectiveMapelHeaders.map(m => (
                         <th
                           key={m.kode}
                           title={`${m.kode} - ${m.nama}`}
@@ -1226,7 +1731,7 @@ export default function AdminDashboard({
                             {k.persen_progres}%
                           </span>
                         </td>
-                        {allMapel.map(m => {
+                        {effectiveMapelHeaders.map(m => {
                           const item = k.details.find(d => d.kode_mapel.toLowerCase() === m.kode.toLowerCase());
                           const isFull = item?.status === "lengkap";
                           const isHalf = item?.status === "sebagian";
@@ -1240,7 +1745,7 @@ export default function AdminDashboard({
                                   ? `Terisi Lengkap (${item?.siswa_ternilai}/${item?.total_siswa} siswa) - Guru: ${item?.guru_pengampu}`
                                   : isHalf
                                   ? `Terisi Sebagian (${item?.siswa_ternilai}/${item?.total_siswa} siswa) - Guru: ${item?.guru_pengampu}`
-                                  : `Belum Terisi - Guru: ${item?.guru_pengampu}`
+                                  : `Belum Terisi - Guru: ${item?.guru_pengampu || "Belum Ditugaskan"}`
                               }`}
                             >
                               {isFull ? (
@@ -1273,9 +1778,7 @@ export default function AdminDashboard({
               <div className="card-retro bg-white max-w-3xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
                   <div>
-                    <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                      DETAIL STATUS NILAI
-                    </span>
+                    <span className="badge-retro bg-brand-500 text-white text-[10px]">DETAIL STATUS NILAI</span>
                     <h3 className="text-base sm:text-lg font-black text-retro-black uppercase mt-1">
                       Kelas {selectedDetailKelas.kelas} ({selectedDetailKelas.total_siswa} Siswa)
                     </h3>
@@ -1316,17 +1819,11 @@ export default function AdminDashboard({
                           </td>
                           <td className="py-2 px-3 text-center">
                             {m.status === "lengkap" ? (
-                              <span className="badge-retro bg-emerald-500 text-white text-[10px]">
-                                ✓ Terisi
-                              </span>
+                              <span className="badge-retro bg-emerald-500 text-white text-[10px]">✓ Terisi</span>
                             ) : m.status === "sebagian" ? (
-                              <span className="badge-retro bg-amber-400 text-retro-black text-[10px]">
-                                ⏳ Sebagian
-                              </span>
+                              <span className="badge-retro bg-amber-400 text-retro-black text-[10px]">⏳ Sebagian</span>
                             ) : (
-                              <span className="badge-retro bg-slate-200 text-slate-600 text-[10px]">
-                                ✕ Kosong
-                              </span>
+                              <span className="badge-retro bg-slate-200 text-slate-600 text-[10px]">✕ Kosong</span>
                             )}
                           </td>
                         </tr>
@@ -1361,7 +1858,7 @@ export default function AdminDashboard({
             </h4>
             <form onSubmit={handleAddTeacher} className="space-y-3">
               <div>
-                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Lengkap & Gelar:</label>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Lengkap &amp; Gelar:</label>
                 <input
                   type="text"
                   required
@@ -1387,7 +1884,7 @@ export default function AdminDashboard({
                 <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Jenis Kelamin:</label>
                 <select
                   value={newJk}
-                  onChange={e => setNewJk(e.target.value as any)}
+                  onChange={e => setNewJk(e.target.value as "L" | "P")}
                   className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white font-bold shadow-retro-sm focus:border-brand-500"
                 >
                   <option value="L">Laki-Laki (L)</option>
@@ -1436,7 +1933,7 @@ export default function AdminDashboard({
                   Daftar Pendidik ({teachers.length} Guru Terdaftar)
                 </h4>
                 <p className="text-[11px] text-slate-500 font-bold">
-                  Seluruh guru aktif di {config.nama_madrasah} • Username 7 Karakter & Password Default: Lodoyo2026
+                  Seluruh guru aktif di {config.nama_madrasah} • Sandi default awal: Lodoyo2026
                 </p>
               </div>
 
@@ -1445,7 +1942,7 @@ export default function AdminDashboard({
                   type="button"
                   onClick={() => setIsCetakGuruModalOpen(true)}
                   className="btn-retro bg-brand-500 hover:bg-brand-600 text-white px-3 py-1.5 text-xs flex items-center gap-1.5 shadow-retro-sm font-black"
-                  title="Cetak & Unduh Seluruh Kredensial Guru Format PDF A4"
+                  title="Cetak & Unduh Daftar Akun Guru Format PDF A4"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Unduh Akun Guru (PDF A4)</span>
@@ -1465,8 +1962,11 @@ export default function AdminDashboard({
                   <input
                     type="text"
                     value={searchTeacher}
-                    onChange={e => setSearchTeacher(e.target.value)}
-                    placeholder="Cari nama atau username..."
+                    onChange={e => {
+                      setSearchTeacher(e.target.value);
+                      setTeacherPage(1);
+                    }}
+                    placeholder="Cari nama, username, email..."
                     className="w-full text-xs py-1.5 pl-7 pr-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold"
                   />
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2.5" />
@@ -1479,75 +1979,107 @@ export default function AdminDashboard({
                 <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
                   <tr>
                     <th className="py-2.5 px-3 w-10 text-center">No</th>
-                    <th className="py-2.5 px-3">Nama Lengkap & NIK</th>
+                    <th className="py-2.5 px-3">Nama Lengkap &amp; Identitas</th>
                     <th className="py-2.5 px-3 w-28">Username (ID)</th>
-                    <th className="py-2.5 px-3 w-28">Password</th>
+                    <th className="py-2.5 px-3 w-36">Status Sandi</th>
                     <th className="py-2.5 px-3 w-28 text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y-2 divide-slate-100 font-bold">
-                  {paginatedTeachers.map((t, idx) => (
-                    <tr key={t.id} className="hover:bg-brand-50/40">
-                      <td className="py-2 px-3 text-center text-slate-500 font-mono">
-                        {((teacherPage - 1) * TEACHERS_PER_PAGE) + idx + 1}
-                      </td>
-                      <td className="py-2 px-3 text-retro-black">
-                        <div>{t.nama_user}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">NIK: {t.nip || "-"} • ({t.jenis_kelamin || "-"})</div>
-                      </td>
-                      <td className="py-2 px-3 font-mono font-black text-brand-800">@{t.username}</td>
-                      <td className="py-2 px-3 font-mono text-slate-700 bg-slate-50">{t.password || "Lodoyo2026"}</td>
-                      <td className="py-2 px-3 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleResetSinglePassword(t)}
-                            className="p-1.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-400 font-black"
-                            title="Reset Password ke default (Lodoyo2026)"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditTeacher(t)}
-                            className="p-1.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-black"
-                            title="Edit Data Guru"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTeacher(t.id, t.nama_user)}
-                            className="p-1.5 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300 font-black"
-                            title="Hapus Akun Guru"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                  {paginatedTeachers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500 italic">
+                        Tidak ada guru yang cocok dengan kata kunci &quot;{searchTeacher}&quot;.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    paginatedTeachers.map((t, idx) => {
+                      const isDefaultPass = !t.password || t.password === "Lodoyo2026";
+                      const hasContact = Boolean(t.email?.trim() && t.no_wa?.trim());
+                      return (
+                        <tr key={t.id} className="hover:bg-brand-50/40">
+                          <td className="py-2 px-3 text-center text-slate-500 font-mono">
+                            {(Math.min(teacherPage, totalTeacherPages) - 1) * TEACHERS_PER_PAGE + idx + 1}
+                          </td>
+                          <td className="py-2 px-3 text-retro-black">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{t.nama_user}</span>
+                              {hasContact ? (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Kontak ✓
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-50 text-amber-800 border border-amber-200">
+                                  Belum isi WA/Email
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              NIK: {t.nip || "-"} • ({t.jenis_kelamin || "-"})
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 font-mono font-black text-brand-800">@{t.username}</td>
+                          <td className="py-2 px-3 font-mono text-[11px] bg-slate-50">
+                            {isDefaultPass ? (
+                              <span className="text-slate-700">Default (Lodoyo2026)</span>
+                            ) : (
+                              <span className="text-emerald-700 font-semibold">•••••••• (Custom)</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleResetSinglePassword(t)}
+                                className="p-1.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-400 font-black"
+                                title="Reset Password ke default (Lodoyo2026)"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditTeacher(t)}
+                                className="p-1.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-black"
+                                title="Edit Data Guru"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTeacher(t.id, t.nama_user)}
+                                className="p-1.5 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300 font-black"
+                                title="Hapus Akun Guru"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
 
-            {/* Pagination Controls Tabel Guru */}
             {totalTeacherPages > 1 && (
               <div className="flex flex-wrap items-center justify-between p-3 bg-slate-50 rounded-xl border-2 border-retro-border text-xs font-bold gap-2">
                 <span className="text-slate-600">
-                  Menampilkan {((teacherPage - 1) * TEACHERS_PER_PAGE) + 1} - {Math.min(teacherPage * TEACHERS_PER_PAGE, filteredTeachers.length)} dari {filteredTeachers.length} Guru
+                  Menampilkan {(Math.min(teacherPage, totalTeacherPages) - 1) * TEACHERS_PER_PAGE + 1} -{" "}
+                  {Math.min(Math.min(teacherPage, totalTeacherPages) * TEACHERS_PER_PAGE, filteredTeachers.length)} dari{" "}
+                  {filteredTeachers.length} Guru
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={teacherPage === 1}
+                    disabled={teacherPage <= 1}
                     onClick={() => setTeacherPage(prev => Math.max(1, prev - 1))}
                     className="btn-retro bg-white px-2.5 py-1 text-xs disabled:opacity-40"
                   >
                     « Prev
                   </button>
                   <span className="px-2 font-mono font-black text-slate-800">
-                    {teacherPage} / {totalTeacherPages}
+                    {Math.min(teacherPage, totalTeacherPages)} / {totalTeacherPages}
                   </span>
                   <button
                     type="button"
@@ -1570,13 +2102,17 @@ export default function AdminDashboard({
           <div className="card-retro bg-white max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b-2 border-retro-border pb-2">
               <h4 className="text-xs font-black text-retro-black uppercase">Edit Akun Guru</h4>
-              <button onClick={() => setEditingTeacher(null)} className="font-black text-slate-500 hover:text-retro-black">
+              <button
+                type="button"
+                onClick={() => setEditingTeacher(null)}
+                className="font-black text-slate-500 hover:text-retro-black"
+              >
                 ✕
               </button>
             </div>
             <form onSubmit={handleSaveEditTeacher} className="space-y-3 font-bold">
               <div>
-                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Lengkap & Gelar:</label>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Lengkap &amp; Gelar:</label>
                 <input
                   type="text"
                   required
@@ -1600,7 +2136,7 @@ export default function AdminDashboard({
                 <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Jenis Kelamin:</label>
                 <select
                   value={editJk}
-                  onChange={e => setEditJk(e.target.value as any)}
+                  onChange={e => setEditJk(e.target.value as "L" | "P")}
                   className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
                 >
                   <option value="L">Laki-Laki (L)</option>
@@ -1621,7 +2157,7 @@ export default function AdminDashboard({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-black text-retro-black uppercase">Kata Sandi:</label>
+                  <label className="text-[11px] font-black text-retro-black uppercase">Setel Ulang Kata Sandi (Opsional):</label>
                   <button
                     type="button"
                     onClick={() => setEditPassword("Lodoyo2026")}
@@ -1632,9 +2168,9 @@ export default function AdminDashboard({
                 </div>
                 <input
                   type="text"
-                  required
                   value={editPassword}
                   onChange={e => setEditPassword(e.target.value)}
+                  placeholder="Biarkan kosong agar kata sandi lama tetap aman"
                   className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
                 />
               </div>
@@ -1659,7 +2195,161 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* ================= TAB 3: PENUGASAN WALI KELAS ================= */}
+      {/* ================= TAB 3: PLOTTING GURU MENGAJAR (TEACHER ASSIGNMENTS) ================= */}
+      {activeTab === "plotting" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
+          <div className="card-retro p-5 space-y-4 bg-retro-cream">
+            <h4 className="text-xs font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5 border-b-2 border-retro-border pb-2">
+              <ClipboardList className="w-4 h-4 text-brand-600" />
+              Plot Guru Mengajar
+            </h4>
+            <form onSubmit={handleAddAssignment} className="space-y-3 font-bold">
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Pilih Guru Pengampu:</label>
+                <select
+                  value={plotGuruId}
+                  onChange={e => setPlotGuruId(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white shadow-retro-sm"
+                >
+                  <option value="">-- Pilih Guru --</option>
+                  {teachers.map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.nama_user} (@{t.username})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Mata Pelajaran:</label>
+                <select
+                  value={plotKodeMapel}
+                  onChange={e => setPlotKodeMapel(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white shadow-retro-sm"
+                >
+                  {mapelList.map(m => (
+                    <option key={m.id} value={m.kode_mapel}>
+                      [{m.kode_mapel}] {m.nama_mapel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Rombel / Kelas:</label>
+                <select
+                  value={plotKelasTarget}
+                  onChange={e => setPlotKelasTarget(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white shadow-retro-sm font-black"
+                >
+                  {sortedKelas.map(k => (
+                    <option key={k} value={k}>
+                      Kelas {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 btn-retro-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-retro-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Simpan Plotting Mengajar</span>
+              </button>
+            </form>
+            <p className="text-[10px] text-slate-600 font-semibold leading-relaxed">
+              Plotting ini menampilkan nama Guru Pengampu resmi pada Matriks Dashboard, Ruang Guru, dan Monitoring Wali Kelas.
+            </p>
+          </div>
+
+          <div className="lg:col-span-2 card-retro p-5 space-y-4 bg-white">
+            <div className="flex flex-wrap items-center justify-between border-b-2 border-retro-border pb-3 gap-3">
+              <div>
+                <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider">
+                  Daftar Plotting Guru Mengajar ({filteredAssignments.length})
+                </h4>
+                <p className="text-[11px] text-slate-500 font-bold">
+                  Pemetaan Guru → Mata Pelajaran → Kelas pada {config.nama_madrasah}.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={plotFilterKelas}
+                  onChange={e => setPlotFilterKelas(e.target.value)}
+                  className="text-xs py-1.5 px-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold"
+                >
+                  <option value="all">Semua Kelas</option>
+                  {sortedKelas.map(k => (
+                    <option key={k} value={k}>
+                      Kelas {k}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative w-44">
+                  <input
+                    type="text"
+                    value={plotSearch}
+                    onChange={e => setPlotSearch(e.target.value)}
+                    placeholder="Cari guru / mapel..."
+                    className="w-full text-xs py-1.5 pl-7 pr-2 rounded-lg border-2 border-retro-border bg-retro-cream font-bold"
+                  />
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2.5" />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[500px] overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2.5 px-3 w-10 text-center">No</th>
+                    <th className="py-2.5 px-3 w-24">Kelas</th>
+                    <th className="py-2.5 px-3">Mata Pelajaran</th>
+                    <th className="py-2.5 px-3">Guru Pengampu</th>
+                    <th className="py-2.5 px-3 w-16 text-center">Hapus</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y-2 divide-slate-100 font-bold">
+                  {filteredAssignments.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500 italic">
+                        Belum ada plotting guru mengajar untuk filter ini. Tambahkan melalui formulir di samping.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAssignments.map((a, idx) => (
+                      <tr key={a.id} className="hover:bg-brand-50/40">
+                        <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                        <td className="py-2 px-3">
+                          <span className="badge-retro bg-brand-500 text-white text-[10px]">{a.kelas}</span>
+                        </td>
+                        <td className="py-2 px-3">
+                          <span className="font-mono text-brand-800 mr-1.5">[{a.kode_mapel}]</span>
+                          <span className="text-retro-black">{a.nama_mapel}</span>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">{a.guru_nama}</td>
+                        <td className="py-2 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAssignment(a)}
+                            className="p-1.5 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300"
+                            title="Hapus Plotting"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 4: PENUGASAN WALI KELAS ================= */}
       {activeTab === "wali" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
           <div className="card-retro p-5 space-y-4 bg-retro-cream">
@@ -1726,7 +2416,8 @@ export default function AdminDashboard({
                     <th className="py-2.5 px-3 w-10 text-center">No</th>
                     <th className="py-2.5 px-3 w-28">Kelas</th>
                     <th className="py-2.5 px-3">Nama Wali Kelas</th>
-                    <th className="py-2.5 px-3 w-32 text-center">Status</th>
+                    <th className="py-2.5 px-3 w-28 text-center">Status</th>
+                    <th className="py-2.5 px-3 w-20 text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y-2 divide-slate-100 font-bold">
@@ -1745,14 +2436,32 @@ export default function AdminDashboard({
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           {h?.wali_guru_nama ? (
-                            <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                              ✓ Aktif
-                            </span>
+                            <span className="badge-retro bg-brand-500 text-white text-[10px]">✓ Aktif</span>
                           ) : (
-                            <span className="badge-retro bg-slate-200 text-slate-700 text-[10px]">
-                              Kosong
-                            </span>
+                            <span className="badge-retro bg-slate-200 text-slate-700 text-[10px]">Kosong</span>
                           )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setWaliKelasTarget(kelas)}
+                              className="p-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+                              title={`Pilih Kelas ${kelas} di form`}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            {h?.wali_guru_nama && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearWaliRow(kelas)}
+                                className="p-1 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300"
+                                title={`Kosongkan Wali Kelas ${kelas}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1764,7 +2473,7 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* ================= TAB 4: DATABASE SISWA ================= */}
+      {/* ================= TAB 5: DATABASE SISWA (CRUD + PAGINATION) ================= */}
       {activeTab === "siswa" && (
         <div className="card-retro p-5 space-y-4 bg-white">
           <div className="flex flex-wrap items-center justify-between border-b-2 border-retro-border pb-3 gap-3">
@@ -1774,16 +2483,28 @@ export default function AdminDashboard({
                 Database Peserta Didik Madrasah ({allSiswa.length} Siswa)
               </h4>
               <p className="text-[11px] text-slate-500 font-bold">
-                Cari dan pantau data siswa aktif per rombongan belajar.
+                Kelola tambah, ubah, hapus, dan pencarian data siswa aktif per rombongan belajar.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openAddSiswaModal}
+                className="btn-retro-primary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Siswa</span>
+              </button>
+
               <div className="flex items-center gap-1.5">
                 <label className="text-[11px] font-black text-retro-black uppercase">Rombel:</label>
                 <select
                   value={filterSiswaKelas}
-                  onChange={e => setFilterSiswaKelas(e.target.value)}
+                  onChange={e => {
+                    setFilterSiswaKelas(e.target.value);
+                    setSiswaPage(1);
+                  }}
                   className="text-xs py-1.5 px-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold shadow-retro-sm"
                 >
                   <option value="all">Semua Rombel ({sortedKelas.length})</option>
@@ -1795,11 +2516,14 @@ export default function AdminDashboard({
                 </select>
               </div>
 
-              <div className="relative w-full sm:w-60">
+              <div className="relative w-full sm:w-56">
                 <input
                   type="text"
                   value={searchSiswaQuery}
-                  onChange={e => setSearchSiswaQuery(e.target.value)}
+                  onChange={e => {
+                    setSearchSiswaQuery(e.target.value);
+                    setSiswaPage(1);
+                  }}
                   placeholder="Cari nama, NIS, NISN..."
                   className="w-full text-xs py-1.5 pl-7 pr-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold"
                 />
@@ -1816,55 +2540,532 @@ export default function AdminDashboard({
                   <th className="py-2.5 px-3 w-28">NIS</th>
                   <th className="py-2.5 px-3 w-28">NISN</th>
                   <th className="py-2.5 px-3">Nama Lengkap Siswa</th>
-                  <th className="py-2.5 px-3 w-20 text-center">L/P</th>
+                  <th className="py-2.5 px-3 w-16 text-center">L/P</th>
                   <th className="py-2.5 px-3 w-24 text-center">Rombel</th>
+                  <th className="py-2.5 px-3 w-24 text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y-2 divide-slate-100 font-bold">
-                {filteredSiswaList.slice(0, 100).map((s, idx) => (
-                  <tr key={s.nis} className="hover:bg-brand-50/40">
-                    <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
-                    <td className="py-2 px-3 font-mono text-slate-700">{s.nis}</td>
-                    <td className="py-2 px-3 font-mono text-slate-500">{s.nisn || "-"}</td>
-                    <td className="py-2 px-3 text-retro-black">{s.nama_siswa}</td>
-                    <td className="py-2 px-3 text-center">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${s.jenis_kelamin === "L" ? "bg-blue-100 text-blue-800" : "bg-pink-100 text-pink-800"}`}>
-                        {s.jenis_kelamin || "-"}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 text-center">
-                      <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                        {s.kelas}
-                      </span>
+                {paginatedSiswa.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-500 italic">
+                      Tidak ada siswa yang cocok dengan kriteria pencarian.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  paginatedSiswa.map((s, idx) => (
+                    <tr key={s.id || s.nis} className="hover:bg-brand-50/40">
+                      <td className="py-2 px-3 text-center text-slate-500 font-mono">
+                        {(Math.min(siswaPage, totalSiswaPages) - 1) * SISWA_PER_PAGE + idx + 1}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-700">{s.nis}</td>
+                      <td className="py-2 px-3 font-mono text-slate-500">{s.nisn || "-"}</td>
+                      <td className="py-2 px-3 text-retro-black">{s.nama_siswa}</td>
+                      <td className="py-2 px-3 text-center">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                            s.jenis_kelamin === "L" ? "bg-blue-100 text-blue-800" : "bg-pink-100 text-pink-800"
+                          }`}
+                        >
+                          {s.jenis_kelamin || "-"}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        <span className="badge-retro bg-brand-500 text-white text-[10px]">{s.kelas}</span>
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditSiswaModal(s)}
+                            className="p-1.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+                            title="Edit Data Siswa"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSiswa(s)}
+                            className="p-1.5 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300"
+                            title="Hapus Data Siswa"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
-          {filteredSiswaList.length > 100 && (
-            <p className="text-[11px] text-slate-500 italic text-center font-bold">
-              Menampilkan 100 siswa pertama dari total {filteredSiswaList.length} siswa. Gunakan filter kelas atau kata kunci untuk mempersempit pencarian.
-            </p>
+
+          {totalSiswaPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between p-3 bg-slate-50 rounded-xl border-2 border-retro-border text-xs font-bold gap-2">
+              <span className="text-slate-600">
+                Menampilkan {(Math.min(siswaPage, totalSiswaPages) - 1) * SISWA_PER_PAGE + 1} -{" "}
+                {Math.min(Math.min(siswaPage, totalSiswaPages) * SISWA_PER_PAGE, filteredSiswaList.length)} dari{" "}
+                {filteredSiswaList.length} Siswa
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={siswaPage <= 1}
+                  onClick={() => setSiswaPage(prev => Math.max(1, prev - 1))}
+                  className="btn-retro bg-white px-2.5 py-1 text-xs disabled:opacity-40"
+                >
+                  « Prev
+                </button>
+                <span className="px-2 font-mono font-black text-slate-800">
+                  {Math.min(siswaPage, totalSiswaPages)} / {totalSiswaPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={siswaPage >= totalSiswaPages}
+                  onClick={() => setSiswaPage(prev => Math.min(totalSiswaPages, prev + 1))}
+                  className="btn-retro bg-white px-2.5 py-1 text-xs disabled:opacity-40"
+                >
+                  Next »
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {/* ================= TAB 5: RIWAYAT / LOG LOGIN SELURUH USER ================= */}
+      {/* MODAL TAMBAH / EDIT SISWA */}
+      {isSiswaModalOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="card-retro bg-white max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b-2 border-retro-border pb-2">
+              <h4 className="text-xs font-black text-retro-black uppercase">
+                {editingSiswa ? "Edit Data Siswa" : "Tambah Peserta Didik Baru"}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setIsSiswaModalOpen(false)}
+                className="font-black text-slate-500 hover:text-retro-black"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveSiswa} className="space-y-3 font-bold">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">NIS: *</label>
+                  <input
+                    type="text"
+                    required
+                    value={formSiswaNis}
+                    onChange={e => setFormSiswaNis(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">NISN:</label>
+                  <input
+                    type="text"
+                    value={formSiswaNisn}
+                    onChange={e => setFormSiswaNisn(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Lengkap Siswa: *</label>
+                <input
+                  type="text"
+                  required
+                  value={formSiswaNama}
+                  onChange={e => setFormSiswaNama(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Jenis Kelamin:</label>
+                  <select
+                    value={formSiswaJk}
+                    onChange={e => setFormSiswaJk(e.target.value as "L" | "P")}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                  >
+                    <option value="L">Laki-Laki (L)</option>
+                    <option value="P">Perempuan (P)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Rombel / Kelas: *</label>
+                  <input
+                    type="text"
+                    required
+                    list="rombel-options-list"
+                    value={formSiswaKelas}
+                    onChange={e => setFormSiswaKelas(e.target.value)}
+                    placeholder="Misal: VII A / 10A"
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                  />
+                  <datalist id="rombel-options-list">
+                    {sortedKelas.map(k => (
+                      <option key={k} value={k} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Orang Tua / Wali:</label>
+                <input
+                  type="text"
+                  value={formSiswaOrtu}
+                  onChange={e => setFormSiswaOrtu(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSiswaModalOpen(false)}
+                  className="w-1/2 py-2 btn-retro-white text-xs font-black uppercase"
+                >
+                  Batal
+                </button>
+                <button type="submit" className="w-1/2 py-2 btn-retro-primary text-xs font-black uppercase">
+                  Simpan Siswa
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 6: MANAJEMEN MAPEL / KKM & EKSTRAKURIKULER ================= */}
+      {activeTab === "kurikulum" && (
+        <div className="space-y-6">
+          {/* Bagian A: Mata Pelajaran & KKM */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="card-retro p-5 space-y-4 bg-retro-cream">
+              <h4 className="text-xs font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5 border-b-2 border-retro-border pb-2">
+                <BookOpen className="w-4 h-4 text-brand-600" />
+                Tambah Mata Pelajaran
+              </h4>
+              <form onSubmit={handleAddMapel} className="space-y-3 font-bold">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Kode Mapel: *</label>
+                    <input
+                      type="text"
+                      required
+                      value={newMapelKode}
+                      onChange={e => setNewMapelKode(e.target.value.toUpperCase())}
+                      placeholder="MTK / FIK"
+                      className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-black text-retro-black uppercase block mb-1">KKM / KKTP:</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      required
+                      value={newMapelKkm}
+                      onChange={e => setNewMapelKkm(Number(e.target.value))}
+                      className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Mata Pelajaran: *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newMapelNama}
+                    onChange={e => setNewMapelNama(e.target.value)}
+                    placeholder="Contoh: Bahasa Inggris"
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Kelompok:</label>
+                    <select
+                      value={newMapelKelompok}
+                      onChange={e => setNewMapelKelompok(e.target.value as "A" | "B" | "C")}
+                      className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white"
+                    >
+                      <option value="A">A (PAI &amp; B. Arab)</option>
+                      <option value="B">B (Umum)</option>
+                      <option value="C">C (Pilihan / Mulok)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Fase:</label>
+                    <select
+                      value={newMapelFase}
+                      onChange={e => setNewMapelFase(e.target.value as "D" | "E" | "F")}
+                      className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white"
+                    >
+                      <option value="D">Fase D (MTs)</option>
+                      <option value="E">Fase E (MA X)</option>
+                      <option value="F">Fase F (MA XI-XII)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 btn-retro-primary text-xs font-black uppercase flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Mata Pelajaran</span>
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 card-retro p-5 space-y-4 bg-white">
+              <div className="border-b-2 border-retro-border pb-3">
+                <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider">
+                  Daftar Mata Pelajaran &amp; KKM ({mapelList.length} Mapel)
+                </h4>
+                <p className="text-[11px] text-slate-500 font-bold">
+                  Perubahan KKM dan mapel otomatis tersinkronisasi ke Penilaian Guru, Legger, dan Rapor.
+                </p>
+              </div>
+              <div className="overflow-x-auto rounded-xl border-2 border-retro-border max-h-[420px] overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
+                    <tr>
+                      <th className="py-2 px-3 w-12 text-center">No</th>
+                      <th className="py-2 px-3 w-20">Kode</th>
+                      <th className="py-2 px-3">Nama Mata Pelajaran</th>
+                      <th className="py-2 px-3 w-16 text-center">Kel.</th>
+                      <th className="py-2 px-3 w-16 text-center">KKM</th>
+                      <th className="py-2 px-3 w-20 text-center">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y-2 divide-slate-100 font-bold">
+                    {mapelList.map((m, idx) => (
+                      <tr key={m.id} className="hover:bg-brand-50/40">
+                        <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                        <td className="py-2 px-3 font-mono text-brand-800">{m.kode_mapel}</td>
+                        <td className="py-2 px-3 text-retro-black">{m.nama_mapel}</td>
+                        <td className="py-2 px-3 text-center">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px]">
+                            {m.kelompok}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono text-emerald-800">{m.kkm}</td>
+                        <td className="py-2 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingMapel({ ...m })}
+                              className="p-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+                              title="Edit Mapel & KKM"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMapel(m)}
+                              className="p-1 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300"
+                              title="Hapus Mapel"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Bagian B: Ekstrakurikuler */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="card-retro p-5 space-y-4 bg-retro-cream">
+              <h4 className="text-xs font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5 border-b-2 border-retro-border pb-2">
+                <Plus className="w-4 h-4 text-brand-600" />
+                Tambah Ekstrakurikuler
+              </h4>
+              <form onSubmit={handleAddEkskul} className="space-y-3 font-bold">
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Ekstrakurikuler: *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newEkskulNama}
+                    onChange={e => setNewEkskulNama(e.target.value)}
+                    placeholder="Contoh: Paskibra / PMR"
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Pembina (Opsional):</label>
+                  <input
+                    type="text"
+                    value={newEkskulPembina}
+                    onChange={e => setNewEkskulPembina(e.target.value)}
+                    placeholder="Nama guru pembina"
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 btn-retro-primary text-xs font-black uppercase flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Simpan Ekstrakurikuler</span>
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 card-retro p-5 space-y-4 bg-white">
+              <div className="border-b-2 border-retro-border pb-3">
+                <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider">
+                  Daftar Ekstrakurikuler ({ekskulList.length})
+                </h4>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {ekskulList.map((eks, idx) => (
+                  <div
+                    key={eks.id}
+                    className="p-3 rounded-xl border-2 border-retro-border bg-retro-cream flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="text-xs font-black text-retro-black block">
+                        {idx + 1}. {eks.nama_ekskul}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-bold">
+                        Pembina: {eks.pembina || "-"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteEkskul(eks)}
+                      className="p-1.5 rounded bg-red-100 hover:bg-red-200 text-red-900 border border-red-300 shrink-0"
+                      title="Hapus Ekskul"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDIT MAPEL */}
+      {editingMapel && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="card-retro bg-white max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b-2 border-retro-border pb-2">
+              <h4 className="text-xs font-black text-retro-black uppercase">Edit Mata Pelajaran &amp; KKM</h4>
+              <button
+                type="button"
+                onClick={() => setEditingMapel(null)}
+                className="font-black text-slate-500 hover:text-retro-black"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditMapel} className="space-y-3 font-bold">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Kode:</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingMapel.kode_mapel}
+                    onChange={e => setEditingMapel({ ...editingMapel, kode_mapel: e.target.value.toUpperCase() })}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">KKM:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    required
+                    value={editingMapel.kkm}
+                    onChange={e => setEditingMapel({ ...editingMapel, kkm: Number(e.target.value) })}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Nama Mapel:</label>
+                <input
+                  type="text"
+                  required
+                  value={editingMapel.nama_mapel}
+                  onChange={e => setEditingMapel({ ...editingMapel, nama_mapel: e.target.value })}
+                  className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Kelompok:</label>
+                  <select
+                    value={editingMapel.kelompok}
+                    onChange={e => setEditingMapel({ ...editingMapel, kelompok: e.target.value as "A" | "B" | "C" })}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream"
+                  >
+                    <option value="A">A (PAI &amp; B. Arab)</option>
+                    <option value="B">B (Umum)</option>
+                    <option value="C">C (Pilihan / Mulok)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-retro-black uppercase block mb-1">Urutan:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editingMapel.urutan ?? 1}
+                    onChange={e => setEditingMapel({ ...editingMapel, urutan: Number(e.target.value) })}
+                    className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingMapel(null)}
+                  className="w-1/2 py-2 btn-retro-white text-xs font-black uppercase"
+                >
+                  Batal
+                </button>
+                <button type="submit" className="w-1/2 py-2 btn-retro-primary text-xs font-black uppercase">
+                  Simpan Mapel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 7: RIWAYAT / LOG LOGIN SELURUH USER ================= */}
       {activeTab === "logs" && (
         <div className="card-retro p-5 space-y-4 bg-white">
           <div className="flex flex-wrap items-center justify-between border-b-2 border-retro-border pb-3 gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                  AUDIT LOG KEAMANAN
-                </span>
+                <span className="badge-retro bg-brand-500 text-white text-[10px]">AUDIT LOG KEAMANAN</span>
                 <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
                   {loginLogs.length} Riwayat Sesi
                 </span>
               </div>
               <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider mt-1">
-                Log & Riwayat Login Pengguna ({config.jenjang})
+                Log &amp; Riwayat Login Pengguna ({config.jenjang})
               </h4>
               <p className="text-[11px] text-slate-500 font-bold">
                 Memantau seluruh aktivitas login guru, wali kelas, kepala madrasah, dan operator.
@@ -1872,23 +3073,29 @@ export default function AdminDashboard({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Filter Role */}
               <select
                 value={logFilterRole}
-                onChange={e => setLogFilterRole(e.target.value)}
+                onChange={e => {
+                  setLogFilterRole(e.target.value);
+                  setLogsPage(1);
+                }}
                 className="text-xs py-1.5 px-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold shadow-retro-sm"
               >
                 <option value="all">Semua Peran</option>
                 <option value="admin">Operator (Admin)</option>
                 <option value="kamad">Kepala Madrasah</option>
-                <option value="guru_walikelas">Wali Kelas</option>
+                <option value="guru_walikelas">Wali Kelas (Ganda)</option>
+                <option value="wali_kelas">Wali Kelas</option>
                 <option value="guru">Guru Mapel</option>
+                <option value="unknown">Gagal Login (Akun Tidak Dikenal)</option>
               </select>
 
-              {/* Filter Status */}
               <select
                 value={logFilterStatus}
-                onChange={e => setLogFilterStatus(e.target.value)}
+                onChange={e => {
+                  setLogFilterStatus(e.target.value);
+                  setLogsPage(1);
+                }}
                 className="text-xs py-1.5 px-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold shadow-retro-sm"
               >
                 <option value="all">Semua Status</option>
@@ -1896,12 +3103,14 @@ export default function AdminDashboard({
                 <option value="failed">Gagal</option>
               </select>
 
-              {/* Input Pencarian Log */}
               <div className="relative w-40 sm:w-52">
                 <input
                   type="text"
                   value={logSearchQuery}
-                  onChange={e => setLogSearchQuery(e.target.value)}
+                  onChange={e => {
+                    setLogSearchQuery(e.target.value);
+                    setLogsPage(1);
+                  }}
                   placeholder="Cari user / perangkat..."
                   className="w-full text-xs py-1.5 pl-7 pr-2.5 rounded-lg border-2 border-retro-border bg-retro-cream font-bold"
                 />
@@ -1920,7 +3129,6 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Tabel Log */}
           <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[550px] overflow-y-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
@@ -1929,7 +3137,7 @@ export default function AdminDashboard({
                   <th className="py-2.5 px-3 w-36">Waktu Login (WIB)</th>
                   <th className="py-2.5 px-3">Nama Pengguna</th>
                   <th className="py-2.5 px-3 w-28">Username</th>
-                  <th className="py-2.5 px-3 w-32">Hak Akses</th>
+                  <th className="py-2.5 px-3 w-36">Hak Akses</th>
                   <th className="py-2.5 px-3">Perangkat / Browser</th>
                   <th className="py-2.5 px-3 w-24 text-center">Status</th>
                 </tr>
@@ -1942,74 +3150,75 @@ export default function AdminDashboard({
                     </td>
                   </tr>
                 ) : (
-                  paginatedLogs.map((log, idx) => (
-                    <tr key={log.id} className="hover:bg-brand-50/40">
-                      <td className="py-2 px-3 text-center text-slate-500 font-mono">
-                        {((logsPage - 1) * LOGS_PER_PAGE) + idx + 1}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-slate-700">{log.timestamp}</td>
-                      <td className="py-2 px-3 text-retro-black">{log.nama_user}</td>
-                      <td className="py-2 px-3 font-mono text-brand-800">@{log.username}</td>
-                      <td className="py-2 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                            log.role === "admin"
-                              ? "bg-purple-100 text-purple-900 border border-purple-300"
-                              : log.role === "kamad"
-                              ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
-                              : log.role === "guru_walikelas"
-                              ? "bg-blue-100 text-blue-900 border border-blue-300"
-                              : "bg-slate-100 text-slate-800 border border-slate-300"
-                          }`}
-                        >
-                          {log.role === "admin"
-                            ? "OPERATOR"
-                            : log.role === "kamad"
-                            ? "KEPALA MADRASAH"
-                            : log.role === "guru_walikelas"
-                            ? "WALI KELAS"
-                            : "GURU MAPEL"}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 text-slate-600 font-mono text-[11px] flex items-center gap-1.5">
-                        <Laptop className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span>{log.browser_device}</span>
-                      </td>
-                      <td className="py-2 px-3 text-center">
-                        {log.status === "success" ? (
-                          <span className="badge-retro bg-emerald-500 text-white text-[10px]">
-                            ✓ Berhasil
+                  paginatedLogs.map((log, idx) => {
+                    let roleBadgeCls = "bg-slate-100 text-slate-800 border border-slate-300";
+                    let roleText = "GURU MAPEL";
+                    if (log.role === "admin") {
+                      roleBadgeCls = "bg-purple-100 text-purple-900 border border-purple-300";
+                      roleText = "OPERATOR";
+                    } else if (log.role === "kamad") {
+                      roleBadgeCls = "bg-emerald-100 text-emerald-900 border border-emerald-300";
+                      roleText = "KEPALA MADRASAH";
+                    } else if (log.role === "guru_walikelas" || log.role === "wali_kelas") {
+                      roleBadgeCls = "bg-blue-100 text-blue-900 border border-blue-300";
+                      roleText = "WALI KELAS";
+                    } else if (log.role === "unknown") {
+                      roleBadgeCls = "bg-rose-100 text-rose-900 border border-rose-300";
+                      roleText = "GAGAL LOGIN";
+                    }
+
+                    return (
+                      <tr key={log.id} className="hover:bg-brand-50/40">
+                        <td className="py-2 px-3 text-center text-slate-500 font-mono">
+                          {(Math.min(logsPage, totalLogPages) - 1) * LOGS_PER_PAGE + idx + 1}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-700">{log.timestamp}</td>
+                        <td className="py-2 px-3 text-retro-black">{log.nama_user}</td>
+                        <td className="py-2 px-3 font-mono text-brand-800">@{log.username}</td>
+                        <td className="py-2 px-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-black ${roleBadgeCls}`}>
+                            {roleText}
                           </span>
-                        ) : (
-                          <span className="badge-retro bg-red-500 text-white text-[10px]">
-                            ✕ Gagal
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className="py-2 px-3 text-slate-600 font-mono text-[11px]">
+                          <div className="flex items-center gap-1.5">
+                            <Laptop className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                            <span>{log.browser_device}</span>
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {log.status === "success" ? (
+                            <span className="badge-retro bg-emerald-500 text-white text-[10px]">✓ Berhasil</span>
+                          ) : (
+                            <span className="badge-retro bg-red-500 text-white text-[10px]">✕ Gagal</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
 
-          {/* Pagination Controls Tabel Riwayat Login */}
           {totalLogPages > 1 && (
             <div className="flex flex-wrap items-center justify-between p-3 bg-slate-50 rounded-xl border-2 border-retro-border text-xs font-bold gap-2">
               <span className="text-slate-600">
-                Menampilkan {((logsPage - 1) * LOGS_PER_PAGE) + 1} - {Math.min(logsPage * LOGS_PER_PAGE, filteredLogs.length)} dari {filteredLogs.length} Riwayat Sesi
+                Menampilkan {(Math.min(logsPage, totalLogPages) - 1) * LOGS_PER_PAGE + 1} -{" "}
+                {Math.min(Math.min(logsPage, totalLogPages) * LOGS_PER_PAGE, filteredLogs.length)} dari{" "}
+                {filteredLogs.length} Riwayat Sesi
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={logsPage === 1}
+                  disabled={logsPage <= 1}
                   onClick={() => setLogsPage(prev => Math.max(1, prev - 1))}
                   className="btn-retro bg-white px-2.5 py-1 text-xs disabled:opacity-40"
                 >
                   « Prev
                 </button>
                 <span className="px-2 font-mono font-black text-slate-800">
-                  {logsPage} / {totalLogPages}
+                  {Math.min(logsPage, totalLogPages)} / {totalLogPages}
                 </span>
                 <button
                   type="button"
@@ -2025,7 +3234,7 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* ================= TAB 6: PENGATURAN SEMESTER & TAHUN PELAJARAN AKTIF ================= */}
+      {/* ================= TAB 8: PENGATURAN SEMESTER, PROFIL, TTD & BACKUP JSON ================= */}
       {activeTab === "pengaturan" && (
         <div className="space-y-6 max-w-4xl mx-auto">
           {/* Box 1: Penetapan Tahun Ajaran & Semester Aktif */}
@@ -2033,39 +3242,29 @@ export default function AdminDashboard({
             <div className="border-b-2 border-retro-border pb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                    SINKRONISASI SISTEM
-                  </span>
-                  <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
-                    KMA 1503 TAHUN 2025
-                  </span>
+                  <span className="badge-retro bg-brand-500 text-white text-[10px]">SINKRONISASI SISTEM</span>
+                  <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">KMA 1503 TAHUN 2025</span>
                 </div>
                 <h4 className="text-sm sm:text-base font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5 mt-1">
                   <Clock className="w-4 h-4 text-brand-600" />
-                  Pengaturan Semester & Tahun Pelajaran Aktif
+                  Pengaturan Semester &amp; Tahun Pelajaran Aktif
                 </h4>
                 <p className="text-[11px] text-slate-600 font-bold">
-                  Menetapkan tahun pelajaran dan semester yang menjadi rujukan pengisian nilai guru, legger, dan rapor.
+                  Perubahan langsung tersinkronisasi 2-arah dengan bilah navigasi atas, matriks, legger, dan rapor.
                 </p>
               </div>
 
-              {/* Status Periode Aktif Banner */}
               <div className="bg-white border-2 border-retro-border p-2.5 rounded-xl shadow-retro-sm text-right">
                 <span className="text-[9px] font-black uppercase text-slate-500 block">Sedang Aktif Saat Ini</span>
-                <span className="text-sm font-black text-brand-700">
-                  {activePeriodObj?.label || "Gasal 2026/2027"}
-                </span>
+                <span className="text-sm font-black text-brand-700">{effectiveActivePeriod.label}</span>
               </div>
             </div>
 
-            {/* List Pilihan Periode Tersedia dengan Kartu Interaktif */}
             <div className="space-y-2">
-              <label className="text-xs font-black text-retro-black uppercase block">
-                Pilih Periode Semester Aktif:
-              </label>
+              <label className="text-xs font-black text-retro-black uppercase block">Pilih Periode Semester Aktif:</label>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {periods.map(p => {
-                  const isActive = p.id === activePeriodId;
+                  const isActive = p.id === effectiveActivePeriod.id;
                   return (
                     <div
                       key={p.id}
@@ -2101,7 +3300,6 @@ export default function AdminDashboard({
               </div>
             </div>
 
-            {/* Sub-Panel: Tambah Tahun Ajaran Baru Dinamis ("dan seterusnya") */}
             <div className="pt-4 border-t-2 border-dashed border-slate-300">
               <label className="text-xs font-black text-retro-black uppercase block mb-1.5">
                 + Daftarkan Tahun Pelajaran Baru Berikutnya:
@@ -2111,8 +3309,8 @@ export default function AdminDashboard({
                   <span className="text-xs font-mono font-black text-slate-500 mr-2">Tahun Awal:</span>
                   <input
                     type="number"
-                    min={2026}
-                    max={2050}
+                    min={2024}
+                    max={2060}
                     value={newYearInput}
                     onChange={e => setNewYearInput(Number(e.target.value))}
                     className="w-20 text-xs font-mono font-black text-retro-black outline-none"
@@ -2128,7 +3326,8 @@ export default function AdminDashboard({
                 </button>
               </form>
               <p className="text-[10px] text-slate-500 mt-1.5 font-bold">
-                Otomatis menghasilkan 2 periode semester: <strong>Gasal {newYearInput}/{newYearInput + 1}</strong> & <strong>Genap {newYearInput}/{newYearInput + 1}</strong>.
+                Otomatis menghasilkan 2 periode semester: <strong>Gasal {newYearInput}/{newYearInput + 1}</strong> &amp;{" "}
+                <strong>Genap {newYearInput}/{newYearInput + 1}</strong>.
               </p>
             </div>
           </div>
@@ -2137,7 +3336,7 @@ export default function AdminDashboard({
           <div className="card-retro p-5 sm:p-6 space-y-4 bg-white">
             <div className="border-b-2 border-retro-border pb-3">
               <h4 className="text-sm font-black text-retro-black uppercase tracking-wider">
-                Profil Pimpinan & Titimangsa Rapor
+                Profil Pimpinan &amp; Titimangsa Rapor ({config.jenjang})
               </h4>
               <p className="text-[11px] text-slate-600 font-bold">
                 Data ini dicetak resmi pada halaman cover, biodata, legger, dan rapor siswa.
@@ -2195,13 +3394,13 @@ export default function AdminDashboard({
                   type="submit"
                   className="w-full py-3 btn-retro-primary text-xs font-black uppercase tracking-wider shadow-retro-sm"
                 >
-                  💾 Simpan Seluruh Pengaturan Madrasah & Periode Aktif
+                  💾 Simpan Seluruh Pengaturan Madrasah
                 </button>
               </div>
             </form>
           </div>
 
-          {/* Box 3: Upload Tanda Tangan Resmi Kepala Madrasah (MTs & MA) */}
+          {/* Box 3: Upload Tanda Tangan Resmi Kepala Madrasah (dengan kompresi Canvas) */}
           <div className="card-retro p-5 sm:p-6 space-y-4 bg-white">
             <div className="border-b-2 border-retro-border pb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -2210,23 +3409,16 @@ export default function AdminDashboard({
                   <span>Tanda Tangan Digital Kepala Madrasah ({config.jenjang})</span>
                 </h4>
                 <p className="text-[11px] text-slate-600 font-bold">
-                  Unggah file gambar tanda tangan transparan (PNG/JPG) untuk <strong>{config.kepala_madrasah}</strong>. Tanda tangan ini otomatis disematkan pada seluruh lembar cetak Rapor Tengah Semester.
+                  Gambar dikompres otomatis agar ringan di penyimpanan dan tetap tajam saat cetak rapor.
                 </p>
               </div>
-              <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
-                Jenjang {config.jenjang}
-              </span>
+              <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">Jenjang {config.jenjang}</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-              {/* Pratinjau TTD & Stempel */}
               <div className="bg-retro-cream p-4 rounded-xl border-2 border-retro-border text-center space-y-2">
-                <span className="text-[10px] font-black uppercase text-slate-500 block">
-                  Pratinjau Tampilan Cetak Rapor:
-                </span>
-
+                <span className="text-[10px] font-black uppercase text-slate-500 block">Pratinjau Tampilan Cetak Rapor:</span>
                 <div className="relative h-20 bg-white border-2 border-dashed border-slate-300 rounded-lg flex items-center justify-center overflow-hidden max-w-xs mx-auto">
-                  {/* Stempel Layer */}
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-30 rotate-[-8deg] z-0">
                     <div className="w-14 h-14 rounded-full border-2 border-dashed border-[#006e14] flex flex-col items-center justify-center text-[5.5px] font-black text-[#006e14] leading-none p-0.5 text-center bg-emerald-50/40">
                       <span>MADRASAH</span>
@@ -2235,7 +3427,6 @@ export default function AdminDashboard({
                     </div>
                   </div>
 
-                  {/* Signature Layer */}
                   {kamadTtdBase64 ? (
                     <img
                       src={kamadTtdBase64}
@@ -2255,19 +3446,16 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              {/* Upload Controls */}
               <div className="space-y-3 font-bold">
                 <div>
-                  <label className="text-xs font-black text-retro-black uppercase block mb-1.5">
-                    Unggah File Tanda Tangan:
-                  </label>
+                  <label className="text-xs font-black text-retro-black uppercase block mb-1.5">Unggah File Tanda Tangan:</label>
                   <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-retro-border bg-retro-cream hover:bg-brand-50 cursor-pointer shadow-retro-sm transition text-center">
                     <Upload className="w-6 h-6 text-brand-600 mb-1" />
                     <span className="text-xs font-black text-retro-black uppercase">
                       {kamadTtdBase64 ? "Ganti File Tanda Tangan" : "Pilih File Tanda Tangan (PNG / JPG)"}
                     </span>
                     <span className="text-[10px] text-slate-500 font-semibold mt-0.5">
-                      Gunakan latar belakang transparan / putih bersih (Maks. 3MB)
+                      Latar transparan / putih bersih (Maks. 3MB, otomatis di-resize)
                     </span>
                     <input
                       type="file"
@@ -2288,21 +3476,55 @@ export default function AdminDashboard({
                     <span>Hapus Tanda Tangan Kepala Madrasah</span>
                   </button>
                 )}
-
-                <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg text-[10px] text-emerald-900 font-bold space-y-0.5">
-                  <div>✓ Tanda tangan tersimpan khusus untuk jenjang <strong>{config.jenjang}</strong>.</div>
-                  <div>✓ Otomatis terpasang di kolom TTD Kepala Madrasah saat mencetak rapor siswa.</div>
-                </div>
               </div>
+            </div>
+          </div>
+
+          {/* Box 4: Backup & Restore JSON Data Madrasah */}
+          <div className="card-retro p-5 sm:p-6 space-y-4 bg-white">
+            <div className="border-b-2 border-retro-border pb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
+                  <Database className="w-4 h-4 text-brand-600" />
+                  <span>Cadangan &amp; Pemulihan Database (Backup / Restore JSON)</span>
+                </h4>
+                <p className="text-[11px] text-slate-600 font-bold">
+                  Ekspor seluruh nilai, akun guru, siswa, mapel, KKTP, plotting, dan pengaturan {config.jenjang} ke file JSON untuk arsip atau pindah perangkat.
+                </p>
+              </div>
+              <span className="badge-retro bg-emerald-100 text-emerald-900 text-[10px]">
+                Tenant {config.jenjang}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleExportBackupJson}
+                className="btn-retro-primary py-3 px-4 text-xs font-black uppercase flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                <span>Unduh Backup JSON ({config.jenjang})</span>
+              </button>
+
+              <label className="btn-retro bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300 py-3 px-4 text-xs font-black uppercase flex items-center justify-center gap-2 cursor-pointer">
+                <Upload className="w-4 h-4" />
+                <span>Pulihkan dari File JSON</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportBackupJson}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
         </div>
       )}
 
-      {/* ================= TAB 7: INTEGRASI REST API SI-NUSA.COM ================= */}
+      {/* ================= TAB 9: INTEGRASI REST API SI-NUSA.COM ================= */}
       {activeTab === "integrasi" && (
         <div className="space-y-6">
-          {/* Header Banner Integrasi */}
           <div className="card-retro-lg bg-gradient-to-r from-emerald-50 via-teal-50 to-white p-5 sm:p-6 border-3 border-retro-border shadow-retro-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center space-x-3.5">
               <div className="w-12 h-12 rounded-xl bg-retro-black text-amber-300 p-2 border-2 border-retro-border shadow-retro-sm flex items-center justify-center flex-shrink-0">
@@ -2310,29 +3532,24 @@ export default function AdminDashboard({
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="badge-retro bg-brand-500 text-white font-black">
-                    REST API PUSH
-                  </span>
+                  <span className="badge-retro bg-brand-500 text-white font-black">REST API PUSH</span>
                   <span
                     className={`badge-retro font-black ${
-                      inputIsActive
-                        ? "bg-emerald-400 text-emerald-950"
-                        : "bg-red-400 text-red-950"
+                      inputIsActive ? "bg-emerald-400 text-emerald-950" : "bg-red-400 text-red-950"
                     }`}
                   >
                     {inputIsActive ? "● AKTIF & TERHUBUNG" : "○ NONAKTIF"}
                   </span>
                 </div>
-                <h3 className="text-base sm:text-lg font-black uppercase text-retro-black mt-1 flex items-center gap-1.5">
-                  <span>Sinkronisasi Data Rapor & Nilai ke SI-NUSA</span>
+                <h3 className="text-base sm:text-lg font-black uppercase text-retro-black mt-1">
+                  Sinkronisasi Data Rapor &amp; Nilai ke SI-NUSA ({config.jenjang})
                 </h3>
                 <p className="text-xs text-slate-600 font-bold">
-                  Kirim langsung data identitas siswa, kelas, periode aktif, dan nilai per-mapel dari basis data Rapor ke portal eksternal <code className="bg-white px-1.5 py-0.5 rounded border border-retro-border text-[11px] font-mono text-emerald-700">https://si-nusa.com</code>.
+                  Hanya mengirim data nilai siswa nyata pada periode aktif <strong>{effectiveActivePeriod.label}</strong> ke endpoint HTTPS tervalidasi.
                 </p>
               </div>
             </div>
 
-            {/* Quick Action Button */}
             <div className="flex items-center gap-2 self-stretch md:self-auto justify-end">
               <button
                 type="button"
@@ -2345,109 +3562,79 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Quick Stats Grid Integrasi */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
             <div className="card-retro p-4 bg-white space-y-1">
               <span className="text-[10px] font-black uppercase text-slate-500 block">Total Pengiriman</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-retro-black">{syncLogs.length}</span>
-                <span className="text-xs font-bold text-slate-500">Record</span>
-              </div>
+              <span className="text-2xl font-black text-retro-black">{syncLogs.length}</span>
               <p className="text-[10px] text-slate-500 font-bold">Riwayat dispatch payload</p>
             </div>
-
             <div className="card-retro p-4 bg-emerald-100 space-y-1 border-emerald-400">
               <span className="text-[10px] font-black uppercase text-emerald-800 block">Sukses Diterima</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-emerald-900">
-                  {syncLogs.filter(l => l.status === "SUCCESS").length}
-                </span>
-                <span className="text-xs font-bold text-emerald-700">Siswa</span>
-              </div>
+              <span className="text-2xl font-black text-emerald-900">
+                {syncLogs.filter(l => l.status === "SUCCESS").length}
+              </span>
               <p className="text-[10px] text-emerald-700 font-bold">Status 200 OK / 201 Created</p>
             </div>
-
             <div className="card-retro p-4 bg-red-100 space-y-1 border-red-400">
               <span className="text-[10px] font-black uppercase text-red-800 block">Gagal / Timeout</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-red-900">
-                  {syncLogs.filter(l => l.status === "FAILED").length}
-                </span>
-                <span className="text-xs font-bold text-red-700">Percobaan</span>
-              </div>
+              <span className="text-2xl font-black text-red-900">
+                {syncLogs.filter(l => l.status === "FAILED").length}
+              </span>
               <p className="text-[10px] text-red-700 font-bold">Respon non-200 / Timeout 10s</p>
             </div>
-
             <div className="card-retro p-4 bg-retro-yellow space-y-1">
               <span className="text-[10px] font-black uppercase text-retro-black block">Tingkat Keberhasilan</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-retro-black">
-                  {syncLogs.length > 0
-                    ? Math.round((syncLogs.filter(l => l.status === "SUCCESS").length / syncLogs.length) * 100)
-                    : 100}
-                  %
-                </span>
-                <span className="text-xs font-bold text-retro-black">Reliabilitas</span>
-              </div>
-              <p className="text-[10px] text-slate-600 font-bold">Berdasarkan log tersimpan</p>
+              <span className="text-2xl font-black text-retro-black">
+                {syncLogs.length > 0
+                  ? Math.round((syncLogs.filter(l => l.status === "SUCCESS").length / syncLogs.length) * 100)
+                  : 100}
+                %
+              </span>
+              <p className="text-[10px] text-slate-600 font-bold">Target: {integrationConfig.target_name}</p>
             </div>
           </div>
 
-          {/* 2 Kolom Utama: Form Konfigurasi Target & Tombol Push Sync */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
             {/* Box 1: Form Target Configuration */}
             <div className="card-retro p-5 sm:p-6 bg-white space-y-4">
-              <div className="border-b-2 border-retro-border pb-3 flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
-                    <Globe className="w-4 h-4 text-brand-600" />
-                    <span>Konfigurasi Endpoint & Token Target</span>
-                  </h4>
-                  <p className="text-[11px] text-slate-600 font-bold">
-                    Tentukan alamat API Receiver website penerima (https://si-nusa.com) & secret token.
-                  </p>
-                </div>
+              <div className="border-b-2 border-retro-border pb-3">
+                <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
+                  <Globe className="w-4 h-4 text-brand-600" />
+                  <span>Konfigurasi Endpoint &amp; Token Target</span>
+                </h4>
+                <p className="text-[11px] text-slate-600 font-bold">
+                  Wajib HTTPS publik (localhost &amp; IP privat diblokir otomatis demi keamanan SSRF).
+                </p>
               </div>
 
               <form onSubmit={handleSaveIntegration} className="space-y-4 font-bold">
                 <div>
-                  <label className="text-xs font-black text-retro-black uppercase block mb-1">
-                    Nama Target Integrasi:
-                  </label>
+                  <label className="text-xs font-black text-retro-black uppercase block mb-1">Nama Target Integrasi:</label>
                   <input
                     type="text"
                     required
                     value={inputTargetName}
                     onChange={e => setInputTargetName(e.target.value)}
-                    placeholder="Contoh: SI-NUSA Portal (Pusat)"
                     className="w-full text-xs py-2.5 px-3.5 rounded-lg border-2 border-retro-border bg-retro-cream shadow-retro-sm"
                   />
                 </div>
 
                 <div>
                   <label className="text-xs font-black text-retro-black uppercase block mb-1">
-                    Endpoint URL Target SI-NUSA (REST POST):
+                    Endpoint URL Target SI-NUSA (HTTPS POST):
                   </label>
-                  <div className="relative">
-                    <input
-                      type="url"
-                      required
-                      value={inputEndpointUrl}
-                      onChange={e => setInputEndpointUrl(e.target.value)}
-                      placeholder="https://si-nusa.com/api/v1/sync-grades"
-                      className="w-full text-xs py-2.5 px-3.5 rounded-lg border-2 border-retro-border bg-retro-cream font-mono shadow-retro-sm"
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-500 font-bold block mt-1">
-                    Sistem akan mengirimkan request HTTP POST dengan body JSON per-siswa ke alamat ini.
-                  </span>
+                  <input
+                    type="url"
+                    required
+                    value={inputEndpointUrl}
+                    onChange={e => setInputEndpointUrl(e.target.value)}
+                    className="w-full text-xs py-2.5 px-3.5 rounded-lg border-2 border-retro-border bg-retro-cream font-mono shadow-retro-sm"
+                  />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-black text-retro-black uppercase block">
-                      Secret Bearer Token (Authorization):
-                    </label>
+                    <label className="text-xs font-black text-retro-black uppercase block">Secret Bearer Token:</label>
                     <button
                       type="button"
                       onClick={() => setShowToken(!showToken)}
@@ -2457,19 +3644,13 @@ export default function AdminDashboard({
                       <span>{showToken ? "Sembunyikan" : "Tampilkan Token"}</span>
                     </button>
                   </div>
-                  <div className="relative">
-                    <input
-                      type={showToken ? "text" : "password"}
-                      required
-                      value={inputSecretToken}
-                      onChange={e => setInputSecretToken(e.target.value)}
-                      placeholder="Bearer token rahasia..."
-                      className="w-full text-xs py-2.5 px-3.5 rounded-lg border-2 border-retro-border bg-retro-cream font-mono shadow-retro-sm"
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-500 font-bold block mt-1">
-                    Dikirim pada header: <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-[10px]">Authorization: Bearer &lt;SECRET_TOKEN&gt;</code>.
-                  </span>
+                  <input
+                    type={showToken ? "text" : "password"}
+                    required
+                    value={inputSecretToken}
+                    onChange={e => setInputSecretToken(e.target.value)}
+                    className="w-full text-xs py-2.5 px-3.5 rounded-lg border-2 border-retro-border bg-retro-cream font-mono shadow-retro-sm"
+                  />
                 </div>
 
                 <div className="pt-1 flex items-center justify-between p-3 rounded-lg border-2 border-retro-border bg-retro-cream">
@@ -2486,7 +3667,7 @@ export default function AdminDashboard({
                       onChange={e => setInputIsActive(e.target.checked)}
                       className="sr-only peer"
                     />
-                    <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                    <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600" />
                   </label>
                 </div>
 
@@ -2505,18 +3686,14 @@ export default function AdminDashboard({
                     disabled={isTestingConn}
                     className="w-full sm:w-auto py-2.5 px-4 btn-retro bg-amber-400 text-retro-black hover:bg-amber-300 text-xs font-black uppercase tracking-wider shadow-retro-sm flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
-                    {isTestingConn ? (
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Radio className="w-4 h-4" />
-                    )}
+                    {isTestingConn ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
                     <span>{isTestingConn ? "Menguji..." : "Uji Koneksi"}</span>
                   </button>
                 </div>
               </form>
             </div>
 
-            {/* Box 2: Manual Push Action & Dispatch Center */}
+            {/* Box 2: Manual Push Action */}
             <div className="card-retro p-5 sm:p-6 bg-retro-cream space-y-4 flex flex-col justify-between">
               <div className="space-y-4">
                 <div className="border-b-2 border-retro-border pb-3">
@@ -2525,15 +3702,12 @@ export default function AdminDashboard({
                     <span>Pusat Eksekusi Sinkronisasi Data (Push)</span>
                   </h4>
                   <p className="text-[11px] text-slate-600 font-bold">
-                    Pilih cakupan data yang ingin dikirimkan langsung ke basis data server SI-NUSA.
+                    Payload nilai dibangun langsung dari data nyata di klien untuk periode {effectiveActivePeriod.label}.
                   </p>
                 </div>
 
-                {/* Scope Selection */}
                 <div className="space-y-2.5 font-bold">
-                  <label className="text-xs font-black text-retro-black uppercase block">
-                    Cakupan Pengiriman Data Rapor:
-                  </label>
+                  <label className="text-xs font-black text-retro-black uppercase block">Cakupan Pengiriman:</label>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
@@ -2546,7 +3720,7 @@ export default function AdminDashboard({
                     >
                       <span className="text-xs font-black uppercase block">Semua Siswa</span>
                       <span className="text-[10px] opacity-90 block">
-                        Seluruh {allSiswa.length} Siswa ({allKelas.length} Rombel)
+                        Seluruh {allSiswa.length} Siswa ({sortedKelas.length} Rombel)
                       </span>
                     </button>
 
@@ -2560,19 +3734,14 @@ export default function AdminDashboard({
                       }`}
                     >
                       <span className="text-xs font-black uppercase block">Per Rombel / Kelas</span>
-                      <span className="text-[10px] opacity-90 block">
-                        Pilih 1 kelas tertentu
-                      </span>
+                      <span className="text-[10px] opacity-90 block">Pilih 1 kelas tertentu</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Class selector if scope === 'class' */}
                 {syncScope === "class" && (
                   <div className="bg-white p-3.5 rounded-lg border-2 border-retro-border space-y-1.5 shadow-retro-sm">
-                    <label className="text-xs font-black text-retro-black uppercase block">
-                      Pilih Rombongan Belajar:
-                    </label>
+                    <label className="text-xs font-black text-retro-black uppercase block">Pilih Rombongan Belajar:</label>
                     <select
                       value={selectedSyncClass}
                       onChange={e => setSelectedSyncClass(e.target.value)}
@@ -2589,31 +3758,8 @@ export default function AdminDashboard({
                     </select>
                   </div>
                 )}
-
-                {/* Struktur Payload Info Box */}
-                <div className="bg-white p-3.5 rounded-lg border-2 border-retro-border text-xs space-y-1.5 shadow-retro-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase text-slate-500">
-                      Spesifikasi JSON Payload:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleInspectSamplePayload}
-                      className="text-[10px] text-brand-700 hover:underline font-black flex items-center gap-1"
-                    >
-                      <Eye className="w-3 h-3" />
-                      <span>Lihat Contoh Riil</span>
-                    </button>
-                  </div>
-                  <div className="text-[11px] text-slate-700 font-bold space-y-0.5">
-                    <div>• <strong>Identitas Siswa:</strong> NISN, NIS, Nama, Kelas</div>
-                    <div>• <strong>Periode:</strong> Tahun Ajaran {activePeriodObj?.tahun || "2026/2027"}, Semester {activePeriodObj?.semester || "1"}</div>
-                    <div>• <strong>Grades Array:</strong> Kode Mapel, Nama, Nilai Pengetahuan (LM), Nilai Keterampilan (STS/SAS), Predikat, Capaian Deskripsi.</div>
-                  </div>
-                </div>
               </div>
 
-              {/* Big Trigger Push Button */}
               <div className="pt-4 border-t-2 border-retro-border">
                 <button
                   type="button"
@@ -2624,39 +3770,32 @@ export default function AdminDashboard({
                   {isSyncing ? (
                     <>
                       <RefreshCw className="w-5 h-5 animate-spin" />
-                      <span>Mengirimkan & Menyinkronkan Data...</span>
+                      <span>Mengirimkan &amp; Menyinkronkan Data...</span>
                     </>
                   ) : (
                     <>
                       <CloudLightning className="w-5 h-5 text-amber-300" />
                       <span>
                         {syncScope === "all"
-                          ? `Sinkronkan Semua Data Siswa (${allSiswa.length} Siswa)`
-                          : `Sinkronkan Siswa Kelas ${selectedSyncClass || sortedKelas[0]}`}
+                          ? `Sinkronkan Semua Data Bernilai (${config.jenjang})`
+                          : `Sinkronkan Kelas ${selectedSyncClass || sortedKelas[0]}`}
                       </span>
                     </>
                   )}
                 </button>
-                <p className="text-[10px] text-slate-500 text-center font-bold mt-2">
-                  Menggunakan timeout pengaman 10 detik per request dan pencatatan riwayat audit otomatis.
-                </p>
               </div>
             </div>
           </div>
 
-          {/* Bagian 3: Tabel Riwayat & Status Sinkronisasi (Sync Logs) */}
+          {/* Tabel Riwayat Sinkronisasi */}
           <div className="card-retro p-5 sm:p-6 bg-white space-y-4">
             <div className="border-b-2 border-retro-border pb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
                   <Activity className="w-4 h-4 text-brand-600" />
-                  <span>Riwayat Pengiriman & Log Status Sinkronisasi ({syncLogs.length})</span>
+                  <span>Riwayat Pengiriman &amp; Log Status Sinkronisasi ({syncLogs.length})</span>
                 </h4>
-                <p className="text-[11px] text-slate-600 font-bold">
-                  Pantau riwayat push data nilai ke https://si-nusa.com beserta status respon HTTP dan snapshot data.
-                </p>
               </div>
-
               {syncLogs.length > 0 && (
                 <button
                   type="button"
@@ -2669,7 +3808,6 @@ export default function AdminDashboard({
               )}
             </div>
 
-            {/* Filter Log Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-retro-cream p-3 rounded-lg border-2 border-retro-border">
               <div className="flex items-center gap-2 flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 text-slate-500" />
@@ -2682,24 +3820,20 @@ export default function AdminDashboard({
                 />
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-retro-black">Status:</span>
-                <select
-                  value={syncLogFilterStatus}
-                  onChange={e => setSyncLogFilterStatus(e.target.value as any)}
-                  className="bg-white text-xs font-black py-1.5 px-2.5 rounded-md border-2 border-retro-border shadow-retro-sm"
-                >
-                  <option value="all">Semua Status</option>
-                  <option value="SUCCESS">Hanya Sukses (SUCCESS)</option>
-                  <option value="FAILED">Hanya Gagal (FAILED)</option>
-                </select>
-              </div>
+              <select
+                value={syncLogFilterStatus}
+                onChange={e => setSyncLogFilterStatus(e.target.value as any)}
+                className="bg-white text-xs font-black py-1.5 px-2.5 rounded-md border-2 border-retro-border shadow-retro-sm"
+              >
+                <option value="all">Semua Status</option>
+                <option value="SUCCESS">Hanya Sukses (SUCCESS)</option>
+                <option value="FAILED">Hanya Gagal (FAILED)</option>
+              </select>
             </div>
 
-            {/* Tabel Log Retro */}
-            <div className="overflow-x-auto border-2 border-retro-border rounded-xl shadow-retro-sm">
+            <div className="overflow-x-auto border-2 border-retro-border rounded-xl shadow-retro-sm max-h-[420px] overflow-y-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-retro-black text-white font-black uppercase text-[10px]">
+                <thead className="bg-retro-black text-white font-black uppercase text-[10px] sticky top-0 z-10">
                   <tr>
                     <th className="py-2.5 px-3">Waktu Dispatch</th>
                     <th className="py-2.5 px-3">NISN / NIS</th>
@@ -2716,7 +3850,7 @@ export default function AdminDashboard({
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-slate-400 font-bold">
                         {syncLogs.length === 0
-                          ? "Belum ada riwayat pengiriman data ke SI-NUSA. Klik tombol sinkronisasi di atas untuk memulai pengiriman pertama."
+                          ? "Belum ada riwayat pengiriman data ke SI-NUSA."
                           : "Tidak ada log yang cocok dengan filter pencarian."}
                       </td>
                     </tr>
@@ -2730,23 +3864,15 @@ export default function AdminDashboard({
                           <div>{log.student_nisn || "-"}</div>
                           <div className="text-[10px] text-slate-500">NIS: {log.student_nis}</div>
                         </td>
-                        <td className="py-2.5 px-3 text-retro-black uppercase whitespace-nowrap">
-                          {log.student_name}
-                        </td>
+                        <td className="py-2.5 px-3 text-retro-black uppercase whitespace-nowrap">{log.student_name}</td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="badge-retro bg-slate-100 text-retro-black text-[10px]">
-                            {log.class_name}
-                          </span>
+                          <span className="badge-retro bg-slate-100 text-retro-black text-[10px]">{log.class_name}</span>
                         </td>
-                        <td className="py-2.5 px-3 text-center font-mono">
-                          {log.total_grades} Mapel
-                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono">{log.total_grades} Mapel</td>
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
                           <span
                             className={`badge-retro text-[10px] font-black ${
-                              log.status === "SUCCESS"
-                                ? "bg-emerald-500 text-white"
-                                : "bg-red-500 text-white"
+                              log.status === "SUCCESS" ? "bg-emerald-500 text-white" : "bg-red-500 text-white"
                             }`}
                           >
                             {log.status === "SUCCESS" ? "✓ SUCCESS" : "✕ FAILED"}
@@ -2758,8 +3884,10 @@ export default function AdminDashboard({
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => setSelectedPayloadDetail(log.payload_snapshot || null)}
-                            className="btn-retro-white text-[10px] font-black py-1 px-2.5 shadow-retro-sm flex items-center gap-1 mx-auto"
+                            disabled={!log.payload_snapshot}
+                            onClick={() => log.payload_snapshot && setSelectedPayloadDetail(log.payload_snapshot)}
+                            className="btn-retro-white text-[10px] font-black py-1 px-2.5 shadow-retro-sm flex items-center gap-1 mx-auto disabled:opacity-40"
+                            title={log.payload_snapshot ? "Lihat JSON Payload" : "Snapshot payload tidak tersedia"}
                           >
                             <Code className="w-3 h-3 text-brand-700" />
                             <span>JSON</span>
@@ -2773,94 +3901,46 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Bagian 4: Panduan Integrasi REST API untuk Tim Developer SI-NUSA */}
+          {/* Panduan Integrasi REST API (Token otomatis disensor bila showToken === false) */}
           <div className="card-retro p-5 sm:p-6 bg-white space-y-4">
             <div className="border-b-2 border-retro-border pb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 text-emerald-700" />
-                  <span>Panduan & Spesifikasi REST API untuk Tim Developer SI-NUSA</span>
+                  <span>Panduan &amp; Spesifikasi REST API SI-NUSA</span>
                 </h4>
                 <p className="text-[11px] text-slate-600 font-bold">
-                  Dokumentasi teknis resmi implementasi receiver endpoint pada web target <code>https://si-nusa.com</code>.
+                  Token pada contoh kode disensor otomatis saat opsi &quot;Tampilkan Token&quot; nonaktif.
                 </p>
               </div>
-              <span className="badge-retro bg-brand-500 text-white text-[10px]">
-                API v1 Spec
-              </span>
+              <span className="badge-retro bg-brand-500 text-white text-[10px]">API v1 Spec</span>
             </div>
 
-            {/* Protocol Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 bg-retro-cream border-2 border-retro-border rounded-lg space-y-1">
-                <span className="text-[10px] font-black uppercase text-slate-500 block">HTTP Method</span>
-                <span className="font-mono font-black text-retro-black text-sm text-emerald-700">POST</span>
-                <p className="text-[10px] text-slate-600 font-bold">Dikirim otomatis per-siswa / batch</p>
-              </div>
-
-              <div className="p-3 bg-retro-cream border-2 border-retro-border rounded-lg space-y-1">
-                <span className="text-[10px] font-black uppercase text-slate-500 block">Header Keamanan</span>
-                <span className="font-mono font-black text-retro-black text-xs truncate block">Authorization: Bearer</span>
-                <p className="text-[10px] text-slate-600 font-bold">Secret token rahasia</p>
-              </div>
-
-              <div className="p-3 bg-retro-cream border-2 border-retro-border rounded-lg space-y-1">
-                <span className="text-[10px] font-black uppercase text-slate-500 block">Format Payload</span>
-                <span className="font-mono font-black text-retro-black text-xs">application/json</span>
-                <p className="text-[10px] text-slate-600 font-bold">Standard UTF-8 JSON</p>
-              </div>
-            </div>
-
-            {/* Code Snippet Tabs */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1.5 border-b-2 border-retro-border pb-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveApiDocTab("laravel")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition ${
-                    activeApiDocTab === "laravel"
-                      ? "bg-brand-500 text-white shadow-retro-sm"
-                      : "bg-slate-100 text-retro-black hover:bg-slate-200"
-                  }`}
-                >
-                  Laravel (PHP)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveApiDocTab("express")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition ${
-                    activeApiDocTab === "express"
-                      ? "bg-brand-500 text-white shadow-retro-sm"
-                      : "bg-slate-100 text-retro-black hover:bg-slate-200"
-                  }`}
-                >
-                  Express.js (Node)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveApiDocTab("curl")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition ${
-                    activeApiDocTab === "curl"
-                      ? "bg-brand-500 text-white shadow-retro-sm"
-                      : "bg-slate-100 text-retro-black hover:bg-slate-200"
-                  }`}
-                >
-                  cURL Tester
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveApiDocTab("json")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition ${
-                    activeApiDocTab === "json"
-                      ? "bg-brand-500 text-white shadow-retro-sm"
-                      : "bg-slate-100 text-retro-black hover:bg-slate-200"
-                  }`}
-                >
-                  Skema JSON
-                </button>
+                {(
+                  [
+                    { id: "laravel", label: "Laravel (PHP)" },
+                    { id: "express", label: "Express.js (Node)" },
+                    { id: "curl", label: "cURL Tester" },
+                    { id: "json", label: "Skema JSON" },
+                  ] as const
+                ).map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveApiDocTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition ${
+                      activeApiDocTab === t.id
+                        ? "bg-brand-500 text-white shadow-retro-sm"
+                        : "bg-slate-100 text-retro-black hover:bg-slate-200"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
 
-              {/* Snippet Code Container */}
               <div className="relative rounded-xl overflow-hidden border-2 border-retro-border bg-slate-900 shadow-retro-sm text-xs font-mono">
                 <div className="flex items-center justify-between px-4 py-2 bg-slate-800 border-b border-slate-700 text-slate-300">
                   <span className="text-[11px] font-bold">
@@ -2871,17 +3951,7 @@ export default function AdminDashboard({
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      const snippet =
-                        activeApiDocTab === "laravel"
-                          ? `<?php\n\nnamespace App\\Http\\Controllers\\Api;\n\nuse App\\Http\\Controllers\\Controller;\nuse Illuminate\\Http\\Request;\nuse Illuminate\\Support\\Facades\\Log;\n\nclass SyncGradesController extends Controller\n{\n    public function syncGrades(Request $request)\n    {\n        // 1. Validasi Bearer Token\n        $token = $request->bearerToken();\n        $expectedToken = config('services.sinusa.api_secret', '${inputSecretToken}');\n\n        if (!$token || $token !== $expectedToken) {\n            return response()->json([\n                'success' => false,\n                'message' => 'Unauthorized: Token Bearer tidak valid.'\n            ], 401);\n        }\n\n        // 2. Baca Payload Siswa & Nilai\n        $academicYear = $request->input('academic_year');\n        $semester     = $request->input('semester');\n        $student      = $request->input('student');\n        $grades       = $request->input('grades', []);\n\n        if (!$student || empty($student['nisn'])) {\n            return response()->json([\n                'success' => false,\n                'message' => 'NISN siswa wajib disertakan.'\n            ], 422);\n        }\n\n        // TODO: Simpan ke tabel database SI-NUSA\n        Log::info("Sinkronisasi rapor berhasil untuk {$student['name']}");\n\n        return response()->json([\n            'success' => true,\n            'message' => "Data nilai siswa {$student['name']} berhasil diterima SI-NUSA.",\n            'synced_at' => now()->toIso8601String(),\n        ], 200);\n    }\n}`
-                          : activeApiDocTab === "express"
-                          ? `const express = require('express');\nconst app = express();\napp.use(express.json());\n\nconst SECRET_TOKEN = process.env.SINUSA_SECRET_TOKEN || '${inputSecretToken}';\n\napp.post('/api/v1/sync-grades', async (req, res) => {\n  const authHeader = req.headers['authorization'];\n  const token = authHeader && authHeader.split(' ')[1];\n\n  if (!token || token !== SECRET_TOKEN) {\n    return res.status(401).json({ success: false, message: 'Unauthorized: Token Bearer tidak cocok!' });\n  }\n\n  const { academic_year, semester, student, grades } = req.body;\n  if (!student || !student.nisn) {\n    return res.status(400).json({ success: false, message: 'Payload tidak lengkap.' });\n  }\n\n  console.log(\`Sinkronisasi nilai \${student.name} (\${student.class_name}) - \${grades.length} mapel diterima.\`);\n  return res.status(200).json({\n    success: true,\n    message: \`Data rapor siswa \${student.name} berhasil disimpan di SI-NUSA.\`\n  });\n});\n\napp.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`
-                          : activeApiDocTab === "curl"
-                          ? `curl -X POST ${inputEndpointUrl} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${inputSecretToken}" \\\n  -d '{\n    "academic_year": "2026/2027",\n    "semester": "1",\n    "student": {\n      "nisn": "0081234567",\n      "nis": "1234",\n      "name": "Ahmad Siswa",\n      "class_name": "XI RPL 1"\n    },\n    "grades": [\n      {\n        "subject_code": "MTK",\n        "subject_name": "Matematika",\n        "score_knowledge": 85,\n        "score_skill": 88,\n        "predicate": "B",\n        "description": "Menunjukkan penguasaan baik pada materi fungsi kuadrat."\n      }\n    ]\n  }'`
-                          : `{\n  "academic_year": "2026/2027",\n  "semester": "1",\n  "student": {\n    "nisn": "0081234567",\n    "nis": "1234",\n    "name": "Ahmad Siswa",\n    "class_name": "XI RPL 1"\n  },\n  "grades": [\n    {\n      "subject_code": "MTK",\n      "subject_name": "Matematika",\n      "score_knowledge": 85,\n      "score_skill": 88,\n      "predicate": "B",\n      "description": "Menunjukkan penguasaan baik pada materi fungsi kuadrat."\n    }\n  ]\n}`;
-                      handleCopySnippet(snippet);
-                    }}
+                    onClick={() => handleCopySnippet(activeDocSnippet)}
                     className="flex items-center gap-1 text-[11px] text-amber-400 hover:text-amber-300 font-bold"
                   >
                     <Copy className="w-3.5 h-3.5" />
@@ -2890,162 +3960,7 @@ export default function AdminDashboard({
                 </div>
 
                 <div className="p-4 overflow-x-auto text-emerald-400 max-h-72">
-                  <pre className="leading-relaxed">
-                    {activeApiDocTab === "laravel" &&
-`<?php
-
-namespace App\\Http\\Controllers\\Api;
-
-use App\\Http\\Controllers\\Controller;
-use Illuminate\\Http\\Request;
-use Illuminate\\Support\\Facades\\Log;
-
-class SyncGradesController extends Controller
-{
-    /**
-     * Receiver Webhook dari Rapor Madrasah (rapor-nusa.vercel.app)
-     * Endpoint: POST /api/v1/sync-grades
-     */
-    public function syncGrades(Request $request)
-    {
-        // 1. Validasi Bearer Token
-        $token = $request->bearerToken();
-        $expectedToken = config('services.sinusa.api_secret', '${inputSecretToken}');
-
-        if (!$token || $token !== $expectedToken) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized: Token Bearer tidak valid.'
-            ], 401);
-        }
-
-        // 2. Ambil data payload rapor siswa
-        $academicYear = $request->input('academic_year'); // "2026/2027"
-        $semester     = $request->input('semester');      // "1"
-        $student      = $request->input('student');       // nisn, nis, name, class_name
-        $grades       = $request->input('grades', []);    // array nilai per-mapel
-
-        if (!$student || empty($student['nisn'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'NISN siswa wajib disertakan.'
-            ], 422);
-        }
-
-        // 3. Simpan / Perbarui data ke Database SI-NUSA
-        // Siswa::updateOrCreate(['nisn' => $student['nisn']], [...]);
-        // foreach ($grades as $g) { ... }
-
-        Log::info("Sinkronisasi rapor berhasil untuk {$student['name']}");
-
-        return response()->json([
-            'success' => true,
-            'message' => "Data nilai siswa {$student['name']} berhasil diterima SI-NUSA.",
-            'synced_at' => now()->toIso8601String(),
-        ], 200);
-    }
-}`}
-                    {activeApiDocTab === "express" &&
-`const express = require('express');
-const app = express();
-app.use(express.json());
-
-const SECRET_TOKEN = process.env.SINUSA_SECRET_TOKEN || '${inputSecretToken}';
-
-app.post('/api/v1/sync-grades', async (req, res) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token || token !== SECRET_TOKEN) {
-    return res.status(401).json({ success: false, message: 'Unauthorized: Token Bearer tidak cocok!' });
-  }
-
-  const { academic_year, semester, student, grades } = req.body;
-  if (!student || !student.nisn) {
-    return res.status(400).json({ success: false, message: 'Payload tidak lengkap.' });
-  }
-
-  // TODO: Simpan ke database SI-NUSA
-  console.log(\`Sinkronisasi nilai \${student.name} (\${student.class_name}) - \${grades.length} mapel diterima.\`);
-
-  return res.status(200).json({
-    success: true,
-    message: \`Data rapor siswa \${student.name} berhasil disimpan di SI-NUSA.\`
-  });
-});
-
-app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`}
-                    {activeApiDocTab === "curl" &&
-`curl -X POST ${inputEndpointUrl} \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${inputSecretToken}" \\
-  -d '{
-    "academic_year": "2026/2027",
-    "semester": "1",
-    "student": {
-      "nisn": "0081234567",
-      "nis": "1234",
-      "name": "Ahmad Siswa",
-      "class_name": "XI RPL 1"
-    },
-    "grades": [
-      {
-        "subject_code": "MTK",
-        "subject_name": "Matematika",
-        "score_knowledge": 85,
-        "score_skill": 88,
-        "predicate": "B",
-        "description": "Menunjukkan penguasaan baik pada materi fungsi kuadrat."
-      }
-    ]
-  }'`}
-                    {activeApiDocTab === "json" &&
-`{
-  "academic_year": "2026/2027",
-  "semester": "1",
-  "student": {
-    "nisn": "0081234567",
-    "nis": "1234",
-    "name": "Ahmad Siswa",
-    "class_name": "XI RPL 1"
-  },
-  "grades": [
-    {
-      "subject_code": "MTK",
-      "subject_name": "Matematika",
-      "score_knowledge": 85,
-      "score_skill": 88,
-      "predicate": "B",
-      "description": "Menunjukkan penguasaan baik pada materi fungsi kuadrat."
-    }
-  ]
-}`}
-                  </pre>
-                </div>
-              </div>
-
-              {/* Status Code Reference Table */}
-              <div className="pt-2">
-                <span className="text-[11px] font-black uppercase text-slate-700 block mb-1">
-                  Referensi Kode Status Respon HTTP yang Diharapkan:
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
-                  <div className="p-2 rounded bg-emerald-50 border border-emerald-300">
-                    <span className="font-bold text-emerald-900 block font-mono">200 OK</span>
-                    <span className="text-emerald-700">Data berhasil diproses & disimpan.</span>
-                  </div>
-                  <div className="p-2 rounded bg-emerald-50 border border-emerald-300">
-                    <span className="font-bold text-emerald-900 block font-mono">201 Created</span>
-                    <span className="text-emerald-700">Record nilai baru berhasil dibuat.</span>
-                  </div>
-                  <div className="p-2 rounded bg-amber-50 border border-amber-300">
-                    <span className="font-bold text-amber-900 block font-mono">401 Unauthorized</span>
-                    <span className="text-amber-800">Token Bearer salah / tidak dikirim.</span>
-                  </div>
-                  <div className="p-2 rounded bg-red-50 border border-red-300">
-                    <span className="font-bold text-red-900 block font-mono">422 Unprocessable</span>
-                    <span className="text-red-800">Format JSON payload salah / NISN kosong.</span>
-                  </div>
+                  <pre className="leading-relaxed">{activeDocSnippet}</pre>
                 </div>
               </div>
             </div>
@@ -3053,11 +3968,10 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`}
         </div>
       )}
 
-      {/* ================= MODAL INSPECTOR JSON PAYLOAD ================= */}
+      {/* MODAL INSPECTOR JSON PAYLOAD */}
       {(selectedPayloadDetail || previewSamplePayload) && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="card-retro bg-white max-w-3xl w-full max-h-[85vh] flex flex-col border-3 border-retro-border shadow-retro-xl animate-in fade-in duration-150">
-            {/* Modal Header */}
+          <div className="card-retro bg-white max-w-3xl w-full max-h-[85vh] flex flex-col border-3 border-retro-border shadow-retro-xl">
             <div className="p-4 border-b-2 border-retro-border bg-retro-cream flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Code className="w-5 h-5 text-brand-700" />
@@ -3079,14 +3993,12 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`}
               </button>
             </div>
 
-            {/* Modal Body */}
             <div className="p-4 overflow-y-auto font-mono text-xs flex-1 bg-slate-900 text-emerald-400 rounded-b-lg">
               <pre className="whitespace-pre-wrap break-words leading-relaxed">
                 {JSON.stringify(selectedPayloadDetail || previewSamplePayload, null, 2)}
               </pre>
             </div>
 
-            {/* Modal Footer */}
             <div className="p-3 border-t-2 border-retro-border bg-retro-cream flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-600">
                 Format standar integrasi sinkronisasi grades rapor madrasah ke SI-NUSA.
@@ -3118,14 +4030,15 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`}
           </div>
         </div>
       )}
-      {/* MODAL CETAK DATA AKUN GURU (PDF A4) */}
+
+      {/* MODAL CETAK DATA AKUN GURU (PDF A4 — di-render via Portal ke document.body agar cetak utuh) */}
       <CetakDataGuruModal
         isOpen={isCetakGuruModalOpen}
         onClose={() => setIsCetakGuruModalOpen(false)}
         teachers={teachers}
         config={config}
-        tahun={activePeriodObj?.tahun || "2026/2027"}
-        semester={activePeriodObj?.semester || "1"}
+        tahun={effectiveActivePeriod.tahun}
+        semester={effectiveActivePeriod.semester}
       />
     </div>
   );

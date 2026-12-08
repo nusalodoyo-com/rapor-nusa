@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import confetti from "canvas-confetti";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import dynamic from "next/dynamic";
 import {
   MadrasahId,
   User,
@@ -12,8 +12,12 @@ import {
 import {
   initializeLocalStorage,
   loginUser,
+  getAllUsers,
+  getAllSiswa,
+  getHomeroomAssignments,
   getDropdownOptions,
   getLeggerDataByKelas,
+  getMatriksNilaiMadrasah,
   getSchoolConfig,
   getAcademicPeriods,
   getActivePeriod,
@@ -27,28 +31,124 @@ import LeggerModal from "@/components/LeggerModal";
 import CetakRaporModal from "@/components/CetakRaporModal";
 import SearchModal from "@/components/SearchModal";
 import {
-  GraduationCap,
-  School,
-  Building2,
   ArrowRight,
   ChevronLeft,
   Sparkles,
-  Shield,
-  Layers,
-  KeyRound,
-  UserCheck,
-  CheckCircle2,
   Crown,
-  Lock,
   X,
   Loader2,
   Eye,
   EyeOff,
+  BarChart3,
+  Printer,
+  UserCog,
 } from "lucide-react";
+
+const ProfilGuruModal = dynamic(() => import("@/components/guru/ProfilGuruModal"), {
+  ssr: false,
+});
+const WelcomeGuruModal = dynamic(() => import("@/components/guru/WelcomeGuruModal"), {
+  ssr: false,
+});
+
+const SESSION_STORAGE_KEY = "rapor_nusa_session_v1";
+
+interface PersistedSession {
+  madrasahId: MadrasahId;
+  userId: string;
+  username: string;
+  role: User["role"];
+  is_super_admin?: boolean;
+  dualRoleMode?: "guru" | "wali";
+}
+
+interface LandingCardSummary {
+  config: SchoolConfig;
+  siswaCount: number;
+  kelasCount: number;
+}
+
+function savePersistedSession(session: PersistedSession | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!session) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Abaikan jika storage tidak tersedia
+  }
+}
+
+function loadPersistedSession(): PersistedSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedSession>;
+    if (
+      (parsed.madrasahId === "mts" || parsed.madrasahId === "ma") &&
+      typeof parsed.userId === "string" &&
+      typeof parsed.username === "string" &&
+      typeof parsed.role === "string"
+    ) {
+      return parsed as PersistedSession;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function rehydrateUserFromSession(session: PersistedSession): User | null {
+  const mid = session.madrasahId;
+
+  // Super Admin terpadu (tidak tersimpan di array guru per madrasah)
+  if (session.is_super_admin || session.userId === "super-admin-nusa") {
+    return {
+      id: "super-admin-nusa",
+      madrasah_id: mid,
+      username: session.username,
+      nama_user: "Administrator Utama (MTs & MA)",
+      role: "admin",
+      kelas_diampu: "Semua",
+      is_super_admin: true,
+    };
+  }
+
+  const users = getAllUsers(mid);
+  const found =
+    users.find(u => u.id === session.userId) ||
+    users.find(u => u.username.toLowerCase() === session.username.toLowerCase());
+  if (!found) return null;
+
+  // Jaga role admin & kamad agar tidak tertimpa homeroom
+  if (found.role === "admin" || found.role === "kamad") {
+    return { ...found, madrasah_id: mid };
+  }
+
+  // Re-enrich peran Wali Kelas dari homeroom assignments
+  const myHomerooms = getHomeroomAssignments(mid).filter(h => h.wali_guru_id === found.id);
+  if (myHomerooms.length > 0) {
+    return {
+      ...found,
+      madrasah_id: mid,
+      role: "guru_walikelas",
+      kelas_diampu: myHomerooms.map(h => h.kelas).join(", "),
+    };
+  }
+
+  return { ...found, madrasah_id: mid };
+}
 
 export default function HomePage() {
   // 1. Multi-Madrasah Tenant State
   const [selectedMadrasah, setSelectedMadrasah] = useState<MadrasahId | null>(null);
+  const [landingSummary, setLandingSummary] = useState<{
+    mts: LandingCardSummary;
+    ma: LandingCardSummary;
+  } | null>(null);
 
   // 2. Auth state
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -86,53 +186,148 @@ export default function HomePage() {
   // 5. Modals state
   const [isLeggerOpen, setIsLeggerOpen] = useState(false);
   const [isCetakRaporOpen, setIsCetakRaporOpen] = useState(false);
+  const [cetakInitialNis, setCetakInitialNis] = useState<string | undefined>(undefined);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
 
-  // Inisialisasi awal
-  useEffect(() => {
-    initializeLocalStorage();
-    const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
-    if (savedMid === "mts" || savedMid === "ma") {
-      handleSelectMadrasah(savedMid);
-    }
-
-    const timer = setTimeout(() => {
-      setIsLoadingApp(false);
-    }, 350);
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setIsSearchOpen(prev => !prev);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
+  const refreshLandingSummary = useCallback(() => {
+    setLandingSummary({
+      mts: {
+        config: getSchoolConfig("mts"),
+        siswaCount: getAllSiswa("mts").length,
+        kelasCount: getDropdownOptions("mts").kelas.length,
+      },
+      ma: {
+        config: getSchoolConfig("ma"),
+        siswaCount: getAllSiswa("ma").length,
+        kelasCount: getDropdownOptions("ma").kelas.length,
+      },
+    });
   }, []);
 
-  const handleSelectMadrasah = (mid: MadrasahId) => {
+  const loadMadrasahContext = useCallback((mid: MadrasahId, preferredKelas?: string) => {
     setSelectedMadrasah(mid);
     localStorage.setItem("rapor_nusa_active_mid", mid);
     const cfg = getSchoolConfig(mid);
     setSchoolConfig(cfg);
     const opts = getDropdownOptions(mid);
     setDropdowns(opts);
-    if (opts.kelas.length > 0) setFilterKelas(opts.kelas[0]);
 
-    // Muat tahun ajaran & semester aktif
+    if (preferredKelas && opts.kelas.includes(preferredKelas)) {
+      setFilterKelas(preferredKelas);
+    } else if (opts.kelas.length > 0) {
+      setFilterKelas(opts.kelas[0]);
+    } else {
+      setFilterKelas("");
+    }
+
     const periods = getAcademicPeriods(mid);
     setAcademicPeriods(periods);
     const currentActivePeriod = getActivePeriod(mid);
     setActivePeriodState(currentActivePeriod);
     setFilterTahun(currentActivePeriod.tahun);
     setFilterSemester(currentActivePeriod.semester);
-
     setLoginError("");
+
+    return opts;
+  }, []);
+
+  // Inisialisasi awal + rehydrate sesi login yang tersimpan
+  useEffect(() => {
+    initializeLocalStorage();
+    refreshLandingSummary();
+
+    const savedSession = loadPersistedSession();
+    if (savedSession) {
+      const restoredUser = rehydrateUserFromSession(savedSession);
+      if (restoredUser) {
+        const isNonAdminWali =
+          restoredUser.role !== "admin" &&
+          restoredUser.role !== "kamad" &&
+          Boolean(
+            restoredUser.kelas_diampu &&
+              restoredUser.kelas_diampu !== "-" &&
+              restoredUser.kelas_diampu !== "Semua"
+          );
+        const preferredKelas = isNonAdminWali
+          ? restoredUser.kelas_diampu!.split(",")[0].trim()
+          : undefined;
+        loadMadrasahContext(savedSession.madrasahId, preferredKelas);
+        setCurrentUser(restoredUser);
+        if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
+          setDualRoleMode(isNonAdminWali ? savedSession.dualRoleMode : "guru");
+        } else {
+          setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+        }
+      } else {
+        savePersistedSession(null);
+        const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
+        if (savedMid === "mts" || savedMid === "ma") {
+          loadMadrasahContext(savedMid);
+        }
+      }
+    } else {
+      const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
+      if (savedMid === "mts" || savedMid === "ma") {
+        loadMadrasahContext(savedMid);
+      }
+    }
+
+    const timer = setTimeout(() => {
+      setIsLoadingApp(false);
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [loadMadrasahContext, refreshLandingSummary]);
+
+  // Shortcut Ctrl+K hanya aktif saat sudah login
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (!currentUser) return;
+        e.preventDefault();
+        setIsSearchOpen(prev => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [currentUser]);
+
+  // Persist sesi setiap kali user / madrasah / dualRoleMode berubah
+  useEffect(() => {
+    if (!currentUser || !selectedMadrasah) return;
+    savePersistedSession({
+      madrasahId: selectedMadrasah,
+      userId: currentUser.id,
+      username: currentUser.username,
+      role: currentUser.role,
+      is_super_admin: currentUser.is_super_admin,
+      dualRoleMode,
+    });
+  }, [currentUser, selectedMadrasah, dualRoleMode]);
+
+  // Buka Welcome Modal otomatis 1x saat login (berlaku untuk Guru & Wali Kelas, tidak re-pop saat pindah tab)
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      currentUser?.id &&
+      currentUser.role !== "admin" &&
+      currentUser.role !== "kamad"
+    ) {
+      const dismissed = localStorage.getItem(`rapor_nusa_welcome_dismissed_${currentUser.id}`);
+      if (dismissed !== "true") {
+        setIsWelcomeModalOpen(true);
+      }
+    }
+  }, [currentUser?.id, currentUser?.role]);
+
+  const handleSelectMadrasah = (mid: MadrasahId) => {
+    loadMadrasahContext(mid);
   };
 
   const handleSelectPeriod = (periodId: string) => {
@@ -142,25 +337,66 @@ export default function HomePage() {
       setActivePeriodState(res.period);
       setFilterTahun(res.period.tahun);
       setFilterSemester(res.period.semester);
+      setAcademicPeriods(getAcademicPeriods(selectedMadrasah));
       const cfg = getSchoolConfig(selectedMadrasah);
       setSchoolConfig(cfg);
     }
   };
 
+  const handleMasterDataUpdated = useCallback(() => {
+    if (!selectedMadrasah) return;
+    const opts = getDropdownOptions(selectedMadrasah);
+    setDropdowns(opts);
+    setFilterKelas(prev => (prev && opts.kelas.includes(prev) ? prev : opts.kelas[0] || ""));
+    setSchoolConfig(getSchoolConfig(selectedMadrasah));
+    setAcademicPeriods(getAcademicPeriods(selectedMadrasah));
+    const curAct = getActivePeriod(selectedMadrasah);
+    setActivePeriodState(curAct);
+    setFilterTahun(curAct.tahun);
+    setFilterSemester(curAct.semester);
+    refreshLandingSummary();
+  }, [selectedMadrasah, refreshLandingSummary]);
+
   const handleSwitchMadrasah = (targetMid?: MadrasahId) => {
-    if (currentUser && currentUser.role === "admin") {
-      const nextMid: MadrasahId = targetMid || (selectedMadrasah === "mts" ? "ma" : "mts");
-      setSelectedMadrasah(nextMid);
+    // Validasi ketat agar SyntheticEvent tidak pernah dianggap sebagai MadrasahId
+    const validTarget: MadrasahId | undefined =
+      targetMid === "mts" || targetMid === "ma" ? targetMid : undefined;
+
+    if (currentUser && currentUser.role === "admin" && currentUser.is_super_admin) {
+      const nextMid: MadrasahId = validTarget || (selectedMadrasah === "mts" ? "ma" : "mts");
+      loadMadrasahContext(nextMid);
       setCurrentUser({
         ...currentUser,
         madrasah_id: nextMid,
       });
-      localStorage.setItem("rapor_nusa_active_mid", nextMid);
+      setIsLeggerOpen(false);
+      setIsCetakRaporOpen(false);
+      setIsSearchOpen(false);
       return;
     }
+
+    if (currentUser) {
+      const confirmed = window.confirm(
+        "Beralih ke lembaga madrasah lain akan mengeluarkan sesi Anda saat ini. Lanjutkan?"
+      );
+      if (!confirmed) return;
+    }
+
+    savePersistedSession(null);
     setCurrentUser(null);
-    setSelectedMadrasah(null);
-    localStorage.removeItem("rapor_nusa_active_mid");
+    setIsProfileModalOpen(false);
+    setIsWelcomeModalOpen(false);
+    setIsLeggerOpen(false);
+    setIsCetakRaporOpen(false);
+    setIsSearchOpen(false);
+
+    if (validTarget) {
+      loadMadrasahContext(validTarget);
+    } else {
+      setSelectedMadrasah(null);
+      localStorage.removeItem("rapor_nusa_active_mid");
+      refreshLandingSummary();
+    }
   };
 
   // Login handler
@@ -173,16 +409,26 @@ export default function HomePage() {
     try {
       const res = await loginUser(selectedMadrasah, usernameInput, passwordInput);
       if (res.success && res.user) {
-        setCurrentUser(res.user);
+        const user = res.user;
+        const opts = getDropdownOptions(selectedMadrasah);
+        setDropdowns(opts);
 
-        // Jika guru adalah wali kelas, default ke kelas ampunya
-        if (res.user.kelas_diampu && res.user.kelas_diampu !== "-") {
-          const firstClass = res.user.kelas_diampu.split(",")[0].trim();
-          setFilterKelas(firstClass);
+        const isNonAdminWali =
+          user.role !== "admin" &&
+          user.role !== "kamad" &&
+          Boolean(user.kelas_diampu && user.kelas_diampu !== "-" && user.kelas_diampu !== "Semua");
+
+        if (isNonAdminWali) {
+          const firstClass = user.kelas_diampu!.split(",")[0].trim();
+          setFilterKelas(firstClass || opts.kelas[0] || "");
           setDualRoleMode("wali");
         } else {
+          // Untuk Admin, Kamad, dan Guru Mapel biasa: pastikan filterKelas adalah kelas pertama yang valid (bukan "Semua")
+          setFilterKelas(opts.kelas[0] || "");
           setDualRoleMode("guru");
         }
+
+        setCurrentUser(user);
       } else {
         setLoginError(res.message || "Gagal login. Periksa username dan kata sandi.");
       }
@@ -202,12 +448,15 @@ export default function HomePage() {
     try {
       const res = await loginUser("mts", superAdminUsername, superAdminPassword);
       if (res.success && res.user && (res.user.role === "admin" || res.user.is_super_admin)) {
-        handleSelectMadrasah("mts");
+        const opts = loadMadrasahContext("mts");
+        setFilterKelas(opts.kelas[0] || "");
+        setDualRoleMode("guru");
         setCurrentUser({
           ...res.user,
           is_super_admin: true,
           role: "admin",
         });
+        setSuperAdminPassword("");
         setIsSuperAdminModalOpen(false);
       } else {
         setSuperAdminError(res.message || "Gagal masuk. Username atau kata sandi admin utama salah!");
@@ -220,17 +469,28 @@ export default function HomePage() {
   };
 
   const handleLogout = () => {
+    savePersistedSession(null);
     setCurrentUser(null);
     setUsernameInput("");
     setPasswordInput("");
+    setSuperAdminPassword("");
     setShowPassword(false);
     setShowSuperAdminPassword(false);
+    setIsProfileModalOpen(false);
+    setIsWelcomeModalOpen(false);
+    setIsLeggerOpen(false);
+    setIsCetakRaporOpen(false);
+    setCetakInitialNis(undefined);
+    setIsSearchOpen(false);
   };
 
   // Buka Modal Legger
   const handleOpenLegger = (targetKelas?: string) => {
     if (!selectedMadrasah) return;
-    const k = targetKelas || filterKelas || dropdowns.kelas[0];
+    const fallbackKelas = dropdowns.kelas[0] || "";
+    const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
+    const k = candidate || fallbackKelas;
+    if (!k) return;
     const data = getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, k);
     setLeggerData(data);
     setFilterKelas(k);
@@ -238,14 +498,24 @@ export default function HomePage() {
   };
 
   // Buka Modal Cetak Rapor
-  const handleOpenCetakRapor = (targetKelas?: string) => {
+  const handleOpenCetakRapor = (targetKelas?: string, targetNis?: string) => {
     if (!selectedMadrasah) return;
-    const k = targetKelas || filterKelas || dropdowns.kelas[0];
+    const fallbackKelas = dropdowns.kelas[0] || "";
+    const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
+    const k = candidate || fallbackKelas;
+    if (!k) return;
     const data = getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, k);
     setLeggerData(data);
     setFilterKelas(k);
+    setCetakInitialNis(targetNis);
     setIsCetakRaporOpen(true);
   };
+
+  // Matriks progres riil untuk Dashboard Kepala Madrasah (Kamad)
+  const kamadMatriks = useMemo(() => {
+    if (!selectedMadrasah || currentUser?.role !== "kamad") return null;
+    return getMatriksNilaiMadrasah(selectedMadrasah, filterTahun, filterSemester);
+  }, [selectedMadrasah, currentUser?.role, filterTahun, filterSemester]);
 
   // ================= VIEW 0: RETRO LOADING SCREEN =================
   if (isLoadingApp) {
@@ -281,12 +551,18 @@ export default function HomePage() {
 
   // ================= VIEW 1: PILIHAN MADRASAH (BOLD RETRO-MODERNISM) =================
   if (!selectedMadrasah) {
+    const mtsCfg = landingSummary?.mts.config || getSchoolConfig("mts");
+    const maCfg = landingSummary?.ma.config || getSchoolConfig("ma");
+    const mtsSiswaCount = landingSummary?.mts.siswaCount ?? getAllSiswa("mts").length;
+    const maSiswaCount = landingSummary?.ma.siswaCount ?? getAllSiswa("ma").length;
+    const mtsKelasCount = landingSummary?.mts.kelasCount ?? getDropdownOptions("mts").kelas.length;
+    const maKelasCount = landingSummary?.ma.kelasCount ?? getDropdownOptions("ma").kelas.length;
+
     return (
       <main className="min-h-screen bg-[#07130a] retro-dark-grid flex flex-col justify-between p-4 sm:p-8 text-white relative">
         <div className="max-w-4xl w-full mx-auto my-auto py-6 sm:py-10 relative z-10">
           {/* Hero Header with Logo Utama */}
           <div className="text-center space-y-4 mb-8 sm:mb-12">
-            {/* Logo Utama Tersemat */}
             <div className="flex flex-col items-center justify-center">
               <div className="relative mb-4 group cursor-pointer">
                 <div className="w-24 h-24 sm:w-32 sm:h-32 bg-white rounded-2xl p-2.5 sm:p-3 border-3 border-retro-black shadow-[6px_6px_0px_0px_#00ab00] group-hover:shadow-[8px_8px_0px_0px_#ffc83b] group-hover:-translate-y-1 transition-all duration-200 flex items-center justify-center">
@@ -308,7 +584,7 @@ export default function HomePage() {
               PORTAL RAPOR INTERNAL NUSALODOYO
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed px-2 font-medium">
-              Sistem Penilaian &amp; Rapor Internal Terpadu KMA 1503 Tahun 2025 • MTs Ma&apos;arif NU 2 Sutojayan &amp; MA Ma&apos;arif Nurus Salam.
+              Sistem Penilaian &amp; Rapor Internal Terpadu KMA 1503 Tahun 2025 • {mtsCfg.nama_madrasah} &amp; {maCfg.nama_madrasah}.
             </p>
 
             {/* Tombol Khusus Login Admin Utama (Super Admin) */}
@@ -327,93 +603,93 @@ export default function HomePage() {
                 <ArrowRight className="w-4 h-4 text-retro-black group-hover:translate-x-1 transition-transform flex-shrink-0" />
               </button>
               <p className="text-[11px] text-emerald-200/90 font-bold mt-2 text-center">
-                Akses Terpadu Seluruh Data MTs Ma&apos;arif NU 2 &amp; MA Ma&apos;arif Nurus Salam
+                Akses Terpadu Seluruh Data {mtsCfg.nama_madrasah} &amp; {maCfg.nama_madrasah}
               </p>
             </div>
           </div>
 
-          {/* Kartu Pilihan Dua Madrasah (Chunky Retro Brutalist Cards) */}
+          {/* Kartu Pilihan Dua Madrasah (Dinamis dari SchoolConfig & Database Siswa) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 max-w-3xl mx-auto">
-            {/* KARTU 1: MTs Ma'arif NU 2 Sutojayan */}
+            {/* KARTU 1: MTs */}
             <div
               onClick={() => handleSelectMadrasah("mts")}
               className="bg-retro-cream text-retro-black border-3 border-retro-border rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-retro-lg hover:shadow-retro-xl hover:-translate-x-1 hover:-translate-y-1 flex flex-col justify-between group relative"
             >
               <div className="absolute top-3 right-3">
                 <span className="badge-retro bg-brand-500 text-white">
-                  35 Rombel
+                  {mtsKelasCount} Rombel
                 </span>
               </div>
 
               <div>
                 <div className="w-14 h-14 rounded-xl bg-white p-1.5 border-2 border-retro-border shadow-retro-sm mb-4 group-hover:rotate-3 transition duration-200">
-                  <img src="/logo-mts.png" alt="Logo MTs Ma'arif NU 2 Sutojayan" className="w-full h-full object-contain" />
+                  <img src={mtsCfg.logo_url || "/logo-mts.png"} alt={`Logo ${mtsCfg.nama_madrasah}`} className="w-full h-full object-contain" />
                 </div>
-                
+
                 <span className="badge-retro bg-retro-yellow text-retro-black mb-2">
-                  Jenjang MTs
+                  Jenjang {mtsCfg.jenjang}
                 </span>
-                
+
                 <h3 className="text-lg sm:text-xl font-black text-retro-black uppercase leading-tight mt-1">
-                  MTs MA&apos;ARIF NU 2 SUTOJAYAN
+                  {mtsCfg.nama_madrasah}
                 </h3>
                 <p className="text-xs text-slate-600 font-bold mt-1">
-                  LP Ma&apos;arif NU Kabupaten Blitar • nusalodoyo.com
+                  {mtsCfg.nama_yayasan} • {mtsCfg.website || "nusalodoyo.com"}
                 </p>
 
                 <div className="mt-5 pt-4 border-t-2 border-dashed border-slate-300 space-y-1.5 text-xs text-slate-700 font-semibold">
-                  <p>• <strong>Peserta Didik:</strong> 1.280 Siswa Aktif (35 Rombel)</p>
-                  <p>• <strong>NSM / NPSN:</strong> 121235050045 / 20584989</p>
-                  <p>• <strong>Akreditasi:</strong> A (Unggul)</p>
-                  <p>• <strong>Kepala Madrasah:</strong> Ahmad Ulil Amin, Lc., M.S.I.</p>
+                  <p>• <strong>Peserta Didik:</strong> {mtsSiswaCount.toLocaleString("id-ID")} Siswa Aktif ({mtsKelasCount} Rombel)</p>
+                  <p>• <strong>NSM / NPSN:</strong> {mtsCfg.nsm} / {mtsCfg.npsn}</p>
+                  <p>• <strong>Akreditasi:</strong> {mtsCfg.akreditasi}</p>
+                  <p>• <strong>Kepala Madrasah:</strong> {mtsCfg.kepala_madrasah}</p>
                 </div>
               </div>
 
               <div className="mt-6 pt-4 border-t-2 border-retro-border flex items-center justify-between text-xs font-black uppercase text-brand-700 group-hover:text-retro-black">
-                <span>Buka Rapor MTs</span>
+                <span>Buka Rapor {mtsCfg.jenjang}</span>
                 <span className="w-8 h-8 rounded-lg bg-brand-500 text-white border-2 border-retro-border shadow-retro-sm flex items-center justify-center group-hover:translate-x-1 transition">
                   <ArrowRight className="w-4 h-4" />
                 </span>
               </div>
             </div>
 
-            {/* KARTU 2: MA Ma'arif Nurus Salam */}
+            {/* KARTU 2: MA */}
             <div
               onClick={() => handleSelectMadrasah("ma")}
               className="bg-retro-cream text-retro-black border-3 border-retro-border rounded-2xl p-6 sm:p-7 cursor-pointer transition-all duration-200 shadow-retro-lg hover:shadow-retro-xl hover:-translate-x-1 hover:-translate-y-1 flex flex-col justify-between group relative"
             >
               <div className="absolute top-3 right-3">
                 <span className="badge-retro bg-retro-blue text-white">
-                  Kelas X, XI, XII
+                  {maKelasCount} Rombel
                 </span>
               </div>
 
               <div>
                 <div className="w-14 h-14 rounded-xl bg-white p-1.5 border-2 border-retro-border shadow-retro-sm mb-4 group-hover:rotate-3 transition duration-200">
-                  <img src="/logo-ma.png" alt="Logo MA Ma'arif Nurus Salam" className="w-full h-full object-contain" />
+                  <img src={maCfg.logo_url || "/logo-ma.png"} alt={`Logo ${maCfg.nama_madrasah}`} className="w-full h-full object-contain" />
                 </div>
-                
+
                 <span className="badge-retro bg-retro-yellow text-retro-black mb-2">
-                  Jenjang MA
+                  Jenjang {maCfg.jenjang}
                 </span>
-                
+
                 <h3 className="text-lg sm:text-xl font-black text-retro-black uppercase leading-tight mt-1">
-                  MA MA&apos;ARIF NURUS SALAM
+                  {maCfg.nama_madrasah}
                 </h3>
                 <p className="text-xs text-slate-600 font-bold mt-1">
-                  Pondok Pesantren Nurus Salam Lodoyo • nusalodoyo.com
+                  {maCfg.nama_yayasan} • {maCfg.website || "nusalodoyo.com"}
                 </p>
 
                 <div className="mt-5 pt-4 border-t-2 border-dashed border-slate-300 space-y-1.5 text-xs text-slate-700 font-semibold">
-                  <p>• <strong>Peminatan:</strong> IPA, IPS, Keagamaan</p>
-                  <p>• <strong>NSM / NPSN:</strong> 131235050062 / 75727401</p>
-                  <p>• <strong>Status:</strong> Terdaftar Kemenag</p>
-                  <p>• <strong>Kepala Madrasah:</strong> M. Zen Pamuji, S.Pd.</p>
+                  <p>• <strong>Peserta Didik:</strong> {maSiswaCount.toLocaleString("id-ID")} Siswa Aktif ({maKelasCount} Rombel)</p>
+                  <p>• <strong>NSM / NPSN:</strong> {maCfg.nsm} / {maCfg.npsn}</p>
+                  <p>• <strong>Status:</strong> {maCfg.akreditasi}</p>
+                  <p>• <strong>Kepala Madrasah:</strong> {maCfg.kepala_madrasah}</p>
                 </div>
               </div>
 
               <div className="mt-6 pt-4 border-t-2 border-retro-border flex items-center justify-between text-xs font-black uppercase text-brand-700 group-hover:text-retro-black">
-                <span>Buka Rapor MA</span>
+                <span>Buka Rapor {maCfg.jenjang}</span>
                 <span className="w-8 h-8 rounded-lg bg-brand-500 text-white border-2 border-retro-border shadow-retro-sm flex items-center justify-center group-hover:translate-x-1 transition">
                   <ArrowRight className="w-4 h-4" />
                 </span>
@@ -426,7 +702,6 @@ export default function HomePage() {
         {isSuperAdminModalOpen && (
           <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
             <div className="bg-white rounded-2xl border-3 border-retro-border shadow-retro-xl max-w-md w-full overflow-hidden my-auto text-retro-black">
-              {/* Header Box */}
               <div className="p-5 text-center text-white relative bg-[#06330b] border-b-3 border-retro-border">
                 <button
                   type="button"
@@ -449,11 +724,10 @@ export default function HomePage() {
                   LOGIN ADMIN UTAMA
                 </h3>
                 <p className="text-[11px] text-emerald-200 font-bold">
-                  Akses Terpadu MTs Ma&apos;arif NU 2 &amp; MA Ma&apos;arif Nurus Salam
+                  Akses Terpadu {mtsCfg.nama_madrasah} &amp; {maCfg.nama_madrasah}
                 </p>
               </div>
 
-              {/* Form Box */}
               <div className="p-5 sm:p-6 space-y-4 bg-retro-cream">
                 {superAdminError && (
                   <div className="p-3 rounded-xl bg-red-100 border-2 border-red-600 text-red-900 text-xs font-black shadow-retro-sm flex items-start gap-2">
@@ -517,9 +791,7 @@ export default function HomePage() {
                         <span>MEMVERIFIKASI...</span>
                       </>
                     ) : (
-                      <>
-                        <span>MASUK KE DASHBOARD ADMIN UTAMA →</span>
-                      </>
+                      <span>MASUK KE DASHBOARD ADMIN UTAMA →</span>
                     )}
                   </button>
                 </form>
@@ -539,7 +811,7 @@ export default function HomePage() {
         )}
 
         <footer className="text-center text-xs text-slate-400 pb-4 relative z-10 font-bold">
-          © {new Date().getFullYear()} Portal Rapor Internal Nusa Lodoyo • Bold Retro-Modernism Edition
+          © {new Date().getFullYear()} Portal Rapor Internal Nusa Lodoyo • KMA 1503 Tahun 2025
         </footer>
       </main>
     );
@@ -556,6 +828,7 @@ export default function HomePage() {
           {/* Header Box Clean Madrasah */}
           <div className="p-6 text-center text-white relative bg-emerald-800 border-b border-emerald-700">
             <button
+              type="button"
               onClick={() => handleSwitchMadrasah()}
               className="absolute top-4 left-4 px-2.5 py-1 text-xs rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium flex items-center gap-1 transition"
               title="Ganti Lembaga"
@@ -571,11 +844,11 @@ export default function HomePage() {
                 className="w-full h-full object-contain"
               />
             </div>
-            
+
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-400 text-slate-900 mb-1.5">
               {activeCfg.jenjang} &bull; KMA 1503/2025
             </span>
-            
+
             <h2 className="text-base sm:text-lg font-bold tracking-tight uppercase text-white leading-tight">
               {activeCfg.nama_madrasah}
             </h2>
@@ -678,7 +951,21 @@ export default function HomePage() {
 
   // ================= VIEW 3: MAIN DASHBOARD POST-LOGIN =================
   const activeCfg = schoolConfig || getSchoolConfig(selectedMadrasah);
-  const isDualRole = currentUser.role === "guru_walikelas" || Boolean(currentUser.kelas_diampu && currentUser.kelas_diampu !== "-");
+  const isAdmin = currentUser.role === "admin";
+  const isKamad = currentUser.role === "kamad";
+  const hasHomeroom =
+    !isAdmin &&
+    !isKamad &&
+    Boolean(
+      currentUser.kelas_diampu &&
+        currentUser.kelas_diampu !== "-" &&
+        currentUser.kelas_diampu !== "Semua"
+    );
+  const isDualRole = !isAdmin && !isKamad && (currentUser.role === "guru_walikelas" || hasHomeroom);
+  const canEditProfile = !currentUser.is_super_admin;
+  const canAccessLeggerAndRapor = isAdmin || isKamad || currentUser.role === "wali_kelas" || isDualRole;
+  const showGuruView = !isAdmin && !isKamad && (currentUser.role === "guru" || (isDualRole && dualRoleMode === "guru"));
+  const showWaliView = !isAdmin && !isKamad && (currentUser.role === "wali_kelas" || (isDualRole && dualRoleMode === "wali"));
 
   return (
     <div className={`min-h-screen bg-slate-50 flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
@@ -690,14 +977,15 @@ export default function HomePage() {
           academicPeriods={academicPeriods}
           onSelectPeriod={handleSelectPeriod}
           onLogout={handleLogout}
-          onSwitchMadrasah={handleSwitchMadrasah}
+          onSwitchMadrasah={() => handleSwitchMadrasah()}
           onOpenLegger={() => handleOpenLegger()}
           onOpenCetakRapor={() => handleOpenCetakRapor()}
           onOpenSearch={() => setIsSearchOpen(true)}
-          isWali={currentUser.role === "wali_kelas" || currentUser.role === "guru_walikelas" || isDualRole}
+          onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
+          isWali={canAccessLeggerAndRapor}
           dualRoleMode={dualRoleMode}
-          onToggleDualRole={isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" ? mode => setDualRoleMode(mode) : undefined}
-          kelasDiampu={currentUser.kelas_diampu}
+          onToggleDualRole={isDualRole ? mode => setDualRoleMode(mode) : undefined}
+          kelasDiampu={hasHomeroom ? currentUser.kelas_diampu : undefined}
         />
       </div>
 
@@ -708,16 +996,16 @@ export default function HomePage() {
             <span>{activeCfg.nama_madrasah}</span>
             <span>&rsaquo;</span>
             <span className="font-semibold text-slate-800">
-              {currentUser.role === "admin"
+              {isAdmin
                 ? "Portal Administrator"
-                : currentUser.role === "kamad"
+                : isKamad
                 ? "Dashboard Kepala Madrasah"
-                : dualRoleMode === "guru"
-                ? "Ruang Guru (Penilaian Mapel)"
-                : `Ruang Wali Kelas (${currentUser.kelas_diampu || "Binaan"})`}
+                : showWaliView
+                ? `Ruang Wali Kelas (${currentUser.kelas_diampu || "Binaan"})`
+                : "Ruang Guru (Penilaian Mapel)"}
             </span>
           </div>
-          {isDualRole && currentUser.role !== "admin" && currentUser.role !== "kamad" && (
+          {isDualRole && (
             <div className="flex md:hidden items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
               <button
                 type="button"
@@ -742,19 +1030,27 @@ export default function HomePage() {
         </div>
 
         {/* 1. VIEW ADMIN / OPERATOR */}
-        {currentUser.role === "admin" && (
+        {isAdmin && (
           <AdminDashboard
             madrasahId={selectedMadrasah}
             config={activeCfg}
             allKelas={dropdowns.kelas}
             allMapel={dropdowns.mapel}
-            onConfigUpdated={cfg => setSchoolConfig(cfg)}
-            onSwitchMadrasah={handleSwitchMadrasah}
+            activePeriod={activePeriod || undefined}
+            academicPeriods={academicPeriods}
+            onSelectPeriod={handleSelectPeriod}
+            onPeriodsUpdated={nextPeriods => setAcademicPeriods(nextPeriods)}
+            onConfigUpdated={cfg => {
+              setSchoolConfig(cfg);
+              refreshLandingSummary();
+            }}
+            onMasterDataUpdated={handleMasterDataUpdated}
+            onSwitchMadrasah={currentUser.is_super_admin ? handleSwitchMadrasah : undefined}
           />
         )}
 
         {/* 2. VIEW GURU MAPEL */}
-        {(currentUser.role === "guru" || (isDualRole && dualRoleMode === "guru")) && currentUser.role !== "admin" && (
+        {showGuruView && (
           <GuruDashboard
             madrasahId={selectedMadrasah}
             currentUser={currentUser}
@@ -767,12 +1063,14 @@ export default function HomePage() {
             activePeriodLabel={activePeriod?.label}
             onSwitchToWali={isDualRole ? () => setDualRoleMode("wali") : undefined}
             onUserUpdated={u => setCurrentUser(u)}
+            onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
+            onOpenWelcome={() => setIsWelcomeModalOpen(true)}
             onLogout={handleLogout}
           />
         )}
 
         {/* 3. VIEW WALI KELAS */}
-        {(currentUser.role === "wali_kelas" || (isDualRole && dualRoleMode === "wali")) && currentUser.role !== "admin" && (
+        {showWaliView && (
           <WaliDashboard
             madrasahId={selectedMadrasah}
             currentUser={currentUser}
@@ -790,69 +1088,175 @@ export default function HomePage() {
         )}
 
         {/* 4. VIEW KEPALA MADRASAH (KAMAD) */}
-        {currentUser.role === "kamad" && (
+        {isKamad && (
           <div className="space-y-5">
-            <div className="card-retro-lg bg-retro-cream p-6 border-3 border-retro-border flex flex-wrap items-center justify-between gap-4">
+            <div className="card-retro-lg bg-retro-cream p-5 sm:p-6 border-3 border-retro-border flex flex-wrap items-center justify-between gap-4">
               <div>
-                <span className="badge-retro bg-brand-500 text-white mb-2">
-                  DASHBOARD KEPALA MADRASAH
-                </span>
+                <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                  <span className="badge-retro bg-brand-500 text-white">
+                    DASHBOARD KEPALA MADRASAH
+                  </span>
+                  <span className="badge-retro bg-retro-yellow text-retro-black font-black">
+                    {activePeriod?.label || `${filterSemester === "1" ? "Gasal" : "Genap"} ${filterTahun}`}
+                  </span>
+                </div>
                 <h2 className="text-xl sm:text-2xl font-black uppercase text-retro-black">
                   {currentUser.nama_user}
                 </h2>
-                <p className="text-xs text-slate-600 font-bold mt-1">
-                  {activeCfg.nama_madrasah} • NSM: {activeCfg.nsm}
+                <p className="text-xs text-slate-600 font-bold mt-0.5">
+                  {activeCfg.nama_madrasah} • NSM: {activeCfg.nsm} • Progres Pengisian: {kamadMatriks?.rata_rata_persen ?? 0}%
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => handleOpenLegger()}
-                  className="btn-retro-white px-4 py-2 text-xs"
+                {/* Pemilih Kelas untuk Quick Legger / Rapor */}
+                <select
+                  value={filterKelas}
+                  onChange={e => setFilterKelas(e.target.value)}
+                  className="text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white font-black text-retro-black shadow-retro-sm"
+                  title="Pilih kelas untuk tinjau legger atau cetak rapor"
                 >
-                  📊 Tinjau Legger Kelas
+                  {dropdowns.kelas.map(k => (
+                    <option key={k} value={k}>
+                      Kelas {k}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleOpenLegger(filterKelas)}
+                  className="btn-retro-white px-3.5 py-2 text-xs flex items-center gap-1.5"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Tinjau Legger</span>
                 </button>
                 <button
-                  onClick={() => handleOpenCetakRapor()}
-                  className="btn-retro-yellow px-4 py-2 text-xs"
+                  type="button"
+                  onClick={() => handleOpenCetakRapor(filterKelas)}
+                  className="btn-retro-yellow px-3.5 py-2 text-xs flex items-center gap-1.5"
                 >
-                  🖨️ Cetak Lembar Rapor
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Rapor</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  className="btn-retro-white px-3 py-2 text-xs flex items-center gap-1.5"
+                  title="Ubah Profil & Kata Sandi"
+                >
+                  <UserCog className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Profil</span>
                 </button>
               </div>
             </div>
 
-            {/* Monitoring per Rombel */}
+            {/* KPI Ringkasan Kamad */}
+            {kamadMatriks && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                <div className="card-retro p-4 bg-white space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-500 block">Total Rombel</span>
+                  <span className="text-2xl font-black text-retro-black">{kamadMatriks.total_kelas}</span>
+                  <p className="text-[10px] text-slate-500 font-bold">{kamadMatriks.total_siswa} Siswa Aktif</p>
+                </div>
+                <div className="card-retro p-4 bg-retro-yellow space-y-1">
+                  <span className="text-[10px] font-black uppercase text-retro-black block">Rata-Rata Progres</span>
+                  <span className="text-2xl font-black text-retro-black">{kamadMatriks.rata_rata_persen}%</span>
+                  <div className="w-full bg-white/70 h-2 rounded-full border border-retro-border overflow-hidden">
+                    <div
+                      className="bg-brand-600 h-full transition-all"
+                      style={{ width: `${kamadMatriks.rata_rata_persen}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="card-retro p-4 bg-emerald-50 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-emerald-800 block">Kelas Lengkap</span>
+                  <span className="text-2xl font-black text-emerald-900">{kamadMatriks.kelas_lengkap}</span>
+                  <p className="text-[10px] text-emerald-700 font-bold">Siap cetak rapor 100%</p>
+                </div>
+                <div className="card-retro p-4 bg-amber-50 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-amber-800 block">Dalam Proses / Kosong</span>
+                  <span className="text-2xl font-black text-amber-900">
+                    {kamadMatriks.kelas_sebagian} / {kamadMatriks.kelas_kosong}
+                  </span>
+                  <p className="text-[10px] text-amber-700 font-bold">Sebagian terisi / Belum diisi</p>
+                </div>
+              </div>
+            )}
+
+            {/* Monitoring Progres Nilai Riil per Rombel */}
             <div className="card-retro p-5 space-y-4">
-              <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-3">
                 <h3 className="text-sm font-black uppercase text-retro-black">
-                  Monitoring Progres Nilai Seluruh Rombel ({dropdowns.kelas.length} Kelas)
+                  Monitoring Progres Nilai Seluruh Rombel ({kamadMatriks?.list_kelas.length || dropdowns.kelas.length} Kelas)
                 </h3>
                 <span className="badge-retro bg-retro-yellow text-retro-black">
                   KMA 1503/2025
                 </span>
               </div>
-              <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
-                {dropdowns.kelas.map(k => (
-                  <div
-                    key={k}
-                    onClick={() => handleOpenLegger(k)}
-                    className="p-3 rounded-xl border-2 border-retro-border bg-white hover:bg-brand-50 hover:-translate-y-0.5 shadow-retro-sm cursor-pointer transition text-center space-y-1"
-                  >
-                    <span className="text-xs font-black text-retro-black block">
-                      Kelas {k}
-                    </span>
-                    <span className="text-[10px] text-brand-700 font-black block">
-                      Lihat Legger →
-                    </span>
-                  </div>
-                ))}
+              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {(kamadMatriks?.list_kelas || []).map(k => {
+                  const badgeCls =
+                    k.persen_progres === 100
+                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                      : k.persen_progres > 0
+                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                      : "bg-slate-100 text-slate-600 border-slate-300";
+
+                  return (
+                    <div
+                      key={k.kelas}
+                      className="p-3.5 rounded-xl border-2 border-retro-border bg-white hover:bg-brand-50/40 shadow-retro-sm transition flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-sm font-black text-retro-black">Kelas {k.kelas}</span>
+                          <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${badgeCls}`}>
+                            {k.persen_progres}%
+                          </span>
+                        </div>
+                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${
+                              k.persen_progres === 100
+                                ? "bg-emerald-500"
+                                : k.persen_progres > 0
+                                ? "bg-amber-400"
+                                : "bg-slate-300"
+                            }`}
+                            style={{ width: `${k.persen_progres}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 font-semibold">
+                          <span>{k.mapel_lengkap}/{k.total_mapel} Mapel</span>
+                          <span>{k.total_siswa} Siswa</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenLegger(k.kelas)}
+                          className="py-1.5 px-2 rounded-lg bg-slate-100 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold transition"
+                        >
+                          📊 Legger
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCetakRapor(k.kelas)}
+                          className="py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
+                        >
+                          🖨️ Rapor
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
         )}
       </main>
 
-      {/* MODALS */}
+      {/* MODALS (DI LUAR <main className="no-print"> AGAR CETAK RAPOR & LEGGER BERFUNGSI) */}
       <LeggerModal
         isOpen={isLeggerOpen}
         onClose={() => setIsLeggerOpen(false)}
@@ -865,13 +1269,17 @@ export default function HomePage() {
 
       <CetakRaporModal
         isOpen={isCetakRaporOpen}
-        onClose={() => setIsCetakRaporOpen(false)}
+        onClose={() => {
+          setIsCetakRaporOpen(false);
+          setCetakInitialNis(undefined);
+        }}
         leggerData={leggerData}
         tahun={filterTahun}
         semester={filterSemester}
         kelas={filterKelas}
         config={activeCfg}
         currentUser={currentUser}
+        initialNis={cetakInitialNis}
       />
 
       <SearchModal
@@ -879,7 +1287,35 @@ export default function HomePage() {
         onClose={() => setIsSearchOpen(false)}
         madrasahId={selectedMadrasah}
         schoolName={activeCfg.nama_madrasah}
+        onOpenRapor={(kelas, nis) => {
+          setIsSearchOpen(false);
+          handleOpenCetakRapor(kelas, nis);
+        }}
+        onOpenLegger={kelas => {
+          setIsSearchOpen(false);
+          handleOpenLegger(kelas);
+        }}
       />
+
+      {canEditProfile && (
+        <ProfilGuruModal
+          isOpen={isProfileModalOpen}
+          onClose={() => setIsProfileModalOpen(false)}
+          madrasahId={selectedMadrasah}
+          currentUser={currentUser}
+          onUserUpdated={u => setCurrentUser(u)}
+        />
+      )}
+
+      {!isAdmin && !isKamad && (
+        <WelcomeGuruModal
+          isOpen={isWelcomeModalOpen}
+          onClose={() => setIsWelcomeModalOpen(false)}
+          currentUser={currentUser}
+          config={activeCfg}
+          onOpenProfile={() => setIsProfileModalOpen(true)}
+        />
+      )}
     </div>
   );
 }

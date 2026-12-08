@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { NilaiMapelItem, NilaiEkskulItem, RaporWaliItem, MadrasahId, SchoolConfig, LeggerResponse } from "@/types";
-import { getLeggerDataByKelas } from "@/lib/storage";
+import { getLeggerDataByKelas, getWaliKelasByKelas } from "@/lib/storage";
+import { extractExcelCellValue, normalizeStudentName } from "./importEngine";
 
 const LOCKED_FILL: ExcelJS.Fill = {
   type: "pattern",
@@ -62,7 +63,40 @@ export interface RdmTemplateOptions {
 }
 
 function cleanFilename(str: string): string {
-  return str.replace(/[^a-zA-Z0-9_\-]/g, "_");
+  return (str || "file").replace(/[^a-zA-Z0-9_\-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "file";
+}
+
+function sanitizeSheetName(str: string, fallback = "Sheet1"): string {
+  const cleaned = (str || fallback)
+    .replace(/[\\/*?:[\]]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 31)
+    .trim();
+  return cleaned || fallback;
+}
+
+function findWorksheetCaseInsensitive(wb: ExcelJS.Workbook, candidates: string[]): ExcelJS.Worksheet | undefined {
+  const targetSet = new Set(candidates.map(c => c.trim().toUpperCase()));
+  return wb.worksheets.find(w => targetSet.has(w.name.trim().toUpperCase()));
+}
+
+function extractFirstMateriMap(dataNilai: NilaiMapelItem[]): Record<number, string> {
+  return {
+    1: dataNilai.find(d => d.materi_1 && d.materi_1.trim())?.materi_1?.trim() || "",
+    2: dataNilai.find(d => d.materi_2 && d.materi_2.trim())?.materi_2?.trim() || "",
+    3: dataNilai.find(d => d.materi_3 && d.materi_3.trim())?.materi_3?.trim() || "",
+    4: dataNilai.find(d => d.materi_4 && d.materi_4.trim())?.materi_4?.trim() || "",
+  };
+}
+
+function normalizeEkskulPredikat(raw: any): "Sangat Baik" | "Baik" | "Cukup" | "Kurang" {
+  const s = String(extractExcelCellValue(raw) ?? "").trim().toLowerCase();
+  if (s === "sangat baik" || s === "sb" || s === "a" || s.includes("sangat")) return "Sangat Baik";
+  if (s === "baik" || s === "b") return "Baik";
+  if (s === "cukup" || s === "c") return "Cukup";
+  if (s === "kurang" || s === "k" || s === "d") return "Kurang";
+  return "Baik";
 }
 
 // =====================================================================
@@ -73,13 +107,7 @@ export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Pr
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
 
-  const first = dataNilai.length > 0 ? dataNilai[0] : null;
-  const materiMap: Record<number, string> = {
-    1: first?.materi_1 || "",
-    2: first?.materi_2 || "",
-    3: first?.materi_3 || "",
-    4: first?.materi_4 || "",
-  };
+  const materiMap = extractFirstMateriMap(dataNilai);
 
   // Buat 15 sheet standar RDM Kemenag (PH 1 s.d. PH 15)
   for (let ph = 1; ph <= 15; ph++) {
@@ -242,13 +270,7 @@ export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): P
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
 
-  const first = dataNilai.length > 0 ? dataNilai[0] : null;
-  const materiMap: Record<number, string> = {
-    1: first?.materi_1 || "",
-    2: first?.materi_2 || "",
-    3: first?.materi_3 || "",
-    4: first?.materi_4 || "",
-  };
+  const materiMap = extractFirstMateriMap(dataNilai);
 
   for (let s = 1; s <= 9; s++) {
     const sheetName = `SUM ${s}`;
@@ -745,7 +767,7 @@ export async function downloadExcelMapel(
   options?: { includeExistingScores?: boolean }
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(`Nilai_${kodeMapel}`);
+  const ws = wb.addWorksheet(sanitizeSheetName(`Nilai_${kodeMapel}`, "Nilai_Mapel"));
 
   const includeScores = Boolean(options?.includeExistingScores);
 
@@ -759,7 +781,7 @@ export async function downloadExcelMapel(
   ws.getColumn(8).width = 12;
   ws.getColumn(9).width = 30;
 
-  const first = data.length > 0 ? data[0] : null;
+  const materiMap = extractFirstMateriMap(data);
 
   // Baris 1: Header Judul Materi
   const row1 = ws.addRow(["JANGAN UBAH NIS & NAMA", "", "Materi 1", "Materi 2", "Materi 3", "Materi 4", "", "", ""]);
@@ -773,10 +795,10 @@ export async function downloadExcelMapel(
   const row2 = ws.addRow([
     "",
     "",
-    first?.materi_1 || "",
-    first?.materi_2 || "",
-    first?.materi_3 || "",
-    first?.materi_4 || "",
+    materiMap[1],
+    materiMap[2],
+    materiMap[3],
+    materiMap[4],
     "",
     "",
     ""
@@ -830,7 +852,7 @@ export async function downloadExcelEkskul(
   data: NilaiEkskulItem[]
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(`Ekskul_${namaEkskul}`);
+  const ws = wb.addWorksheet(sanitizeSheetName(`Ekskul_${namaEkskul}`, "Nilai_Ekskul"));
 
   ws.getColumn(1).width = 16;
   ws.getColumn(2).width = 32;
@@ -854,7 +876,7 @@ export async function downloadExcelEkskul(
     r.getCell(3).alignment = { horizontal: "center" };
   });
 
-  await triggerDownload(wb, `Template_Ekskul_${namaEkskul}_Kelas_${kelas}.xlsx`);
+  await triggerDownload(wb, `Template_Ekskul_${cleanFilename(namaEkskul)}_Kelas_${cleanFilename(kelas)}.xlsx`);
 }
 
 export async function downloadExcelWali(
@@ -862,7 +884,7 @@ export async function downloadExcelWali(
   data: RaporWaliItem[]
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(`Rapor_Wali_${kelas}`);
+  const ws = wb.addWorksheet(sanitizeSheetName(`Rapor_Wali_${kelas}`, "Rapor_Wali"));
 
   ws.getColumn(1).width = 16;
   ws.getColumn(2).width = 32;
@@ -900,7 +922,7 @@ export async function downloadExcelWali(
     r.getCell(7).alignment = { horizontal: "center" };
   });
 
-  await triggerDownload(wb, `Template_RaporWali_Kelas_${kelas}.xlsx`);
+  await triggerDownload(wb, `Template_RaporWali_Kelas_${cleanFilename(kelas)}.xlsx`);
 }
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string): Promise<void> {
@@ -928,51 +950,61 @@ export async function parseExcelUpload(
   dataMapel?: Partial<NilaiMapelItem>[];
   dataEkskul?: Partial<NilaiEkskulItem>[];
   dataWali?: Partial<RaporWaliItem>[];
+  warnings?: string[];
 }> {
   const buffer = await file.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
 
+  const warnings: string[] = [];
+
   if (tipe === "mapel") {
     const sheetNames = wb.worksheets.map(w => w.name.toUpperCase().trim());
 
     // Cek apakah ini template RDM Multi-Sheet (PH 1, SUM 1, PAS, PTS)
-    const isRdmPH = sheetNames.some(s => s === "PH 1" || s.startsWith("PH "));
-    const isRdmSUM = sheetNames.some(s => s === "SUM 1" || s.startsWith("SUM "));
+    const isRdmPH = sheetNames.some(s => /^PH\s*\d+$/.test(s));
+    const isRdmSUM = sheetNames.some(s => /^SUM\s*\d+$/.test(s));
     const isRdmPAS = sheetNames.some(s => s === "PAS" || s === "SAS");
     const isRdmPTS = sheetNames.some(s => s === "PTS" || s === "STS");
 
     if (isRdmPH || isRdmSUM) {
-      // Membaca template RDM PH / SUM
+      // Membaca template RDM PH / SUM (case-insensitive)
       const prefix = isRdmPH ? "PH" : "SUM";
+      const maxSheet = isRdmPH ? 15 : 9;
       const materis: [string, string, string, string] = ["", "", "", ""];
       const studentMap = new Map<string, Partial<NilaiMapelItem>>();
 
       for (let i = 1; i <= 4; i++) {
-        const ws = wb.getWorksheet(`${prefix} ${i}`) || wb.getWorksheet(`${prefix}${i}`);
+        const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
         if (!ws) continue;
 
-        // Ambil materi dari cell C4
-        const mVal = String(ws.getCell("C4").value || ws.getCell("D4").value || "").trim();
+        // Ambil materi dari cell C4 / D4 (unwrap formula/richText)
+        const rawC4 = extractExcelCellValue(ws.getCell("C4").value);
+        const rawD4 = extractExcelCellValue(ws.getCell("D4").value);
+        const mVal = String(rawC4 ?? rawD4 ?? "").trim();
         if (mVal) materis[i - 1] = mVal;
 
         ws.eachRow((row, rowNum) => {
           if (rowNum >= 7) {
-            const nis = String(row.getCell(3).value || "").trim(); // Col C
-            const nama = String(row.getCell(5).value || "").trim(); // Col E
-            const rawVal = row.getCell(6).value; // Col F
+            const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim(); // Col C
+            const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim(); // Col E
+            const rawVal = extractExcelCellValue(row.getCell(6).value); // Col F
 
-            if (!nis) return;
+            // Jangan buang baris bila NIS kosong tetapi Nama ada (agar fallback nama di importEngine bekerja)
+            if (!nis && !nama) return;
 
-            if (!studentMap.has(nis)) {
-              studentMap.set(nis, {
+            const mapKey = nis || `__nama__${normalizeStudentName(nama)}`;
+
+            if (!studentMap.has(mapKey)) {
+              studentMap.set(mapKey, {
                 nis,
                 nama_siswa: nama,
               });
             }
 
-            const item = studentMap.get(nis)!;
+            const item = studentMap.get(mapKey)!;
             if (nama && !item.nama_siswa) item.nama_siswa = nama;
+            if (nis && !item.nis) item.nis = nis;
 
             if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
               if (i === 1) item.nilai_harian_1 = rawVal as any;
@@ -984,21 +1016,46 @@ export async function parseExcelUpload(
         });
       }
 
+      // Periksa apakah sheet tambahan (PH 5..15 / SUM 5..9) berisi nilai agar guru diberi tahu
+      const extraFilledSheets: string[] = [];
+      for (let i = 5; i <= maxSheet; i++) {
+        const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
+        if (!ws) continue;
+        let hasExtraVal = false;
+        ws.eachRow((row, rowNum) => {
+          if (rowNum >= 7 && !hasExtraVal) {
+            const v = extractExcelCellValue(row.getCell(6).value);
+            if (v !== null && v !== undefined && String(v).trim() !== "") {
+              hasExtraVal = true;
+            }
+          }
+        });
+        if (hasExtraVal) {
+          extraFilledSheets.push(`${prefix} ${i}`);
+        }
+      }
+      if (extraFilledSheets.length > 0) {
+        warnings.push(
+          `Sheet tambahan (${extraFilledSheets.join(", ")}) berisi nilai, namun sistem saat ini hanya mengimpor ${prefix} 1 sampai ${prefix} 4 (4 lingkup materi formatif).`
+        );
+      }
+
       return {
         materis,
         dataMapel: Array.from(studentMap.values()),
+        warnings: warnings.length > 0 ? warnings : undefined,
       };
     } else if (isRdmPAS) {
-      // Membaca template RDM PAS / SAS
-      const ws = wb.getWorksheet("PAS") || wb.getWorksheet("SAS") || wb.worksheets[0];
+      // Membaca template RDM PAS / SAS (case-insensitive)
+      const ws = findWorksheetCaseInsensitive(wb, ["PAS", "SAS"]) || wb.worksheets[0];
       const dataMapel: Partial<NilaiMapelItem>[] = [];
 
       ws.eachRow((row, rowNum) => {
         if (rowNum >= 7) {
-          const nis = String(row.getCell(3).value || "").trim();
-          const nama = String(row.getCell(5).value || "").trim();
-          const rawVal = row.getCell(6).value;
-          if (!nis) return;
+          const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
+          const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
+          const rawVal = extractExcelCellValue(row.getCell(6).value);
+          if (!nis && !nama) return;
 
           const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
           if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
@@ -1010,16 +1067,16 @@ export async function parseExcelUpload(
 
       return { dataMapel };
     } else if (isRdmPTS) {
-      // Membaca template RDM PTS / STS
-      const ws = wb.getWorksheet("PTS") || wb.getWorksheet("STS") || wb.worksheets[0];
+      // Membaca template RDM PTS / STS (case-insensitive)
+      const ws = findWorksheetCaseInsensitive(wb, ["PTS", "STS"]) || wb.worksheets[0];
       const dataMapel: Partial<NilaiMapelItem>[] = [];
 
       ws.eachRow((row, rowNum) => {
         if (rowNum >= 7) {
-          const nis = String(row.getCell(3).value || "").trim();
-          const nama = String(row.getCell(5).value || "").trim();
-          const rawVal = row.getCell(6).value;
-          if (!nis) return;
+          const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
+          const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
+          const rawVal = extractExcelCellValue(row.getCell(6).value);
+          if (!nis && !nama) return;
 
           const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
           if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
@@ -1034,30 +1091,32 @@ export async function parseExcelUpload(
 
     // Format Default / Standar Single Worksheet
     const ws = wb.worksheets[0];
+    if (!ws) return { dataMapel: [] };
+
     const row2 = ws.getRow(2);
-    const m1 = String(row2.getCell(3).value || "").trim();
-    const m2 = String(row2.getCell(4).value || "").trim();
-    const m3 = String(row2.getCell(5).value || "").trim();
-    const m4 = String(row2.getCell(6).value || "").trim();
+    const m1 = String(extractExcelCellValue(row2.getCell(3).value) ?? "").trim();
+    const m2 = String(extractExcelCellValue(row2.getCell(4).value) ?? "").trim();
+    const m3 = String(extractExcelCellValue(row2.getCell(5).value) ?? "").trim();
+    const m4 = String(extractExcelCellValue(row2.getCell(6).value) ?? "").trim();
 
     const dataMapel: Partial<NilaiMapelItem>[] = [];
 
     ws.eachRow((row, rowNum) => {
       if (rowNum >= 4) {
-        const nis = String(row.getCell(1).value || "").trim();
-        const nama = String(row.getCell(2).value || "").trim();
-        if (!nis) return;
+        const nis = String(extractExcelCellValue(row.getCell(1).value) ?? "").trim();
+        const nama = String(extractExcelCellValue(row.getCell(2).value) ?? "").trim();
+        if (!nis && !nama) return;
 
-        const rawH1 = row.getCell(3).value;
-        const rawH2 = row.getCell(4).value;
-        const rawH3 = row.getCell(5).value;
-        const rawH4 = row.getCell(6).value;
-        const rawUts = row.getCell(7).value;
-        const rawUas = row.getCell(8).value;
-        const rawCat = row.getCell(9).value;
+        const rawH1 = extractExcelCellValue(row.getCell(3).value);
+        const rawH2 = extractExcelCellValue(row.getCell(4).value);
+        const rawH3 = extractExcelCellValue(row.getCell(5).value);
+        const rawH4 = extractExcelCellValue(row.getCell(6).value);
+        const rawUts = extractExcelCellValue(row.getCell(7).value);
+        const rawUas = extractExcelCellValue(row.getCell(8).value);
+        const rawCat = extractExcelCellValue(row.getCell(9).value);
 
         const rowItem: any = {
-          nis: nis,
+          nis,
           nama_siswa: nama,
           materi_1: m1,
           materi_2: m2,
@@ -1080,14 +1139,15 @@ export async function parseExcelUpload(
     return { materis: [m1, m2, m3, m4], dataMapel };
   } else if (tipe === "ekskul") {
     const ws = wb.worksheets[0];
+    if (!ws) return { dataEkskul: [] };
     const dataEkskul: Partial<NilaiEkskulItem>[] = [];
 
     ws.eachRow((row, rowNum) => {
       if (rowNum >= 2) {
-        const nis = String(row.getCell(1).value || "").trim();
-        const nama = String(row.getCell(2).value || "").trim();
-        const pred = String(row.getCell(3).value || "Baik").trim() as any;
-        const ket = String(row.getCell(4).value || "").trim();
+        const nis = String(extractExcelCellValue(row.getCell(1).value) ?? "").trim();
+        const nama = String(extractExcelCellValue(row.getCell(2).value) ?? "").trim();
+        const pred = normalizeEkskulPredikat(row.getCell(3).value);
+        const ket = String(extractExcelCellValue(row.getCell(4).value) ?? "").trim();
         if (!nis) return;
 
         dataEkskul.push({
@@ -1103,22 +1163,27 @@ export async function parseExcelUpload(
     return { dataEkskul };
   } else {
     const ws = wb.worksheets[0];
+    if (!ws) return { dataWali: [] };
     const dataWali: Partial<RaporWaliItem>[] = [];
 
     ws.eachRow((row, rowNum) => {
       if (rowNum >= 2) {
-        const nis = String(row.getCell(1).value || "").trim();
-        const nama = String(row.getCell(2).value || "").trim();
+        const nis = String(extractExcelCellValue(row.getCell(1).value) ?? "").trim();
+        const nama = String(extractExcelCellValue(row.getCell(2).value) ?? "").trim();
         if (!nis) return;
+
+        const sakitVal = Number(extractExcelCellValue(row.getCell(3).value));
+        const izinVal = Number(extractExcelCellValue(row.getCell(4).value));
+        const alphaVal = Number(extractExcelCellValue(row.getCell(5).value));
 
         dataWali.push({
           nis,
           nama_siswa: nama,
-          sakit: Number(row.getCell(3).value) || 0,
-          izin: Number(row.getCell(4).value) || 0,
-          tanpa_keterangan: Number(row.getCell(5).value) || 0,
-          catatan_wali: String(row.getCell(6).value || "").trim(),
-          keputusan: String(row.getCell(7).value || "-").trim() as any,
+          sakit: Number.isFinite(sakitVal) && sakitVal >= 0 ? Math.round(sakitVal) : 0,
+          izin: Number.isFinite(izinVal) && izinVal >= 0 ? Math.round(izinVal) : 0,
+          tanpa_keterangan: Number.isFinite(alphaVal) && alphaVal >= 0 ? Math.round(alphaVal) : 0,
+          catatan_wali: String(extractExcelCellValue(row.getCell(6).value) ?? "").trim(),
+          keputusan: String(extractExcelCellValue(row.getCell(7).value) ?? "-").trim() as any,
         });
       }
     });
@@ -1149,7 +1214,7 @@ export async function downloadBulkLeggerExcel(
     if (!leggerData.siswa || leggerData.siswa.length === 0) continue;
 
     // Excel worksheet name max 31 chars
-    const sheetName = `Kelas ${kelas}`.slice(0, 31).replace(/[\/\\?*[\]]/g, "_");
+    const sheetName = sanitizeSheetName(`Kelas ${kelas}`, "Kelas");
     const ws = wb.addWorksheet(sheetName, {
       views: [{ showGridLines: true }],
     });
@@ -1173,7 +1238,7 @@ export async function downloadBulkLeggerExcel(
       row6Values.push("LM", "STS", "SAS", "NA");
     });
 
-    row5Values.push("Total", "Rata-Rata", "Ranking", "Sakit", "Izin", "Alpa", "Catatan Wali Kelas");
+    row5Values.push("Total", "Rata-Rata", "Ranking", "Presensi", "", "", "Catatan Wali Kelas");
     row6Values.push("", "", "", "S", "I", "A", "");
 
     const headerRow1 = ws.addRow(row5Values);
@@ -1243,7 +1308,7 @@ export async function downloadBulkLeggerExcel(
       dataRowValues.push(
         s.totalScore ?? 0,
         s.averageScore ?? 0,
-        s.ranking ?? "-",
+        s.ranking && s.ranking > 0 ? s.ranking : "-",
         s.sakit || 0,
         s.izin || 0,
         s.alpha || 0,
@@ -1391,14 +1456,19 @@ export async function downloadLeggerExcel(
       rowVals.push(score > 0 ? score : "-");
     });
 
+    const ketKeputusan =
+      s.keputusan && s.keputusan !== "-"
+        ? (s.catatan ? `${s.keputusan} — ${s.catatan}` : s.keputusan)
+        : (s.catatan || "-");
+
     rowVals.push(
       s.totalScore || 0,
       s.averageScore || 0,
-      s.ranking || "-",
+      s.ranking && s.ranking > 0 ? s.ranking : "-",
       s.sakit || 0,
       s.izin || 0,
       s.alpha || 0,
-      s.keputusan !== "-" ? s.keputusan : (s.catatan || "-")
+      ketKeputusan
     );
 
     const row = ws.addRow(rowVals);
@@ -1417,11 +1487,13 @@ export async function downloadLeggerExcel(
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
       }
 
-      // Highlight nilai di bawah KKM
+      // Highlight nilai di bawah KKTP / KKM efektif
       if (colNum >= 5 && colNum < 5 + totalMapel) {
         const m = mapels[colNum - 5];
+        const det = s.mapelDetails?.[m.kode_mapel];
+        const kkmTarget = det?.kkm_efektif ?? m.kkm ?? 75;
         const val = Number(cell.value);
-        if (!isNaN(val) && val > 0 && val < (m.kkm || 75)) {
+        if (!isNaN(val) && val > 0 && val < kkmTarget) {
           cell.font = { size: 9.5, bold: true, color: { argb: "FFDC2626" } };
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF2F2" } };
         }
@@ -1437,8 +1509,8 @@ export async function downloadLeggerExcel(
     });
   });
 
-  // Baris Rata-Rata Kelas
-  const avgRowVals: any[] = ["", "", "", "RATA-RATA KELAS"];
+  // Baris Rata-Rata Kelas (letakkan label di kolom 1 sebelum merge A:D agar tidak terhapus)
+  const avgRowVals: any[] = ["RATA-RATA KELAS", "", "", ""];
   mapels.forEach(m => {
     const avg = leggerData.classAverageMapel?.[m.kode_mapel];
     avgRowVals.push(avg || "-");
@@ -1460,20 +1532,39 @@ export async function downloadLeggerExcel(
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1FAE5" } };
     cell.alignment = {
       vertical: "middle",
-      horizontal: colNum === 4 ? "right" : "center",
+      horizontal: colNum === 1 ? "right" : "center",
     };
   });
   ws.mergeCells(avgRow.number, 1, avgRow.number, 4);
 
-  // Keterangan & Tanda Tangan di bawah tabel
+  // Keterangan & Tanda Tangan di bawah tabel (posisi dinamis dekat tepi kanan + Wali Kelas asli)
+  const waliInfo = getWaliKelasByKelas(config.id, kelas);
+  const waliNama = waliInfo?.nama || "____________________________";
+  const waliNip = waliInfo?.nip || "-";
+  const rightSigCol = Math.max(8, jmlCol + 2);
+  const buildSigRow = (leftText: string, rightText: string) => {
+    const arr = new Array(Math.max(rightSigCol, 10)).fill("");
+    arr[3] = leftText; // Kolom D (Nama Siswa)
+    arr[rightSigCol - 1] = rightText;
+    return arr;
+  };
+
   ws.addRow([]);
-  const sigRow1 = ws.addRow(["", "", "", "Mengetahui,", "", "", "", "", "", `${config.kota_tanggal || "Blitar"}, ${config.tanggal_rapor || "24 Oktober 2026"}`]);
-  const sigRow2 = ws.addRow(["", "", "", `Kepala ${config.nama_madrasah}`, "", "", "", "", "", `Wali Kelas ${kelas}`]);
+  const sigRow1 = ws.addRow(
+    buildSigRow("Mengetahui,", `${config.kota_tanggal || "Blitar"}, ${config.tanggal_rapor || "24 Oktober 2026"}`)
+  );
+  const sigRow2 = ws.addRow(
+    buildSigRow(`Kepala ${config.nama_madrasah}`, `Wali Kelas ${kelas}`)
+  );
   ws.addRow([]);
   ws.addRow([]);
   ws.addRow([]);
-  const sigRow3 = ws.addRow(["", "", "", config.kepala_madrasah || "Kepala Madrasah", "", "", "", "", "", "____________________________"]);
-  const sigRow4 = ws.addRow(["", "", "", `NIP. ${config.nip_kepala || "-"}`, "", "", "", "", "", "NIP. -"]);
+  const sigRow3 = ws.addRow(
+    buildSigRow(config.kepala_madrasah || "Kepala Madrasah", waliNama)
+  );
+  const sigRow4 = ws.addRow(
+    buildSigRow(`NIP. ${config.nip_kepala || "-"}`, `NIP. ${waliNip}`)
+  );
 
   [sigRow1, sigRow2, sigRow3, sigRow4].forEach((r, i) => {
     r.font = { size: 9.5, bold: i >= 1 && i <= 2 };
@@ -1496,7 +1587,7 @@ export async function downloadLeggerExcel(
   // SHEET 2: RINCIAN KOMPONEN NILAI (LM, STS, SAS, NA)
   // ---------------------------------------------------------------------
   const ws2 = wb.addWorksheet("Rincian LM-STS-SAS", {
-    views: [{ state: "frozen", xSplit: 3, ySplit: 6, showGridLines: true }],
+    views: [{ state: "frozen", xSplit: 3, ySplit: 5, showGridLines: true }],
   });
 
   ws2.addRow([`RINCIAN KOMPONEN NILAI (LM, STS, SAS, NA) - KELAS ${kelas}`]);
@@ -1567,7 +1658,7 @@ export async function downloadLeggerExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `Legger_${config.jenjang}_Kelas_${kelas}_${cleanTahun}_Sem${semester}.xlsx`;
+  a.download = `Legger_${cleanFilename(config.jenjang)}_Kelas_${cleanFilename(kelas)}_${cleanFilename(cleanTahun)}_Sem${cleanFilename(semester)}.xlsx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

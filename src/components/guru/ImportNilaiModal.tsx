@@ -1,20 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   X,
   Upload,
   FileSpreadsheet,
   AlertTriangle,
   CheckCircle2,
-  HelpCircle,
   ArrowRight,
   RotateCcw,
   History,
-  Info,
   ShieldCheck,
-  AlertCircle,
-  ChevronDown
+  AlertCircle
 } from "lucide-react";
 import { NilaiMapelItem, BobotNilai, MadrasahId } from "@/types";
 import { parseExcelUpload } from "@/lib/excel/excelHandler";
@@ -23,14 +20,12 @@ import {
   applyImportDiff,
   saveImportSnapshot,
   ImportDiffReport,
-  CellDiffItem,
-  UnmatchedRowItem
 } from "@/lib/excel/importEngine";
 
 interface ImportNilaiModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (mergedData: NilaiMapelItem[], message: string) => void;
+  onSave: (mergedData: NilaiMapelItem[], message: string) => boolean | void;
   existingData: NilaiMapelItem[];
   madrasahId: MadrasahId;
   kodeMapel: string;
@@ -42,6 +37,8 @@ interface ImportNilaiModalProps {
   isLocked?: boolean;
   onOpenHistory?: () => void;
 }
+
+type PreviewTab = "all" | "conflict" | "new" | "delete" | "invalid" | "same" | "unmatched";
 
 export default function ImportNilaiModal({
   isOpen,
@@ -62,12 +59,26 @@ export default function ImportNilaiModal({
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [diffReport, setDiffReport] = useState<ImportDiffReport | null>(null);
   const [incomingMaterials, setIncomingMaterials] = useState<any>(null);
   const [resolutions, setResolutions] = useState<Record<string, "use_new" | "use_old" | "delete" | "skip">>({});
-  const [activeTab, setActiveTab] = useState<"all" | "conflict" | "new" | "same" | "unmatched">("all");
-  const [lastSavedSnapshotId, setLastSavedSnapshotId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<PreviewTab>("all");
   const [appliedCount, setAppliedCount] = useState(0);
+
+  // Reset seluruh state saat modal dibuka/ditutup atau konteks kelas/mapel/periode berubah
+  useEffect(() => {
+    setStep("upload");
+    setFile(null);
+    setLoading(false);
+    setErrorMsg(null);
+    setParseWarnings([]);
+    setDiffReport(null);
+    setIncomingMaterials(null);
+    setResolutions({});
+    setActiveTab("all");
+    setAppliedCount(0);
+  }, [isOpen, madrasahId, kodeMapel, kelas, tahun, semester]);
 
   if (!isOpen) return null;
 
@@ -76,6 +87,7 @@ export default function ImportNilaiModal({
     if (!selectedFile) return;
     setFile(selectedFile);
     setErrorMsg(null);
+    setParseWarnings([]);
     setLoading(true);
 
     try {
@@ -86,6 +98,10 @@ export default function ImportNilaiModal({
         throw new Error("File Excel tidak memuat baris data siswa yang valid.");
       }
 
+      if (res.warnings && res.warnings.length > 0) {
+        setParseWarnings(res.warnings);
+      }
+
       // Simpan materi jika terdeteksi di template
       if (res.materis) {
         setIncomingMaterials({
@@ -94,6 +110,8 @@ export default function ImportNilaiModal({
           materi_3: res.materis[2] || undefined,
           materi_4: res.materis[3] || undefined,
         });
+      } else {
+        setIncomingMaterials(null);
       }
 
       // Hitung perbandingan per sel (Diff)
@@ -111,9 +129,13 @@ export default function ImportNilaiModal({
       });
       setResolutions(initRes);
 
-      // Otomatis buka tab 'conflict' bila ada konflik, atau 'all' jika bersih
+      // Otomatis buka tab prioritas bila ada konflik / invalid / hapus / unmatched
       if (report.summary.conflictCount > 0) {
         setActiveTab("conflict");
+      } else if (report.summary.invalidCount > 0) {
+        setActiveTab("invalid");
+      } else if (report.summary.deleteCount > 0) {
+        setActiveTab("delete");
       } else if (report.summary.unmatchedRowsCount > 0) {
         setActiveTab("unmatched");
       } else {
@@ -142,8 +164,8 @@ export default function ImportNilaiModal({
     });
   };
 
-  // Single cell resolution toggle
-  const handleToggleCellResolution = (cellId: string, choice: "use_new" | "use_old") => {
+  // Single cell resolution toggle (untuk CONFLICT & DELETE)
+  const handleToggleCellResolution = (cellId: string, choice: "use_new" | "use_old" | "delete" | "skip") => {
     setResolutions(prev => ({
       ...prev,
       [cellId]: choice,
@@ -167,9 +189,17 @@ export default function ImportNilaiModal({
         incomingMaterials
       );
 
-      // Simpan snapshot untuk riwayat & fitur Undo
+      const saveResult = onSave(
+        mergedData,
+        `Berhasil menerapkan ${count} perubahan nilai dari ${diffReport.fileName}!`
+      );
+      if (saveResult === false) {
+        return;
+      }
+
+      // Simpan snapshot untuk riwayat & fitur Undo (terisolasi per tahun & semester)
       const summaryText = `Impor ${count} perubahan nilai dari ${diffReport.fileName}`;
-      const historyRec = saveImportSnapshot(
+      saveImportSnapshot(
         madrasahId,
         kodeMapel,
         kelas,
@@ -181,12 +211,7 @@ export default function ImportNilaiModal({
         summaryText
       );
 
-      if (historyRec) {
-        setLastSavedSnapshotId(historyRec.id);
-      }
-
       setAppliedCount(count);
-      onSave(mergedData, `Berhasil menerapkan ${count} perubahan nilai dari ${diffReport.fileName}!`);
       setStep("success");
     } catch (err: any) {
       alert("Gagal menerapkan impor nilai: " + err.message);
@@ -198,6 +223,8 @@ export default function ImportNilaiModal({
     if (activeTab === "all") return true;
     if (activeTab === "conflict") return d.action === "CONFLICT";
     if (activeTab === "new") return d.action === "NEW";
+    if (activeTab === "delete") return d.action === "DELETE";
+    if (activeTab === "invalid") return d.action === "INVALID";
     if (activeTab === "same") return d.action === "SAME";
     return true;
   });
@@ -284,7 +311,9 @@ export default function ImportNilaiModal({
                   accept=".xlsx, .xls"
                   disabled={loading}
                   onChange={e => {
-                    if (e.target.files?.[0]) handleFileChange(e.target.files[0]);
+                    const selected = e.target.files?.[0];
+                    e.target.value = "";
+                    if (selected) handleFileChange(selected);
                   }}
                   className="hidden"
                 />
@@ -332,81 +361,124 @@ export default function ImportNilaiModal({
           {/* STEP 2: PRATINJAU DIFF & PENYELESAIAN KONFLIK */}
           {step === "preview" && diffReport && (
             <div className="space-y-5">
-              {/* 5 Kartu Metrik Ringkasan */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
+              {/* Peringatan Parsing (mis. sheet PH 5..15 berisi data) */}
+              {parseWarnings.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Catatan Pembacaan Berkas ({file?.name}):</span>
+                  </div>
+                  {parseWarnings.map((w, i) => (
+                    <p key={i} className="leading-relaxed pl-5">• {w}</p>
+                  ))}
+                </div>
+              )}
+
+              {/* Kartu Metrik Ringkasan Lengkap (termasuk Hapus & Invalid) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center">
                 <button
                   type="button"
                   onClick={() => setActiveTab("new")}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`p-2.5 rounded-xl border transition-all ${
                     activeTab === "new"
                       ? "bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200"
                       : "bg-white border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-lg font-bold text-emerald-700">
+                  <div className="text-base font-bold text-emerald-700">
                     ✚ {diffReport.summary.newCount}
                   </div>
-                  <div className="text-xs font-medium text-slate-600 mt-0.5">Nilai Baru</div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Nilai Baru</div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab("conflict")}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`p-2.5 rounded-xl border transition-all ${
                     activeTab === "conflict"
                       ? "bg-amber-50 border-amber-400 ring-2 ring-amber-200"
                       : "bg-white border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-lg font-bold text-amber-700">
+                  <div className="text-base font-bold text-amber-700">
                     ⚠ {diffReport.summary.conflictCount}
                   </div>
-                  <div className="text-xs font-medium text-slate-600 mt-0.5">Konflik Nilai</div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Konflik</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("delete")}
+                  className={`p-2.5 rounded-xl border transition-all ${
+                    activeTab === "delete"
+                      ? "bg-rose-50 border-rose-400 ring-2 ring-rose-200"
+                      : "bg-white border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-base font-bold text-rose-700">
+                    🗑 {diffReport.summary.deleteCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Hapus</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("invalid")}
+                  className={`p-2.5 rounded-xl border transition-all ${
+                    activeTab === "invalid"
+                      ? "bg-red-50 border-red-400 ring-2 ring-red-200"
+                      : "bg-white border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-base font-bold text-red-700">
+                    ! {diffReport.summary.invalidCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Invalid</div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab("same")}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`p-2.5 rounded-xl border transition-all ${
                     activeTab === "same"
                       ? "bg-slate-100 border-slate-400 ring-2 ring-slate-200"
                       : "bg-white border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-lg font-bold text-slate-600">
+                  <div className="text-base font-bold text-slate-600">
                     = {diffReport.summary.sameCount}
                   </div>
-                  <div className="text-xs font-medium text-slate-600 mt-0.5">Sama (Dilewati)</div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Sama</div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab("unmatched")}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`p-2.5 rounded-xl border transition-all ${
                     activeTab === "unmatched"
                       ? "bg-rose-50 border-rose-400 ring-2 ring-rose-200"
                       : "bg-white border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-lg font-bold text-rose-700">
+                  <div className="text-base font-bold text-rose-700">
                     ✖ {diffReport.summary.unmatchedRowsCount}
                   </div>
-                  <div className="text-xs font-medium text-slate-600 mt-0.5">Bermasalah</div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Tak Cocok</div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab("all")}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`p-2.5 rounded-xl border transition-all ${
                     activeTab === "all"
                       ? "bg-blue-50 border-blue-400 ring-2 ring-blue-200"
                       : "bg-white border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-lg font-bold text-blue-700">
+                  <div className="text-base font-bold text-blue-700">
                     {diffReport.cellDiffs.length}
                   </div>
-                  <div className="text-xs font-medium text-slate-600 mt-0.5">Total Komponen</div>
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">Semua</div>
                 </button>
               </div>
 
@@ -526,7 +598,7 @@ export default function ImportNilaiModal({
 
                               {/* Nilai Lama */}
                               <td className="py-2.5 px-3 text-center font-mono font-medium">
-                                {diff.oldValue !== null && diff.oldValue !== undefined && diff.oldValue !== 0 ? (
+                                {diff.oldValue !== null && diff.oldValue !== undefined && diff.oldValue !== "" && (diff.oldValue !== 0 || diff.action === "SAME") ? (
                                   <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                                     {diff.oldValue}
                                   </span>
@@ -542,9 +614,16 @@ export default function ImportNilaiModal({
                                     HAPUS
                                   </span>
                                 ) : diff.action === "INVALID" ? (
-                                  <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[11px]" title={diff.errorMessage}>
-                                    {diff.newValue} (Invalid)
-                                  </span>
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[11px]" title={diff.errorMessage}>
+                                      {diff.newValue} (Invalid)
+                                    </span>
+                                    {diff.errorMessage && (
+                                      <span className="text-[10px] font-normal text-rose-600 font-sans">
+                                        {diff.errorMessage}
+                                      </span>
+                                    )}
+                                  </div>
                                 ) : diff.newValue !== null && diff.newValue !== undefined ? (
                                   <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
                                     {diff.newValue}
@@ -615,8 +694,33 @@ export default function ImportNilaiModal({
                                     Akan Ditambahkan
                                   </span>
                                 ) : diff.action === "DELETE" ? (
+                                  <div className="inline-flex rounded-lg border border-slate-300 p-0.5 bg-white text-[11px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleCellResolution(diff.id, "use_old")}
+                                      className={`px-2 py-1 rounded font-medium transition-colors ${
+                                        currentRes === "use_old" || currentRes === "skip"
+                                          ? "bg-amber-600 text-white"
+                                          : "text-slate-600 hover:text-slate-900"
+                                      }`}
+                                    >
+                                      Pertahankan
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleCellResolution(diff.id, "delete")}
+                                      className={`px-2 py-1 rounded font-medium transition-colors ${
+                                        currentRes === "delete"
+                                          ? "bg-rose-600 text-white"
+                                          : "text-slate-600 hover:text-slate-900"
+                                      }`}
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                ) : diff.action === "INVALID" ? (
                                   <span className="text-[11px] text-rose-600 font-semibold">
-                                    Akan Dihapus
+                                    Ditolak (Dilewati)
                                   </span>
                                 ) : (
                                   <span className="text-[11px] text-slate-400">

@@ -4,15 +4,11 @@ import React from "react";
 import { User, SchoolConfig, AcademicPeriod } from "@/types";
 import {
   LogOut,
-  User as UserIcon,
-  ShieldCheck,
   ArrowLeftRight,
   BarChart3,
   Printer,
   Search,
   Calendar,
-  Layers,
-  ChevronDown
 } from "lucide-react";
 
 interface Props {
@@ -26,6 +22,7 @@ interface Props {
   onOpenLegger?: () => void;
   onOpenCetakRapor?: () => void;
   onOpenSearch?: () => void;
+  onOpenProfile?: () => void;
   isWali?: boolean;
   dualRoleMode?: "guru" | "wali";
   onToggleDualRole?: (mode: "guru" | "wali") => void;
@@ -43,6 +40,7 @@ export default function Navbar({
   onOpenLegger,
   onOpenCetakRapor,
   onOpenSearch,
+  onOpenProfile,
   isWali,
   dualRoleMode,
   onToggleDualRole,
@@ -50,6 +48,18 @@ export default function Navbar({
 }: Props) {
   const isMts = currentConfig.id === "mts";
   const logoSrc = isMts ? "/logo-mts.png" : "/logo-ma.png";
+
+  const formatRoleLabel = (user: User) => {
+    if (user.role === "admin") {
+      return user.is_super_admin ? "Super Admin" : "Administrator";
+    }
+    if (user.role === "kamad") return "Kepala Madrasah";
+    if (user.role === "guru_walikelas" || user.role === "wali_kelas") {
+      const k = user.kelas_diampu && user.kelas_diampu !== "-" ? ` (${user.kelas_diampu})` : "";
+      return `Wali Kelas${k}`;
+    }
+    return "Guru Mapel";
+  };
 
   return (
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print shadow-xs">
@@ -64,11 +74,11 @@ export default function Navbar({
               <span className="font-extrabold text-sm sm:text-base text-slate-900 tracking-tight uppercase">
                 RAPOR NUSA
               </span>
-              <span className="inline-flex items-center px-2 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {currentConfig.jenjang}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 font-medium truncate max-w-[180px] sm:max-w-xs">
+            <p className="text-[11px] text-slate-500 font-medium truncate max-w-[140px] sm:max-w-xs">
               {currentConfig.nama_madrasah}
             </p>
           </div>
@@ -107,12 +117,12 @@ export default function Navbar({
           <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
             {/* Selector Tahun Ajaran & Semester Aktif */}
             {academicPeriods && activePeriod && onSelectPeriod && (
-              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 shadow-xs">
+              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 sm:px-2.5 py-1.5 shadow-xs">
                 <Calendar className="w-3.5 h-3.5 text-emerald-600 hidden xs:inline shrink-0" />
                 <select
                   value={activePeriod.id}
                   onChange={e => onSelectPeriod(e.target.value)}
-                  className="text-xs font-semibold text-slate-700 bg-transparent outline-none cursor-pointer"
+                  className="text-xs font-semibold text-slate-700 bg-transparent outline-none cursor-pointer max-w-[125px] sm:max-w-none"
                   title="Pilih Tahun Ajaran & Semester Aktif"
                 >
                   {academicPeriods.map(p => (
@@ -129,7 +139,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="btn-secondary px-2.5 sm:px-3 py-1.5 text-xs flex items-center gap-1.5"
+                className="btn-secondary px-2 sm:px-3 py-1.5 text-xs flex items-center gap-1.5"
                 title="Pencarian Cepat Siswa & Guru (Ctrl+K)"
               >
                 <Search className="w-3.5 h-3.5 text-slate-500" />
@@ -137,48 +147,80 @@ export default function Navbar({
               </button>
             )}
 
-            {/* Tombol menu Wali Kelas (Legger & Cetak Rapor) */}
+            {/* Tombol menu Wali Kelas / Admin / Kamad (Legger & Cetak Rapor) — tampil di semua ukuran layar */}
             {isWali && (
-              <div className="hidden lg:flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onClick={onOpenLegger}
-                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-                >
-                  <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Legger</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenCetakRapor}
-                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Cetak Rapor</span>
-                </button>
+              <div className="flex items-center space-x-1 sm:space-x-1.5">
+                {onOpenLegger && (
+                  <button
+                    type="button"
+                    onClick={onOpenLegger}
+                    className="btn-secondary px-2 lg:px-3 py-1.5 text-xs flex items-center gap-1.5"
+                    title="Buka Buku Legger Kelas"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="hidden lg:inline">Legger</span>
+                  </button>
+                )}
+                {onOpenCetakRapor && (
+                  <button
+                    type="button"
+                    onClick={onOpenCetakRapor}
+                    className="btn-secondary px-2 lg:px-3 py-1.5 text-xs flex items-center gap-1.5"
+                    title="Buka Cetak Rapor Siswa"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-600" />
+                    <span className="hidden lg:inline">Cetak Rapor</span>
+                  </button>
+                )}
               </div>
             )}
 
-            {/* Profile badge */}
-            <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-slate-200">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-800 flex items-center justify-center border border-emerald-200 font-bold shrink-0 text-xs">
-                {currentUser.nama_user?.charAt(0) || "U"}
-              </div>
-              <div className="text-left hidden xl:block">
-                <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[130px]">
-                  {currentUser.nama_user}
-                </p>
-                <div className="flex items-center space-x-1">
-                  <span className="text-[10px] text-slate-500 font-medium">
-                    {currentUser.role.replace(/_/g, " ")} {currentUser.kelas_diampu ? `(${currentUser.kelas_diampu})` : ""}
-                  </span>
+            {/* Profile badge (clickable untuk membuka Profil & Kata Sandi) */}
+            <div className="flex items-center pl-1.5 sm:pl-3 border-l border-slate-200">
+              {onOpenProfile ? (
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  className="flex items-center space-x-2 p-1 rounded-lg hover:bg-emerald-50 transition text-left focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                  title="Pengaturan Profil & Ubah Kata Sandi"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-800 flex items-center justify-center border border-emerald-200 font-bold shrink-0 text-xs">
+                    {currentUser.nama_user?.charAt(0) || "U"}
+                  </div>
+                  <div className="text-left hidden xl:block">
+                    <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[130px]">
+                      {currentUser.nama_user}
+                    </p>
+                    <div className="flex items-center space-x-1">
+                      <span className="text-[10px] text-emerald-700 font-semibold">
+                        {formatRoleLabel(currentUser)}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ) : (
+                <div className="flex items-center space-x-2 p-1">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-800 flex items-center justify-center border border-emerald-200 font-bold shrink-0 text-xs">
+                    {currentUser.nama_user?.charAt(0) || "U"}
+                  </div>
+                  <div className="text-left hidden xl:block">
+                    <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[130px]">
+                      {currentUser.nama_user}
+                    </p>
+                    <div className="flex items-center space-x-1">
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        {formatRoleLabel(currentUser)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {/* Switch Madrasah Button */}
+            {/* Switch Madrasah Button — dibungkus arrow function agar SyntheticEvent tidak terkirim sebagai targetMid */}
             <button
-              onClick={onSwitchMadrasah}
+              type="button"
+              onClick={() => onSwitchMadrasah()}
               className="btn-secondary p-2 sm:px-2.5 sm:py-1.5 text-xs flex items-center gap-1 text-slate-600"
               title="Ganti Lembaga Madrasah"
             >
@@ -188,6 +230,7 @@ export default function Navbar({
 
             {/* Logout Button */}
             <button
+              type="button"
               onClick={onLogout}
               className="btn-secondary hover:bg-red-50 hover:text-red-700 hover:border-red-200 p-2 sm:px-2.5 sm:py-1.5 text-xs flex items-center gap-1 text-slate-600 transition"
               title="Keluar / Logout"

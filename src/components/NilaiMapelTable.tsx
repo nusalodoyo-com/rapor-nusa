@@ -27,6 +27,7 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
+import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel } from "@/lib/grading";
 import HelpTooltip from "@/components/ui/HelpTooltip";
 
 // Lazy loading modal KKTP untuk meringankan bundle utama
@@ -34,7 +35,7 @@ const KelolaKKTPModal = dynamic(() => import("./guru/KelolaKKTPModal"), {
   ssr: false,
 });
 
-// Debounced score input cell dengan navigasi keyboard spreadsheet & inline validation
+// Debounced score input cell dengan navigasi keyboard spreadsheet, dukungan 0 eksplisit & inline validation
 interface ScoreInputProps {
   value: number;
   disabled?: boolean;
@@ -56,13 +57,27 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
   onNavigateUp,
   inputRefCallback,
 }: ScoreInputProps) {
-  const [val, setVal] = useState<string>(value ? String(value) : "");
+  const [val, setVal] = useState<string>(value > 0 ? String(value) : "");
   const [isInvalid, setIsInvalid] = useState(false);
+  const explicitZeroRef = useRef(false);
+  const skipNextBlurRef = useRef(false);
+  const lastCellIdRef = useRef(cellId);
 
   useEffect(() => {
-    setVal(value ? String(value) : "");
+    if (lastCellIdRef.current !== cellId) {
+      explicitZeroRef.current = false;
+      lastCellIdRef.current = cellId;
+    }
+    if (value > 0) {
+      explicitZeroRef.current = false;
+      setVal(String(value));
+    } else if (explicitZeroRef.current) {
+      setVal("0");
+    } else {
+      setVal("");
+    }
     setIsInvalid(false);
-  }, [value]);
+  }, [value, cellId]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
@@ -76,19 +91,21 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
     }
   };
 
-  const handleBlur = () => {
-    if (val === "") {
+  const commitValue = () => {
+    if (val.trim() === "") {
+      explicitZeroRef.current = false;
       if (value !== 0) onChange(0);
       setIsInvalid(false);
       return;
     }
     const num = Number(val);
     if (isNaN(num)) {
-      setVal(value ? String(value) : "");
+      setVal(value > 0 ? String(value) : explicitZeroRef.current ? "0" : "");
       setIsInvalid(false);
       return;
     }
     const clamped = Math.min(100, Math.max(0, num));
+    explicitZeroRef.current = clamped === 0;
     setVal(String(clamped));
     setIsInvalid(false);
     if (clamped !== value) {
@@ -96,14 +113,24 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
     }
   };
 
+  const handleBlur = () => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    commitValue();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" || e.key === "ArrowDown") {
       e.preventDefault();
-      handleBlur();
+      skipNextBlurRef.current = true;
+      commitValue();
       onNavigateDown?.();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      handleBlur();
+      skipNextBlurRef.current = true;
+      commitValue();
       onNavigateUp?.();
     }
   };
@@ -118,6 +145,7 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
         max={100}
         disabled={disabled}
         value={val}
+        placeholder="-"
         onChange={handleChange}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
@@ -146,6 +174,7 @@ interface TextInputProps {
   className?: string;
   onNavigateDown?: () => void;
   onNavigateUp?: () => void;
+  inputRefCallback?: (el: HTMLInputElement | null) => void;
 }
 
 const DebouncedTextInput = memo(function DebouncedTextInput({
@@ -156,29 +185,46 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
   className = "",
   onNavigateDown,
   onNavigateUp,
+  inputRefCallback,
 }: TextInputProps) {
   const [val, setVal] = useState(value || "");
+  const skipNextBlurRef = useRef(false);
 
   useEffect(() => {
     setVal(value || "");
   }, [value]);
 
-  const handleBlur = () => {
-    if (val !== value) {
+  const commitText = () => {
+    if (val !== (value || "")) {
       onChange(val);
     }
   };
 
+  const handleBlur = () => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    commitText();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.key === "ArrowDown") {
       e.preventDefault();
-      handleBlur();
+      skipNextBlurRef.current = true;
+      commitText();
       onNavigateDown?.();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      skipNextBlurRef.current = true;
+      commitText();
+      onNavigateUp?.();
     }
   };
 
   return (
     <input
+      ref={inputRefCallback}
       type="text"
       disabled={disabled}
       value={val}
@@ -193,9 +239,10 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
 
 interface Props {
   initialData: NilaiMapelItem[];
-  onSave: (data: NilaiMapelItem[]) => void;
-  onKirimNilai?: () => void;
+  onSave: (data: NilaiMapelItem[], options?: { silent?: boolean }) => boolean | void;
+  onKirimNilai?: (latestData?: NilaiMapelItem[]) => void;
   onBatalKirim?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   isSaving: boolean;
   bobot?: BobotNilai;
   readOnly?: boolean;
@@ -213,6 +260,7 @@ export default function NilaiMapelTable({
   onSave,
   onKirimNilai,
   onBatalKirim,
+  onDirtyChange,
   isSaving,
   bobot,
   readOnly = false,
@@ -233,8 +281,8 @@ export default function NilaiMapelTable({
   // Mode Tampilan: 'lengkap' (Semua H1-H4, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
   const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
 
-  // Status Penyimpanan: 'saved' | 'saving' | 'unsaved' | 'offline'
-  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "offline">("saved");
+  // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "unsaved" | "error">("idle");
   const [lastSavedTime, setLastSavedTime] = useState<string>("");
   const [isDirty, setIsDirty] = useState(false);
 
@@ -249,6 +297,9 @@ export default function NilaiMapelTable({
 
   // Input references map untuk navigasi keyboard panah & enter
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contextKey = `${madrasahId}|${tahun}|${semester}|${kelas}|${kodeMapel}`;
+  const lastContextKeyRef = useRef<string>(contextKey);
 
   // Muat preferensi view mode dari localStorage
   useEffect(() => {
@@ -267,20 +318,17 @@ export default function NilaiMapelTable({
     }
   };
 
-  // Deteksi Language Development Program (MA)
+  // Deteksi Language Development Program (MA: EDP / ADP)
   const isLanguageDevProgram = useMemo(() => {
-    const km = (kodeMapel || "").toUpperCase();
     const nm = (namaMapel || "").toLowerCase();
     return (
-      km === "EDP" ||
-      km === "ADP" ||
+      isLanguageDevMapel(kodeMapel) ||
       nm.includes("english development") ||
       nm.includes("arabic development")
     );
   }, [kodeMapel, namaMapel]);
 
-  const isEDP = (kodeMapel || "").toUpperCase() === "EDP" || (namaMapel || "").toLowerCase().includes("english");
-  const isADP = (kodeMapel || "").toUpperCase() === "ADP" || (namaMapel || "").toLowerCase().includes("arabic");
+  const isEDP = (kodeMapel || "").toUpperCase() === "EDP" || (namaMapel || "").toLowerCase().includes("english development");
 
   // Re-fetch KKTP config whenever context changes
   useEffect(() => {
@@ -289,49 +337,58 @@ export default function NilaiMapelTable({
     }
   }, [madrasahId, kodeMapel, kelas, tahun, semester, namaMapel]);
 
-  const wFormatif = (bobot?.bobot_formatif ?? 50) / 100;
-  const wSts = (bobot?.bobot_sts ?? 25) / 100;
-  const wSas = (bobot?.bobot_sas ?? 25) / 100;
-
+  // Sinkronkan data & materi saat initialData / konteks berubah
   useEffect(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
+    const isContextChanged = lastContextKeyRef.current !== contextKey;
+    if (isContextChanged) {
+      lastContextKeyRef.current = contextKey;
+      setLastSavedTime("");
+      setSaveStatus("idle");
+    }
+
     setData(initialData);
+    setIsDirty(false);
+
     if (initialData.length > 0) {
+      const foundM1 = initialData.find(r => r.materi_1 && r.materi_1.trim())?.materi_1?.trim() || "";
+      const foundM2 = initialData.find(r => r.materi_2 && r.materi_2.trim())?.materi_2?.trim() || "";
+      const foundM3 = initialData.find(r => r.materi_3 && r.materi_3.trim())?.materi_3?.trim() || "";
+      const foundM4 = initialData.find(r => r.materi_4 && r.materi_4.trim())?.materi_4?.trim() || "";
+
       const defaultM1 = isLanguageDevProgram
         ? (isEDP ? "Reading Comprehension" : "Qira'ah (Membaca Teks Arab)")
-        : initialData[0].materi_1 || "";
+        : "";
       const defaultM2 = isLanguageDevProgram
         ? (isEDP ? "Speaking & Dialogue" : "Kalam (Muhadatsah / Berbicara)")
-        : initialData[0].materi_2 || "";
+        : "";
       const defaultM3 = isLanguageDevProgram
         ? (isEDP ? "Listening Comprehension" : "Istima' (Menyimak Audio Arab)")
-        : initialData[0].materi_3 || "";
+        : "";
       const defaultM4 = isLanguageDevProgram
         ? (isEDP ? "Writing & Grammar" : "Kitabah & Insya' (Menulis Kalimat)")
-        : initialData[0].materi_4 || "";
+        : "";
 
-      setMateri1(initialData[0].materi_1 || defaultM1);
-      setMateri2(initialData[0].materi_2 || defaultM2);
-      setMateri3(initialData[0].materi_3 || defaultM3);
-      setMateri4(initialData[0].materi_4 || defaultM4);
-    }
-  }, [initialData, isLanguageDevProgram, isEDP, isADP]);
-
-  // Update status auto-save saat isSaving berubah
-  useEffect(() => {
-    if (isSaving) {
-      setSaveStatus("saving");
-    } else if (isDirty) {
-      setSaveStatus("unsaved");
+      setMateri1(foundM1 || defaultM1);
+      setMateri2(foundM2 || defaultM2);
+      setMateri3(foundM3 || defaultM3);
+      setMateri4(foundM4 || defaultM4);
     } else {
-      setSaveStatus("saved");
-      if (!lastSavedTime) {
-        const now = new Date();
-        setLastSavedTime(
-          `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
-        );
-      }
+      setMateri1("");
+      setMateri2("");
+      setMateri3("");
+      setMateri4("");
     }
-  }, [isSaving, isDirty, lastSavedTime]);
+  }, [initialData, contextKey, isLanguageDevProgram, isEDP]);
+
+  // Laporkan status dirty ke parent (GuruDashboard)
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   // Peringatan keluar halaman jika ada perubahan yang belum disimpan
   useEffect(() => {
@@ -345,7 +402,70 @@ export default function NilaiMapelTable({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isDirty]);
 
-  // Hitung progres kelengkapan nilai
+  const buildPayload = useCallback((): NilaiMapelItem[] => {
+    return data.map(item => {
+      const calc = calculateNilaiMapel(item, bobot);
+      const h1 = Number(item.nilai_harian_1) || 0;
+      const h2 = Number(item.nilai_harian_2) || 0;
+      const h3 = Number(item.nilai_harian_3) || 0;
+      const h4 = Number(item.nilai_harian_4) || 0;
+
+      return {
+        ...item,
+        materi_1: materi1,
+        materi_2: materi2,
+        materi_3: materi3,
+        materi_4: materi4,
+        nilai_akhir: calc.nilaiAkhir,
+        is_manual_na: calc.isManualNa,
+        predikat: calc.predikat,
+        sub_skills: isLanguageDevProgram
+          ? {
+              reading: h1,
+              speaking: h2,
+              listening: h3,
+              writing: h4,
+            }
+          : undefined,
+      };
+    });
+  }, [data, materi1, materi2, materi3, materi4, bobot, isLanguageDevProgram]);
+
+  const formatNowTime = () => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  };
+
+  // Auto-save debounced nyata (1,5 detik setelah guru selesai mengubah sel)
+  useEffect(() => {
+    if (!isDirty || readOnly || isSaving || data.length === 0) return;
+
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+
+    autoSaveTimerRef.current = setTimeout(() => {
+      setSaveStatus("saving");
+      const payload = buildPayload();
+      const result = onSave(payload, { silent: true });
+      if (result === false) {
+        setSaveStatus("error");
+      } else {
+        setIsDirty(false);
+        setSaveStatus("saved");
+        setLastSavedTime(formatNowTime());
+      }
+    }, 1500);
+
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [isDirty, readOnly, isSaving, data, buildPayload, onSave]);
+
+  // Hitung progres kelengkapan nilai (cek seluruh H1-H4, STS, SAS, NA)
   const progressStats = useMemo(() => {
     const total = data.length;
     if (total === 0) return { total: 0, filled: 0, percent: 0, firstUnfilledNis: null };
@@ -358,6 +478,9 @@ export default function NilaiMapelTable({
         viewMode === "ringkas"
           ? (item.nilai_akhir || 0) > 0
           : (item.nilai_harian_1 || 0) > 0 ||
+            (item.nilai_harian_2 || 0) > 0 ||
+            (item.nilai_harian_3 || 0) > 0 ||
+            (item.nilai_harian_4 || 0) > 0 ||
             (item.nilai_uts || 0) > 0 ||
             (item.nilai_uas || 0) > 0 ||
             (item.nilai_akhir || 0) > 0;
@@ -373,20 +496,21 @@ export default function NilaiMapelTable({
     return { total, filled, percent, firstUnfilledNis };
   }, [data, viewMode]);
 
-  // Hitung statistik KKTP
+  // Hitung statistik KKTP (hanya evaluasi siswa yang sudah memiliki nilai)
   const kktpStats = useMemo(() => {
     let tuntas = 0;
     let remedial = 0;
     data.forEach(s => {
-      const na = s.nilai_akhir || 0;
-      if (evaluateStudentKKTP(na, kktpConfig).isTuntas) {
+      const calc = calculateNilaiMapel(s, bobot);
+      if (!calc.hasScore) return;
+      if (evaluateStudentKKTP(calc.nilaiAkhir, kktpConfig).isTuntas) {
         tuntas++;
       } else {
         remedial++;
       }
     });
     return { tuntas, remedial };
-  }, [data, kktpConfig]);
+  }, [data, bobot, kktpConfig]);
 
   // Tombol Lompat ke Siswa yang Belum Terisi
   const handleJumpToUnfilled = () => {
@@ -412,6 +536,7 @@ export default function NilaiMapelTable({
     if (idx === 4) setMateri4(value);
 
     setIsDirty(true);
+    setSaveStatus("unsaved");
     setData(prev =>
       prev.map(row => ({
         ...row,
@@ -432,45 +557,49 @@ export default function NilaiMapelTable({
     setData(prev =>
       prev.map(row => {
         if (row.nis !== nis) return row;
-        const updated = { ...row, [field]: val };
 
-        const h1 = Number(field === "nilai_harian_1" ? val : updated.nilai_harian_1) || 0;
-        const h2 = Number(field === "nilai_harian_2" ? val : updated.nilai_harian_2) || 0;
-        const h3 = Number(field === "nilai_harian_3" ? val : updated.nilai_harian_3) || 0;
-        const h4 = Number(field === "nilai_harian_4" ? val : updated.nilai_harian_4) || 0;
-
-        let count = 0;
-        let tot = 0;
-        if (updated.materi_1 || h1 > 0) { tot += h1; count++; }
-        if (updated.materi_2 || h2 > 0) { tot += h2; count++; }
-        if (updated.materi_3 || h3 > 0) { tot += h3; count++; }
-        if (updated.materi_4 || h4 > 0) { tot += h4; count++; }
-
-        const avg = count > 0 ? tot / count : (h1 + h2 + h3 + h4) / 4;
-        const uts = Number(field === "nilai_uts" ? val : updated.nilai_uts) || 0;
-        const uas = Number(field === "nilai_uas" ? val : updated.nilai_uas) || 0;
-
-        // Jika mengubah nilai akhir secara manual di mode ringkas:
-        let na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
-        if (field === "nilai_akhir") {
-          na = Number(val) || 0;
+        if (field === "catatan_mapel") {
+          return {
+            ...row,
+            catatan_mapel: String(val),
+          };
         }
 
-        const predikat: "A" | "B" | "C" | "D" =
-          na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+        if (field === "nilai_akhir") {
+          const manualNa = Math.round(Math.min(100, Math.max(0, Number(val) || 0)));
+          return {
+            ...row,
+            nilai_akhir: manualNa,
+            is_manual_na: manualNa > 0,
+            predikat: manualNa > 0 ? calculatePredikat(manualNa) : undefined,
+          };
+        }
 
-        const sub_skills = {
-          reading: h1,
-          speaking: h2,
-          listening: h3,
-          writing: h4,
+        const updated: NilaiMapelItem = {
+          ...row,
+          [field]: val,
+          is_manual_na: false,
         };
+
+        const calc = calculateNilaiMapel(updated, bobot);
+        const h1 = Number(updated.nilai_harian_1) || 0;
+        const h2 = Number(updated.nilai_harian_2) || 0;
+        const h3 = Number(updated.nilai_harian_3) || 0;
+        const h4 = Number(updated.nilai_harian_4) || 0;
 
         return {
           ...updated,
-          nilai_akhir: na,
-          predikat: predikat,
-          sub_skills,
+          nilai_akhir: calc.nilaiAkhir,
+          is_manual_na: calc.isManualNa,
+          predikat: calc.predikat,
+          sub_skills: isLanguageDevProgram
+            ? {
+                reading: h1,
+                speaking: h2,
+                listening: h3,
+                writing: h4,
+              }
+            : undefined,
         };
       })
     );
@@ -478,33 +607,55 @@ export default function NilaiMapelTable({
 
   const handleAutoGenerateDeskripsi = () => {
     if (readOnly) return;
+    const minTuntas = kktpConfig.nilai_tuntas_minimal ?? 75;
+    const highThreshold = Math.min(95, Math.max(85, minTuntas + 10));
+
     setIsDirty(true);
+    setSaveStatus("unsaved");
     setData(prev =>
       prev.map(row => {
-        const scores = [
-          { name: materi1 || (isLanguageDevProgram ? "Reading" : "Materi 1"), score: Number(row.nilai_harian_1) || 0 },
-          { name: materi2 || (isLanguageDevProgram ? "Speaking" : "Materi 2"), score: Number(row.nilai_harian_2) || 0 },
-          { name: materi3 || (isLanguageDevProgram ? "Listening" : "Materi 3"), score: Number(row.nilai_harian_3) || 0 },
-          { name: materi4 || (isLanguageDevProgram ? "Writing" : "Materi 4"), score: Number(row.nilai_harian_4) || 0 },
-        ].filter(s => s.name.trim() !== "");
+        // Hanya masukkan materi yang BENAR-BENAR memiliki nilai (> 0)
+        const filledScores = [
+          { name: materi1.trim() || (isLanguageDevProgram ? "Reading" : "Materi 1"), score: Number(row.nilai_harian_1) || 0 },
+          { name: materi2.trim() || (isLanguageDevProgram ? "Speaking" : "Materi 2"), score: Number(row.nilai_harian_2) || 0 },
+          { name: materi3.trim() || (isLanguageDevProgram ? "Listening" : "Materi 3"), score: Number(row.nilai_harian_3) || 0 },
+          { name: materi4.trim() || (isLanguageDevProgram ? "Writing" : "Materi 4"), score: Number(row.nilai_harian_4) || 0 },
+        ].filter(s => s.score > 0 && s.name !== "");
 
-        if (scores.length === 0) return row;
-
-        scores.sort((a, b) => b.score - a.score);
-        const best = scores[0];
-        const lowest = scores[scores.length - 1];
-
-        let desc = "";
-        if (best.score >= 85) {
-          desc = `Menunjukkan penguasaan sangat baik dalam ${best.name}`;
-        } else if (best.score >= 75) {
-          desc = `Menunjukkan pemahaman yang baik dalam ${best.name}`;
-        } else {
-          desc = `Cukup menguasai capaian materi ${best.name}`;
+        const calc = calculateNilaiMapel(row, bobot);
+        if (filledScores.length === 0) {
+          // Jika siswa dinilai di Mode Ringkas / hanya STS-SAS tanpa H1-H4, pakai NA + KKTP
+          if (!calc.hasScore) return row;
+          const kktpEval = evaluateStudentKKTP(calc.nilaiAkhir, kktpConfig);
+          const subjectLabel = namaMapel || kodeMapel || "mata pelajaran ini";
+          let desc = "";
+          if (calc.nilaiAkhir >= highThreshold) {
+            desc = `Menunjukkan penguasaan sangat baik pada capaian pembelajaran ${subjectLabel}.`;
+          } else if (kktpEval.isTuntas) {
+            desc = `Menunjukkan penguasaan yang baik dan tuntas pada capaian pembelajaran ${subjectLabel}.`;
+          } else {
+            desc = `Perlu bimbingan dan penguatan lebih lanjut untuk mencapai ketuntasan pada ${subjectLabel}.`;
+          }
+          return { ...row, catatan_mapel: desc };
         }
 
-        if (lowest.score < 75 && lowest.name !== best.name) {
-          desc += `, serta perlu peningkatan dalam ${lowest.name}.`;
+        filledScores.sort((a, b) => b.score - a.score);
+        const best = filledScores[0];
+        const lowest = filledScores[filledScores.length - 1];
+
+        let desc = "";
+        if (best.score >= highThreshold) {
+          desc = `Menunjukkan penguasaan sangat baik dalam ${best.name}`;
+        } else if (best.score >= minTuntas) {
+          desc = `Menunjukkan pemahaman yang baik dalam ${best.name}`;
+        } else {
+          desc = `Memerlukan bimbingan dalam memahami ${best.name}`;
+        }
+
+        if (filledScores.length > 1 && lowest.score < minTuntas && lowest.name !== best.name) {
+          desc += `, serta perlu peningkatan pada materi ${lowest.name}.`;
+        } else if (filledScores.length > 1 && lowest.name !== best.name && best.score >= minTuntas) {
+          desc += `, serta cukup baik dalam ${lowest.name}.`;
         } else {
           desc += `. Pertahankan motivasi belajar.`;
         }
@@ -517,35 +668,35 @@ export default function NilaiMapelTable({
     );
   };
 
-  const handleSaveAll = useCallback(() => {
-    const payload = data.map(item => ({
-      ...item,
-      materi_1: materi1,
-      materi_2: materi2,
-      materi_3: materi3,
-      materi_4: materi4,
-      sub_skills: {
-        reading: Number(item.nilai_harian_1) || 0,
-        speaking: Number(item.nilai_harian_2) || 0,
-        listening: Number(item.nilai_harian_3) || 0,
-        writing: Number(item.nilai_harian_4) || 0,
-      },
-    }));
-    onSave(payload);
+  const handleSaveAll = useCallback((): boolean => {
+    if (readOnly) return false;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
+    const payload = buildPayload();
+    setSaveStatus("saving");
+    const result = onSave(payload, { silent: false });
+    if (result === false) {
+      setSaveStatus("error");
+      return false;
+    }
+
     setIsDirty(false);
     setSaveStatus("saved");
-    const now = new Date();
-    setLastSavedTime(
-      `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
-    );
-  }, [data, materi1, materi2, materi3, materi4, onSave]);
+    setLastSavedTime(formatNowTime());
+    return true;
+  }, [readOnly, buildPayload, onSave]);
 
   const handleSaveKKTP = (newConfig: KKTPConfig) => {
+    if (readOnly) return;
     saveKKTPConfig(madrasahId, newConfig);
     setKktpConfig(newConfig);
   };
 
   const handleResetDefaultKKTP = () => {
+    if (readOnly) return;
     const def = getDefaultKKTPConfig(madrasahId, kodeMapel, kelas, tahun, semester, namaMapel);
     saveKKTPConfig(madrasahId, def);
     setKktpConfig(def);
@@ -626,7 +777,7 @@ export default function NilaiMapelTable({
       )}
 
       {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP */}
-      <div className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
+      <div id="section-kktp-materi" className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
@@ -641,15 +792,25 @@ export default function NilaiMapelTable({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Tombol Buka KKTP Kurikulum Merdeka */}
+            {/* Tombol Buka KKTP Kurikulum Merdeka (Mode baca saja saat terkunci) */}
             <button
               type="button"
               onClick={() => setIsKKTPModalOpen(true)}
               className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium border-slate-200 hover:border-emerald-300"
-              title="Atur KKTP (Kriteria Ketercapaian Tujuan Pembelajaran) Kurikulum Merdeka"
+              title={
+                readOnly
+                  ? "Lihat pengaturan KKTP (mode baca saja karena nilai terkunci)"
+                  : "Atur KKTP (Kriteria Ketercapaian Tujuan Pembelajaran) Kurikulum Merdeka"
+              }
             >
-              <Target className="w-3.5 h-3.5 text-emerald-700" />
-              <span>KKTP: {getPendekatanLabel(kktpConfig.pendekatan)}</span>
+              {readOnly ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Target className="w-3.5 h-3.5 text-emerald-700" />
+              )}
+              <span>
+                {readOnly ? "Lihat KKTP" : "KKTP"}: {getPendekatanLabel(kktpConfig.pendekatan)} (≥{kktpConfig.nilai_tuntas_minimal ?? 75})
+              </span>
             </button>
 
             {!readOnly && (
@@ -821,22 +982,34 @@ export default function NilaiMapelTable({
 
           {/* Indikator Status Simpan Permanen di Pojok Atas */}
           <div className="pl-3 border-l border-slate-200 flex items-center gap-1.5 text-xs">
-            {saveStatus === "saving" && (
+            {(saveStatus === "saving" || isSaving) && (
               <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
                 <span>Menyimpan...</span>
               </span>
             )}
-            {saveStatus === "saved" && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold" title="Nilai aman tersimpan secara otomatis">
+            {saveStatus === "saved" && !isSaving && (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold" title="Nilai aman tersimpan">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden sm:inline">✓ Tersimpan otomatis {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
+                <span className="hidden sm:inline">✓ Tersimpan {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
               </span>
             )}
-            {saveStatus === "unsaved" && (
-              <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold" title="Ada perubahan draf belum disimpan ke server">
+            {saveStatus === "idle" && !isSaving && (
+              <span className="inline-flex items-center gap-1.5 text-slate-500 font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 text-slate-400" />
+                <span className="hidden sm:inline">Siap diedit</span>
+              </span>
+            )}
+            {saveStatus === "unsaved" && !isSaving && (
+              <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold" title="Akan tersimpan otomatis dalam beberapa detik atau klik Simpan Draf">
                 <Clock className="w-3.5 h-3.5 text-amber-600" />
-                <span>Belum disimpan</span>
+                <span>Menunggu simpan...</span>
+              </span>
+            )}
+            {saveStatus === "error" && !isSaving && (
+              <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold" title="Gagal menyimpan perubahan">
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                <span>Gagal menyimpan</span>
               </span>
             )}
           </div>
@@ -844,7 +1017,7 @@ export default function NilaiMapelTable({
       </div>
 
       {/* Grid Tabel Siswa & Nilai dengan Sticky Columns (NIS & Nama Siswa Terkunci) */}
-      <div className="relative overflow-x-auto rounded-xl border border-slate-200 shadow-sm bg-white custom-scrollbar max-h-[70vh]">
+      <div id="section-tabel-nilai" className="relative overflow-x-auto rounded-xl border border-slate-200 shadow-sm bg-white custom-scrollbar max-h-[70vh]">
         <table className="w-full text-xs text-left border-collapse">
           {/* Header Tabel Sticky Top */}
           <thead className="sticky top-0 z-20 bg-slate-50 text-slate-800 font-bold uppercase border-b border-slate-200">
@@ -918,7 +1091,7 @@ export default function NilaiMapelTable({
                       <span>STS</span>
                       <HelpTooltip
                         title="Sumatif Tengah Semester (STS)"
-                        content="Nilai tes sumatif di tengah semester (sebelumnya dikenal sebagai PTS). Bobot: 25%."
+                        content={`Nilai tes sumatif di tengah semester (sebelumnya dikenal sebagai PTS). Bobot aktif: ${bobot?.bobot_sts ?? 25}%.`}
                       />
                     </div>
                   </th>
@@ -929,7 +1102,7 @@ export default function NilaiMapelTable({
                       <span>SAS</span>
                       <HelpTooltip
                         title="Sumatif Akhir Semester (SAS)"
-                        content="Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot: 25%."
+                        content={`Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot aktif: ${bobot?.bobot_sas ?? 25}%.`}
                       />
                     </div>
                   </th>
@@ -987,9 +1160,10 @@ export default function NilaiMapelTable({
           {/* Body Tabel Siswa dengan Zebra Rows Halus & Highlight Hover */}
           <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
             {data.map((item, idx) => {
-              const na = item.nilai_akhir || 0;
-              const pred = item.predikat || "C";
-              const kktpEval = evaluateStudentKKTP(na, kktpConfig);
+              const calc = calculateNilaiMapel(item, bobot);
+              const na = calc.nilaiAkhir;
+              const pred = calc.predikat;
+              const kktpEval = calc.hasScore ? evaluateStudentKKTP(na, kktpConfig) : null;
 
               return (
                 <tr
@@ -1113,57 +1287,70 @@ export default function NilaiMapelTable({
 
                   {/* Predikat */}
                   <td className="py-2 px-1 text-center font-bold">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
-                        pred === "A"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : pred === "B"
-                          ? "bg-blue-100 text-blue-800"
-                          : pred === "C"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-red-100 text-red-800"
-                      }`}
-                    >
-                      {pred}
-                    </span>
+                    {pred ? (
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
+                          pred === "A"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : pred === "B"
+                            ? "bg-blue-100 text-blue-800"
+                            : pred === "C"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {pred}
+                      </span>
+                    ) : (
+                      <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-400">
+                        -
+                      </span>
+                    )}
                   </td>
 
                   {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap) */}
                   {viewMode === "lengkap" && (
                     <td className="py-2 px-3 bg-slate-50/40">
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
+                      {kktpEval ? (
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                kktpEval.isTuntas
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {kktpEval.status}
+                            </span>
+                            {kktpEval.isTuntas ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
+                            )}
+                          </div>
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                              kktpEval.isTuntas
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-800"
-                            }`}
+                            className="text-[11px] text-slate-600 font-normal line-clamp-1 leading-tight"
+                            title={kktpEval.tindakLanjut}
                           >
-                            {kktpEval.status}
+                            {kktpEval.tindakLanjut}
                           </span>
-                          {kktpEval.isTuntas ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
-                          ) : (
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
-                          )}
                         </div>
-                        <span
-                          className="text-[11px] text-slate-600 font-normal line-clamp-1 leading-tight"
-                          title={kktpEval.tindakLanjut}
-                        >
-                          {kktpEval.tindakLanjut}
-                        </span>
-                      </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 italic">Belum dinilai</span>
+                      )}
                     </td>
                   )}
 
                   {/* Catatan / Lingkup Kompetensi RDM */}
                   <td className="p-1.5">
                     <DebouncedTextInput
+                      inputRefCallback={el => (inputRefs.current[`${item.nis}-cat`] = el)}
                       disabled={readOnly}
                       value={item.catatan_mapel || ""}
                       onChange={val => handleRowChange(item.nis, "catatan_mapel", val)}
+                      onNavigateDown={() => navigateVertical(idx, "cat", "down")}
+                      onNavigateUp={() => navigateVertical(idx, "cat", "up")}
                       placeholder="Ketik catatan capaian kompetensi..."
                     />
                   </td>
@@ -1175,7 +1362,7 @@ export default function NilaiMapelTable({
       </div>
 
       {/* FLOATING ACTION BAR DI BAGIAN BAWAH LAYAR */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 sm:px-8 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3">
+      <div id="section-kirim-nilai" className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 sm:px-8 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3">
         {/* Sisi Kiri: Status Simpan & Statistik Siswa */}
         <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700">
           <div className="flex items-center gap-2">
@@ -1319,9 +1506,19 @@ export default function NilaiMapelTable({
                 type="button"
                 onClick={() => {
                   setIsConfirmKirimOpen(false);
-                  handleSaveAll();
+                  if (autoSaveTimerRef.current) {
+                    clearTimeout(autoSaveTimerRef.current);
+                    autoSaveTimerRef.current = null;
+                  }
+                  const latestPayload = buildPayload();
+                  setIsDirty(false);
+                  setSaveStatus("saved");
+                  setLastSavedTime(formatNowTime());
                   if (onKirimNilai) {
-                    onKirimNilai();
+                    // Teruskan payload terbaru secara langsung agar tidak tertimpa stale closure
+                    onKirimNilai(latestPayload);
+                  } else {
+                    onSave(latestPayload, { silent: false });
                   }
                 }}
                 className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
@@ -1346,6 +1543,7 @@ export default function NilaiMapelTable({
         kelas={kelas}
         tahun={tahun}
         semester={semester}
+        readOnly={readOnly}
       />
     </div>
   );

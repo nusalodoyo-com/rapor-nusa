@@ -460,7 +460,7 @@ export const REAL_TEACHERS_MTS: User[] = [
     "nama_user": "M. Zen Pamuji Eko, S.Pd.",
     "nip": "7433761663200013",
     "jenis_kelamin": "L",
-    "role": "kamad",
+    "role": "guru",
     "kelas_diampu": "-"
   },
   {
@@ -1035,7 +1035,7 @@ export const REAL_TEACHERS_MA: User[] = [
     "nama_user": "Ahmad Ulil Amin, Lc., M.S.I",
     "nip": "3053755656200003",
     "jenis_kelamin": "L",
-    "role": "kamad",
+    "role": "guru",
     "kelas_diampu": "-"
   },
   {

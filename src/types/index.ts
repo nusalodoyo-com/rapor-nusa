@@ -52,6 +52,8 @@ export interface BobotNilai {
   guru_id: string;
   kode_mapel: string;
   kelas: string;
+  tahun_ajaran?: string;
+  semester?: string;
   bobot_formatif: number; // default 50
   bobot_sts: number;      // default 25
   bobot_sas: number;      // default 25
@@ -63,6 +65,8 @@ export interface StatusKirimNilai {
   madrasah_id: MadrasahId;
   kode_mapel: string;
   kelas: string;
+  tahun_ajaran?: string;
+  semester?: string;
   is_sent: boolean;
   tanggal_kirim?: string;
   guru_pengampu?: string;
@@ -128,6 +132,7 @@ export interface NilaiMapelItem {
   nilai_uts: number; // STS
   nilai_uas: number; // SAS
   nilai_akhir?: number; // NA
+  is_manual_na?: boolean; // True jika diisi manual via Mode Ringkas
   predikat?: 'A' | 'B' | 'C' | 'D';
   catatan_mapel?: string;
   sub_skills?: SubSkillsLanguage;
@@ -179,8 +184,10 @@ export interface MapelDetail {
   sts: number;
   sas: number;
   lingkup_materi: string;
+  catatan_mapel?: string;
+  kkm_efektif?: number;
   nilai_akhir: number;
-  predikat: string;
+  predikat?: string;
   sub_skills?: SubSkillsLanguage;
 }
 
@@ -189,7 +196,7 @@ export interface SiswaLegger {
   nisn?: string;
   nama: string;
   nama_ortu?: string;
-  jenis_kelamin?: string;
+  jenis_kelamin?: 'L' | 'P';
   no_absen?: number;
   scores: Record<string, number>; // kode_mapel -> nilai_akhir
   mapelDetails: Record<string, MapelDetail>;

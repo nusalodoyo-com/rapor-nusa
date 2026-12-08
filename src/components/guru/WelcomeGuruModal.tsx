@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { User, SchoolConfig } from "@/types";
 import {
   X,
@@ -16,13 +16,9 @@ import {
   Send,
   Printer,
   Sparkles,
-  HelpCircle,
-  GraduationCap,
-  Layers,
   Award,
   AlertTriangle,
   Mail,
-  Phone,
 } from "lucide-react";
 
 interface Props {
@@ -43,14 +39,25 @@ export default function WelcomeGuruModal({
   const [currentStep, setCurrentStep] = useState(0);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
+  // Reset langkah panduan ke awal setiap kali modal dibuka
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentStep(0);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const isMissingContact = !currentUser.email?.trim() || !currentUser.no_wa?.trim();
 
-  const handleClose = () => {
+  const persistDismissIfChecked = () => {
     if (dontShowAgain && typeof window !== "undefined") {
       localStorage.setItem(`rapor_nusa_welcome_dismissed_${currentUser.id}`, "true");
     }
+  };
+
+  const handleClose = () => {
+    persistDismissIfChecked();
     onClose();
   };
 
@@ -90,6 +97,7 @@ export default function WelcomeGuruModal({
                 <button
                   type="button"
                   onClick={() => {
+                    persistDismissIfChecked();
                     onClose();
                     onOpenProfile();
                   }}
@@ -151,10 +159,10 @@ export default function WelcomeGuruModal({
               </span>
               <div>
                 <h5 className="text-xs font-black text-retro-black uppercase">
-                  Klik Tombol &quot;Ubah Profil & Password&quot;
+                  Klik Tombol &quot;Profil &amp; Sandi&quot; atau Badge Profil di Navigasi Atas
                 </h5>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Tombol ini terletak di bilah informasi guru paling atas dashboard Bapak/Ibu.
+                  Tombol ini terletak di bilah informasi guru maupun pojok kanan atas bilah navigasi (dapat diakses dari Ruang Guru, Ruang Wali, maupun Kepala Madrasah).
                 </p>
               </div>
             </div>
@@ -182,7 +190,7 @@ export default function WelcomeGuruModal({
                   Ganti Kata Sandi Default
                 </h5>
                 <p className="text-[11px] text-rose-900 mt-0.5 font-medium">
-                  Demi keamanan privasi data penilaian siswa, segera ganti kata sandi bawaan sistem (<strong>Lodoyo2026</strong>) dengan kata sandi pribadi Anda.
+                  Demi keamanan privasi data penilaian siswa, segera ganti kata sandi bawaan dari operator madrasah dengan kata sandi pribadi Anda (minimal 6 karakter).
                 </p>
               </div>
             </div>
@@ -207,7 +215,7 @@ export default function WelcomeGuruModal({
               <span className="badge-retro bg-brand-500 text-white text-[10px]">Pilihan 1</span>
               <h5 className="text-xs font-black text-retro-black uppercase">Pilih Rombongan Belajar (Kelas)</h5>
               <p className="text-[11px] text-slate-600">
-                Gunakan dropdown pemilih rombel untuk memilih kelas yang dituju (misal: VII-A s/d VII-K di MTs, atau 10A s/d 10D di MA).
+                Gunakan dropdown pemilih rombel untuk memilih kelas yang dituju (misal: VII A s/d IX di MTs, atau 10A s/d 12 di MA).
               </p>
             </div>
 
@@ -409,7 +417,7 @@ export default function WelcomeGuruModal({
       content: (
         <div className="space-y-3.5">
           <p className="text-xs text-slate-700 font-medium leading-relaxed">
-            Jika Bapak/Ibu tercatat sebagai <strong>Wali Kelas</strong>, terdapat tombol kuning khusus di header: <strong>&quot;Beralih ke Tugas Wali ([Kelas])&quot;</strong>.
+            Jika Bapak/Ibu tercatat sebagai <strong>Wali Kelas</strong>, tersedia switcher <strong>&quot;Ruang Wali ([Kelas])&quot;</strong> di bilah navigasi atas dan tombol <strong>&quot;Ke Tugas Wali ([Kelas])&quot;</strong> di header Ruang Guru.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

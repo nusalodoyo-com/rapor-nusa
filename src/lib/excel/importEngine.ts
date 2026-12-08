@@ -77,19 +77,59 @@ export interface ImportHistoryRecord {
 }
 
 // -------------------------------------------------------------
+// EKSTRAKSI NILAI SEL EXCELJS (FORMULA, RICHTEXT, HYPERLINK, ERROR)
+// -------------------------------------------------------------
+
+export function extractExcelCellValue(val: any): string | number | boolean | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return val;
+  }
+  if (val instanceof Date) {
+    return val.toISOString();
+  }
+  if (typeof val === "object") {
+    // Error cell: { error: "#DIV/0!" }
+    if ("error" in val && val.error !== undefined) {
+      return String(val.error);
+    }
+    // Formula / sharedFormula cell: { formula: "...", result: 85 }
+    if ("formula" in val || "sharedFormula" in val) {
+      if (val.result === undefined || val.result === null) return null;
+      return extractExcelCellValue(val.result);
+    }
+    // RichText cell: { richText: [{ text: "..." }, ...] }
+    if (Array.isArray(val.richText)) {
+      return val.richText.map((part: any) => String(part?.text ?? "")).join("");
+    }
+    // Hyperlink cell: { text: "...", hyperlink: "..." }
+    if ("text" in val) {
+      return extractExcelCellValue(val.text);
+    }
+    // Generic result wrapper
+    if ("result" in val) {
+      return extractExcelCellValue(val.result);
+    }
+  }
+  return String(val);
+}
+
+// -------------------------------------------------------------
 // NORMALISASI & PENCOCOKAN SISWA (ATURAN A3)
 // -------------------------------------------------------------
 
 export function normalizeNis(nis: any): string {
-  if (nis === null || nis === undefined) return "";
-  const s = String(nis).trim();
+  const unwrapped = extractExcelCellValue(nis);
+  if (unwrapped === null || unwrapped === undefined) return "";
+  const s = String(unwrapped).trim();
   // Hilangkan leading single quote ' atau spasi
   return s.replace(/^'+/, "").trim();
 }
 
 export function normalizeStudentName(name: any): string {
-  if (!name) return "";
-  return String(name)
+  const unwrapped = extractExcelCellValue(name);
+  if (!unwrapped) return "";
+  return String(unwrapped)
     .toLowerCase()
     .replace(/[.,'"`\\/_-]/g, " ") // hapus tanda baca
     .replace(/\s+/g, " ")          // rapikan spasi berlebih
@@ -97,8 +137,9 @@ export function normalizeStudentName(name: any): string {
 }
 
 export function isDeleteToken(val: any): boolean {
-  if (val === null || val === undefined) return false;
-  const s = String(val).trim().toUpperCase();
+  const unwrapped = extractExcelCellValue(val);
+  if (unwrapped === null || unwrapped === undefined) return false;
+  const s = String(unwrapped).trim().toUpperCase();
   return (
     s === "HAPUS" ||
     s === "[HAPUS]" ||
@@ -120,11 +161,12 @@ export interface ParsedCellValue {
 }
 
 export function parseCellValue(val: any): ParsedCellValue {
-  if (val === null || val === undefined) {
+  const unwrapped = extractExcelCellValue(val);
+  if (unwrapped === null || unwrapped === undefined) {
     return { isBlank: true, isDelete: false, isInvalid: false, numericValue: null, rawString: "" };
   }
 
-  const str = String(val).trim();
+  const str = String(unwrapped).trim();
   if (str === "") {
     return { isBlank: true, isDelete: false, isInvalid: false, numericValue: null, rawString: "" };
   }
@@ -133,9 +175,12 @@ export function parseCellValue(val: any): ParsedCellValue {
     return { isBlank: false, isDelete: true, isInvalid: false, numericValue: null, rawString: str };
   }
 
+  // Dukungan desimal koma Indonesia (mis. "85,5" -> 85.5)
+  const normalizedNumStr = /^-?\d+,\d+$/.test(str) ? str.replace(",", ".") : str;
+
   // Cek apakah angka
-  const num = Number(str);
-  if (isNaN(num)) {
+  const num = Number(normalizedNumStr);
+  if (isNaN(num) || !Number.isFinite(num)) {
     return {
       isBlank: false,
       isDelete: false,
@@ -209,8 +254,20 @@ export function computeImportDiff(
   const isLocked = Boolean(options.isLocked);
 
   const cellDiffs: CellDiffItem[] = [];
+  const cellDiffIndexMap = new Map<string, number>();
   const unmatchedRows: UnmatchedRowItem[] = [];
   const matchedStudentNisSet = new Set<string>();
+
+  // Helper deduplikasi: bila baris siswa muncul ganda di file Excel, update entri diff yang sama
+  const upsertCellDiff = (item: CellDiffItem) => {
+    const existingIdx = cellDiffIndexMap.get(item.id);
+    if (existingIdx !== undefined) {
+      cellDiffs[existingIdx] = item;
+    } else {
+      cellDiffIndexMap.set(item.id, cellDiffs.length);
+      cellDiffs.push(item);
+    }
+  };
 
   // Map siswa existing untuk pencarian cepat
   const existingByNis = new Map<string, NilaiMapelItem>();
@@ -237,7 +294,8 @@ export function computeImportDiff(
   // Proses setiap baris yang masuk dari Excel
   incomingRows.forEach((row, idx) => {
     const rawNis = normalizeNis(row.nis);
-    const rawNama = String(row.nama_siswa || "").trim();
+    const unwrappedNama = extractExcelCellValue(row.nama_siswa);
+    const rawNama = String(unwrappedNama ?? "").trim();
     const rowNum = idx + 1; // atau baris excel
 
     // 1. Cari siswa yang cocok
@@ -301,7 +359,7 @@ export function computeImportDiff(
 
       // Kasus B: Nilai tidak valid (di luar 0-100 atau bukan angka)
       if (parsed.isInvalid) {
-        cellDiffs.push({
+        upsertCellDiff({
           id: `${matched.nis}_${field}`,
           nis: matched.nis,
           namaSiswa: matched.nama_siswa,
@@ -318,7 +376,7 @@ export function computeImportDiff(
 
       // Kasus C: Penanda Hapus Eksplisit (HAPUS / [KOSONGKAN])
       if (parsed.isDelete) {
-        cellDiffs.push({
+        upsertCellDiff({
           id: `${matched.nis}_${field}`,
           nis: matched.nis,
           namaSiswa: matched.nama_siswa,
@@ -336,7 +394,7 @@ export function computeImportDiff(
 
       // Kasus D: Nilai sama persis -> LEWATI (idempotent)
       if (oldNum !== null && oldNum === newNum) {
-        cellDiffs.push({
+        upsertCellDiff({
           id: `${matched.nis}_${field}`,
           nis: matched.nis,
           namaSiswa: matched.nama_siswa,
@@ -352,7 +410,7 @@ export function computeImportDiff(
 
       // Kasus E: Nilai lama belum ada / kosong (0) -> TAMBAH (Nilai Baru)
       if (oldNum === null || oldNum === undefined || oldNum === 0) {
-        cellDiffs.push({
+        upsertCellDiff({
           id: `${matched.nis}_${field}`,
           nis: matched.nis,
           namaSiswa: matched.nama_siswa,
@@ -367,7 +425,7 @@ export function computeImportDiff(
       }
 
       // Kasus F: Nilai lama ada (> 0) dan BEDA dengan nilai baru -> KONFLIK
-      cellDiffs.push({
+      upsertCellDiff({
         id: `${matched.nis}_${field}`,
         nis: matched.nis,
         namaSiswa: matched.nama_siswa,
@@ -381,12 +439,13 @@ export function computeImportDiff(
     }
 
     // Evaluasi Catatan Mapel jika ada di file
-    if (row.catatan_mapel !== undefined && String(row.catatan_mapel).trim() !== "") {
+    const rawCatatanUnwrapped = extractExcelCellValue(row.catatan_mapel);
+    if (rawCatatanUnwrapped !== null && String(rawCatatanUnwrapped).trim() !== "") {
       const oldCatatan = matched.catatan_mapel || "";
-      const newCatatan = String(row.catatan_mapel).trim();
+      const newCatatan = String(rawCatatanUnwrapped).trim();
 
       if (isDeleteToken(newCatatan)) {
-        cellDiffs.push({
+        upsertCellDiff({
           id: `${matched.nis}_catatan_mapel`,
           nis: matched.nis,
           namaSiswa: matched.nama_siswa,
@@ -399,7 +458,7 @@ export function computeImportDiff(
         });
       } else if (oldCatatan !== newCatatan) {
         if (!oldCatatan) {
-          cellDiffs.push({
+          upsertCellDiff({
             id: `${matched.nis}_catatan_mapel`,
             nis: matched.nis,
             namaSiswa: matched.nama_siswa,
@@ -411,7 +470,7 @@ export function computeImportDiff(
             resolution: "use_new",
           });
         } else {
-          cellDiffs.push({
+          upsertCellDiff({
             id: `${matched.nis}_catatan_mapel`,
             nis: matched.nis,
             namaSiswa: matched.nama_siswa,
@@ -423,6 +482,18 @@ export function computeImportDiff(
             resolution: "use_old",
           });
         }
+      } else {
+        upsertCellDiff({
+          id: `${matched.nis}_catatan_mapel`,
+          nis: matched.nis,
+          namaSiswa: matched.nama_siswa,
+          field: "catatan_mapel",
+          fieldLabel: "Catatan Mapel",
+          oldValue: oldCatatan,
+          newValue: newCatatan,
+          action: "SAME",
+          resolution: "skip",
+        });
       }
     }
   });
@@ -528,55 +599,86 @@ export function applyImportDiff(
         target.catatan_mapel = String(diff.newValue);
       } else {
         (target as any)[diff.field] = Number(diff.newValue);
+        target.is_manual_na = false;
       }
       appliedCount++;
     } else if (res === "delete") {
       if (diff.field === "catatan_mapel") {
         target.catatan_mapel = "";
       } else {
-        (target as any)[diff.field] = 0; // atau reset
+        // Reset komponen ke 0 (tidak dihitung ke rata-rata formatif oleh rumus terpusat)
+        (target as any)[diff.field] = 0;
+        target.is_manual_na = false;
       }
       appliedCount++;
     }
     // Jika res === "use_old" atau "skip", biarkan target tetap berisi nilai lama
   });
 
-  // Perbarui materi jika disediakan di template
+  // Perbarui materi jika disediakan (non-kosong) di template
   if (incomingMaterials) {
+    const m1 = incomingMaterials.materi_1?.trim();
+    const m2 = incomingMaterials.materi_2?.trim();
+    const m3 = incomingMaterials.materi_3?.trim();
+    const m4 = incomingMaterials.materi_4?.trim();
     mergedMap.forEach(item => {
-      if (incomingMaterials.materi_1 && !item.materi_1) item.materi_1 = incomingMaterials.materi_1;
-      if (incomingMaterials.materi_2 && !item.materi_2) item.materi_2 = incomingMaterials.materi_2;
-      if (incomingMaterials.materi_3 && !item.materi_3) item.materi_3 = incomingMaterials.materi_3;
-      if (incomingMaterials.materi_4 && !item.materi_4) item.materi_4 = incomingMaterials.materi_4;
+      if (m1) item.materi_1 = m1;
+      if (m2) item.materi_2 = m2;
+      if (m3) item.materi_3 = m3;
+      if (m4) item.materi_4 = m4;
     });
   }
 
-  // Hitung ulang Nilai Akhir (NA) dan Predikat untuk setiap siswa
+  // Hitung ulang Nilai Akhir (NA), Predikat, & sub_skills (selaras src/lib/grading.ts)
   const result: NilaiMapelItem[] = Array.from(mergedMap.values()).map(item => {
     const h1 = Number(item.nilai_harian_1) || 0;
     const h2 = Number(item.nilai_harian_2) || 0;
     const h3 = Number(item.nilai_harian_3) || 0;
     const h4 = Number(item.nilai_harian_4) || 0;
 
+    // Rata-rata formatif HANYA membagi komponen H1..H4 yang terisi (> 0), tidak terpengaruh teks materi
     let tot = 0;
     let count = 0;
-    if (item.materi_1 || h1 > 0) { tot += h1; count++; }
-    if (item.materi_2 || h2 > 0) { tot += h2; count++; }
-    if (item.materi_3 || h3 > 0) { tot += h3; count++; }
-    if (item.materi_4 || h4 > 0) { tot += h4; count++; }
+    if (h1 > 0) { tot += h1; count++; }
+    if (h2 > 0) { tot += h2; count++; }
+    if (h3 > 0) { tot += h3; count++; }
+    if (h4 > 0) { tot += h4; count++; }
 
-    const avg = count > 0 ? tot / count : (h1 + h2 + h3 + h4) / 4;
+    const avg = count > 0 ? tot / count : 0;
     const uts = Number(item.nilai_uts) || 0;
     const uas = Number(item.nilai_uas) || 0;
+    const hasComponentScore = count > 0 || uts > 0 || uas > 0;
 
-    const na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
-    const predikat: "A" | "B" | "C" | "D" =
-      na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+    let na = 0;
+    let predikat: "A" | "B" | "C" | "D" | undefined = undefined;
+    let isManualNa = false;
+
+    if (hasComponentScore) {
+      na = Math.round(Math.min(100, Math.max(0, (avg * wFormatif) + (uts * wSts) + (uas * wSas))));
+      predikat = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+      isManualNa = false;
+    } else if ((item.is_manual_na || (Number(item.nilai_akhir) || 0) > 0) && (Number(item.nilai_akhir) || 0) > 0) {
+      na = Math.round(Math.min(100, Math.max(0, Number(item.nilai_akhir) || 0)));
+      predikat = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+      isManualNa = true;
+    }
+
+    const kodeUpper = (item.kode_mapel || "").trim().toUpperCase();
+    const isLangDev = kodeUpper === "EDP" || kodeUpper === "ADP";
 
     return {
       ...item,
       nilai_akhir: na,
-      predikat: predikat,
+      is_manual_na: isManualNa,
+      predikat,
+      sub_skills: isLangDev
+        ? {
+            reading: h1,
+            speaking: h2,
+            listening: h3,
+            writing: h4,
+          }
+        : undefined,
     };
   });
 
@@ -587,11 +689,23 @@ export function applyImportDiff(
 }
 
 // -------------------------------------------------------------
-// SNAPSHOT & RIWAYAT IMPOR / UNDO (ATURAN A6)
+// SNAPSHOT & RIWAYAT IMPOR / UNDO (TERISOLASI PER PERIODE)
 // -------------------------------------------------------------
 
-function getHistoryStorageKey(madrasahId: MadrasahId, kodeMapel: string, kelas: string): string {
-  return `rapor_nusa_import_history_${madrasahId}_${kodeMapel.toLowerCase()}_${kelas.replace(/\s+/g, "_").toLowerCase()}`;
+export function getHistoryStorageKey(
+  madrasahId: MadrasahId,
+  kodeMapel: string,
+  kelas: string,
+  tahun?: string,
+  semester?: string
+): string {
+  const normKelas = kelas.trim().replace(/[\s\-_.]+/g, "_").toLowerCase();
+  const base = `rapor_nusa_import_history_${madrasahId}_${kodeMapel.trim().toLowerCase()}_${normKelas}`;
+  if (tahun && semester) {
+    const cleanTahun = tahun.trim().replace(/[^a-zA-Z0-9]+/g, "-");
+    return `${base}_${cleanTahun}_s${semester.trim()}`;
+  }
+  return base;
 }
 
 export function saveImportSnapshot(
@@ -608,7 +722,7 @@ export function saveImportSnapshot(
   if (typeof window === "undefined") return null;
 
   try {
-    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas);
+    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas, tahun, semester);
     const raw = localStorage.getItem(key);
     const existingHistory: ImportHistoryRecord[] = raw ? JSON.parse(raw) : [];
 
@@ -627,7 +741,7 @@ export function saveImportSnapshot(
       isUndone: false,
     };
 
-    // Simpan maksimal 5 snapshot terakhir
+    // Simpan maksimal 5 snapshot terakhir per (madrasah, mapel, kelas, tahun, semester)
     const updated = [record, ...existingHistory].slice(0, 5);
     localStorage.setItem(key, JSON.stringify(updated));
     return record;
@@ -640,13 +754,19 @@ export function saveImportSnapshot(
 export function getImportHistory(
   madrasahId: MadrasahId,
   kodeMapel: string,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): ImportHistoryRecord[] {
   if (typeof window === "undefined") return [];
   try {
-    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas);
+    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas, tahun, semester);
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
+    const list: ImportHistoryRecord[] = raw ? JSON.parse(raw) : [];
+    if (tahun && semester) {
+      return list.filter(h => h.tahun === tahun && h.semester === semester);
+    }
+    return list;
   } catch {
     return [];
   }
@@ -656,14 +776,23 @@ export function rollbackImport(
   madrasahId: MadrasahId,
   kodeMapel: string,
   kelas: string,
-  historyId: string
+  historyId: string,
+  tahun?: string,
+  semester?: string,
+  isLocked?: boolean
 ): { success: boolean; message: string; restoredData?: NilaiMapelItem[] } {
   if (typeof window === "undefined") {
     return { success: false, message: "Storage tidak tersedia." };
   }
+  if (isLocked) {
+    return {
+      success: false,
+      message: "Tidak dapat mengurungkan impor: Status nilai kelas ini sudah terkunci/terkirim ke wali kelas.",
+    };
+  }
 
   try {
-    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas);
+    const key = getHistoryStorageKey(madrasahId, kodeMapel, kelas, tahun, semester);
     const raw = localStorage.getItem(key);
     if (!raw) return { success: false, message: "Riwayat impor tidak ditemukan." };
 
@@ -672,11 +801,17 @@ export function rollbackImport(
     if (idx < 0) return { success: false, message: "Sesi impor tidak ditemukan." };
 
     const target = list[idx];
+    if (tahun && semester && (target.tahun !== tahun || target.semester !== semester)) {
+      return { success: false, message: "Sesi impor bukan milik periode tahun/semester aktif." };
+    }
     if (target.isUndone) {
       return { success: false, message: "Sesi impor ini sudah pernah diurungkan sebelumnya." };
     }
 
-    target.isUndone = true;
+    // Tandai sesi target (dan sesi lebih baru di atasnya yg ikut ter-rollback) sebagai sudah diurungkan
+    for (let i = 0; i <= idx; i++) {
+      list[i].isUndone = true;
+    }
     localStorage.setItem(key, JSON.stringify(list));
 
     return {

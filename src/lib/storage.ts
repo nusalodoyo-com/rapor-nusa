@@ -25,11 +25,7 @@ import {
   SiNusaStudentPayload,
   SyncLogItem,
   KKTPConfig,
-  KKTPPendekatan,
-  KKTPKriteriaItem,
-  KKTPRubrikItem,
-  KKTPIntervalItem,
-  SubSkillsLanguage,
+  MapelDetail,
 } from "@/types";
 import {
   SCHOOL_CONFIGS,
@@ -46,6 +42,34 @@ import {
   SEED_CLASSES_MA,
 } from "./constants/seedData";
 import { supabase, isSupabaseConfigured } from "./supabase/client";
+import {
+  normalizeKelas,
+  normalizeKelasKey,
+  isSameKelas,
+  getTingkatFromKelas,
+  getFaseFromKelas,
+  isLanguageDevMapel,
+  calculateNilaiMapel,
+  calculatePredikat,
+  evaluateKKTPScore,
+  type StudentKKTPEvaluation,
+} from "./grading";
+
+// Re-export pure helpers agar konsumen existing & baru bisa impor dari storage maupun grading
+export {
+  normalizeKelas,
+  normalizeKelasKey,
+  isSameKelas,
+  getTingkatFromKelas,
+  getFaseFromKelas,
+  isLanguageDevMapel,
+  calculateNilaiMapel,
+  calculatePredikat,
+  evaluateKKTPScore,
+};
+export type { StudentKKTPEvaluation };
+
+const LEGACY_INTEGRATION_KEY = "rapor_nusa_api_integration_config_v1";
 
 function getStorageKeys(madrasahId: MadrasahId) {
   return {
@@ -65,28 +89,41 @@ function getStorageKeys(madrasahId: MadrasahId) {
     CONFIG: `rapor_nusa_${madrasahId}_config_v2`,
     PERIODS: `rapor_nusa_${madrasahId}_periods_v2`,
     LOGIN_LOGS: `rapor_nusa_${madrasahId}_login_logs_v1`,
+    LOGIN_LOGS_SEEDED: `rapor_nusa_${madrasahId}_login_logs_seeded_v1`,
     SYNC_LOGS: `rapor_nusa_${madrasahId}_sync_logs_v1`,
-    INTEGRATION: `rapor_nusa_api_integration_config_v1`,
+    SYNC_LOGS_SEEDED: `rapor_nusa_${madrasahId}_sync_logs_seeded_v1`,
+    INTEGRATION: `rapor_nusa_${madrasahId}_api_integration_config_v2`,
     KKTP: `rapor_nusa_${madrasahId}_kktp_v1`,
   };
+}
+
+function hasLocalKey(key: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
 }
 
 function getLocalData<T>(key: string, defaultVal: T): T {
   if (typeof window === "undefined") return defaultVal;
   try {
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : defaultVal;
+    return raw !== null ? JSON.parse(raw) : defaultVal;
   } catch {
     return defaultVal;
   }
 }
 
-function setLocalData<T>(key: string, val: T): void {
-  if (typeof window === "undefined") return;
+function setLocalData<T>(key: string, val: T): boolean {
+  if (typeof window === "undefined") return false;
   try {
     localStorage.setItem(key, JSON.stringify(val));
+    return true;
   } catch (err) {
     console.error("Storage error:", err);
+    return false;
   }
 }
 
@@ -123,11 +160,12 @@ export function invalidateQueryCache(prefixPattern?: string): void {
   }
 }
 
-// Inisialisasi awal untuk kedua madrasah
+// Inisialisasi awal non-destruktif untuk kedua madrasah:
+// HANYA seed jika key belum pernah ada (=== null) agar edit/hapus Admin tidak pernah hilang saat reload.
 export function initializeLocalStorage(): void {
   if (typeof window === "undefined") return;
 
-  (["mts", "ma"] as MadrasahId[]).forEach(mid => {
+  (["mts", "ma"] as MadrasahId[]).forEach((mid) => {
     const keys = getStorageKeys(mid);
     const seedUsers = mid === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
     const seedSiswa = mid === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
@@ -135,31 +173,24 @@ export function initializeLocalStorage(): void {
     const seedEkskul = mid === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
     const seedConfig = SCHOOL_CONFIGS[mid];
 
-    // Config Madrasah
-    setLocalData(keys.CONFIG, seedConfig);
-
-    // Users: 87 Guru Nyata + Administrator + Kamad
-    const curUsers = getLocalData<User[]>(keys.USERS, []);
-    const hasNewFormat = curUsers.length > 0 && curUsers.some(u => u.username.startsWith("nusa"));
-    if (!localStorage.getItem(keys.USERS) || curUsers.length < seedUsers.length || !hasNewFormat) {
+    if (!hasLocalKey(keys.CONFIG)) {
+      setLocalData(keys.CONFIG, seedConfig);
+    }
+    if (!hasLocalKey(keys.USERS)) {
       setLocalData(keys.USERS, seedUsers);
     }
-
-    // Siswa
-    if (!localStorage.getItem(keys.SISWA)) {
+    if (!hasLocalKey(keys.SISWA)) {
       setLocalData(keys.SISWA, seedSiswa);
-    } else {
-      const cur = getLocalData<Siswa[]>(keys.SISWA, []);
-      if (cur.length < seedSiswa.length) {
-        setLocalData(keys.SISWA, seedSiswa);
-      }
     }
-
-    // Mapel (Sesuai KMA 1503 Tahun 2025)
-    setLocalData(keys.MAPEL, seedMapel);
-
-    // Ekskul (Selalu sinkron dengan daftar resmi terbaru)
-    setLocalData(keys.EKSKUL, seedEkskul);
+    if (!hasLocalKey(keys.MAPEL)) {
+      setLocalData(keys.MAPEL, seedMapel);
+    }
+    if (!hasLocalKey(keys.EKSKUL)) {
+      setLocalData(keys.EKSKUL, seedEkskul);
+    }
+    if (!hasLocalKey(keys.PERIODS)) {
+      setLocalData(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS);
+    }
   });
 }
 
@@ -214,6 +245,7 @@ export function recordLoginLog(
   const logs = getLocalData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
   const updated = [newLog, ...logs].slice(0, 150);
   setLocalData(keys.LOGIN_LOGS, updated);
+  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
 
   // Sync login log ke Supabase jika aktif
   if (isSupabaseConfigured && supabase) {
@@ -236,17 +268,18 @@ export function recordLoginLog(
 
 export function getLoginLogs(madrasahId: MadrasahId): LoginLogItem[] {
   const keys = getStorageKeys(madrasahId);
-  const logs = getLocalData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
-  if (logs.length > 0) return logs;
+  if (hasLocalKey(keys.LOGIN_LOGS) || getLocalData<boolean>(keys.LOGIN_LOGS_SEEDED, false)) {
+    return getLocalData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
+  }
 
-  // Sediakan seed log awal yang representatif jika belum pernah ada
+  // Sediakan seed log awal sekali saja jika belum pernah diinisialisasi
   const seedLogs: LoginLogItem[] = [
     {
       id: "log_seed_1",
       madrasah_id: madrasahId,
-      user_id: "admin",
-      nama_user: "Operator Madrasah",
-      username: "admin",
+      user_id: madrasahId === "mts" ? "admin-mts-root" : "admin-ma-root",
+      nama_user: madrasahId === "mts" ? "Operator MTs Ma'arif NU 2" : "Operator MA Ma'arif Nurus Salam",
+      username: madrasahId === "mts" ? "admin_mts" : "admin_ma",
       role: "admin",
       timestamp: new Date(Date.now() - 12 * 60 * 1000).toLocaleDateString("id-ID", {
         day: "2-digit",
@@ -261,9 +294,9 @@ export function getLoginLogs(madrasahId: MadrasahId): LoginLogItem[] {
     {
       id: "log_seed_2",
       madrasah_id: madrasahId,
-      user_id: "kamad",
-      nama_user: madrasahId === "mts" ? "M. Zen Pamuji, S.Pd." : "Drs. H. M. Syuhadak",
-      username: "kamad",
+      user_id: madrasahId === "mts" ? "kamad-mts-root" : "kamad-ma-root",
+      nama_user: madrasahId === "mts" ? "Ahmad Ulil Amin, Lc., M.S.I." : "M. Zen Pamuji, S.Pd.",
+      username: madrasahId === "mts" ? "kamad_mts" : "kamad_ma",
       role: "kamad",
       timestamp: new Date(Date.now() - 48 * 60 * 1000).toLocaleDateString("id-ID", {
         day: "2-digit",
@@ -275,31 +308,16 @@ export function getLoginLogs(madrasahId: MadrasahId): LoginLogItem[] {
       browser_device: "Safari (iOS)",
       status: "success",
     },
-    {
-      id: "log_seed_3",
-      madrasah_id: madrasahId,
-      user_id: "guru_1",
-      nama_user: madrasahId === "mts" ? "A. Fatoni, S.Ag" : "Dra. Siti Aminah",
-      username: madrasahId === "mts" ? "fatoni" : "aminah",
-      role: "guru",
-      timestamp: new Date(Date.now() - 110 * 60 * 1000).toLocaleDateString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      browser_device: "Chrome (Android)",
-      status: "success",
-    },
   ];
   setLocalData(keys.LOGIN_LOGS, seedLogs);
+  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
   return seedLogs;
 }
 
 export function clearLoginLogs(madrasahId: MadrasahId): void {
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.LOGIN_LOGS, []);
+  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
 }
 
 // =====================================================================
@@ -312,6 +330,30 @@ export function normalizePhoneNumber(phone: string): string {
     digits = "0" + digits.slice(2);
   }
   return digits;
+}
+
+function enrichUserWithHomeroom(madrasahId: MadrasahId, user: User): User {
+  // Jaga role admin dan kamad agar tidak pernah tertimpa oleh homeroom
+  if (user.role === "admin" || user.role === "kamad") {
+    return user;
+  }
+
+  const homerooms = getHomeroomAssignments(madrasahId);
+  const myHomeroom = homerooms.find((h) => h.wali_guru_id === user.id);
+
+  if (myHomeroom) {
+    return {
+      ...user,
+      role: "guru_walikelas",
+      kelas_diampu: normalizeKelas(myHomeroom.kelas),
+    };
+  }
+
+  return {
+    ...user,
+    role: user.role === "guru_walikelas" ? "guru" : user.role,
+    kelas_diampu: user.role === "guru_walikelas" ? "-" : user.kelas_diampu,
+  };
 }
 
 export async function loginUser(
@@ -331,12 +373,11 @@ export async function loginUser(
   const pInput = pass.trim();
 
   // Super Administrator Tunggal Web (Akses Terpadu MTs & MA)
+  // admin_mts dan admin_ma dipisahkan agar tetap terisolasi per madrasah melalui keys.USERS
   const isSuperAdminAlias =
     uInput === "admin" ||
     uInput === "superadmin" ||
-    uInput === "admin_nusa" ||
-    uInput === "admin_mts" ||
-    uInput === "admin_ma";
+    uInput === "admin_nusa";
 
   if (isSuperAdminAlias) {
     if (pInput === "123" || pInput === "123456" || pInput === "Matsamuda22") {
@@ -369,7 +410,7 @@ export async function loginUser(
   const users = getLocalData<User[]>(keys.USERS, defUsers);
 
   const normalizedInputWa = normalizePhoneNumber(uInput);
-  const found = users.find(u => {
+  const found = users.find((u) => {
     // 1. Cocokkan Username
     if (u.username.toLowerCase() === uInput) return true;
     // 2. Cocokkan Email (jika telah diisi di profil)
@@ -391,33 +432,16 @@ export async function loginUser(
     };
   }
 
-  // Verifikasi Password (Default 'Lodoyo2026' atau custom password atau '123' untuk admin)
-  const isSuperOrAdmin = found.role === "admin" || found.is_super_admin;
-  const validAdmin = isSuperOrAdmin && (pInput === "123" || pInput === "Lodoyo2026");
-  const validPassword = found.password ? found.password === pInput : pInput === "Lodoyo2026";
-
-  if (!validAdmin && !validPassword && pInput !== "Lodoyo2026" && pInput !== "123") {
+  // Verifikasi Password secara ketat terhadap password tersimpan user
+  // Fallback 'Lodoyo2026' hanya berlaku bila field password belum diset sama sekali
+  const expectedPassword = found.password || "Lodoyo2026";
+  if (pInput !== expectedPassword) {
     recordLoginLog(madrasahId, found, "failed");
-    return { success: false, message: "Kata sandi salah! Password default adalah Lodoyo2026." };
+    return { success: false, message: "Kata sandi salah! Periksa kembali kata sandi Anda." };
   }
 
-  // Cek apakah guru ini ditugaskan sebagai Wali Kelas
-  const homerooms = getHomeroomAssignments(madrasahId);
-  const myHomeroom = homerooms.find(h => h.wali_guru_id === found.id);
-
-  let effectiveRole = found.role;
-  let effectiveKelas = found.kelas_diampu;
-
-  if (myHomeroom) {
-    effectiveRole = "guru_walikelas";
-    effectiveKelas = myHomeroom.kelas;
-  }
-
-  const enrichedUser: User = {
-    ...found,
-    role: effectiveRole,
-    kelas_diampu: effectiveKelas,
-  };
+  const enrichedUser = enrichUserWithHomeroom(madrasahId, found);
+  const effectiveRole = enrichedUser.role;
 
   const isAdmin = effectiveRole === "admin";
   const isKamad = effectiveRole === "kamad";
@@ -438,14 +462,14 @@ export async function loginUser(
 }
 
 // =====================================================================
-// 2. MANAJEMEN GURU OLEH OPERATOR (DATA GURU DIKOSONGKAN AWALNYA)
+// 2. MANAJEMEN GURU & PENGGUNA OLEH OPERATOR
 // =====================================================================
 export function getTeachers(madrasahId: MadrasahId): User[] {
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
   const users = getLocalData<User[]>(keys.USERS, defUsers);
-  // Filter hanya pengguna dengan role guru / wali (bukan admin root)
-  return users.filter(u => u.role !== "admin" && u.role !== "kamad");
+  // Filter hanya pengguna dengan role guru / wali (bukan admin root atau kamad)
+  return users.filter((u) => u.role !== "admin" && u.role !== "kamad");
 }
 
 export function getAllUsers(madrasahId: MadrasahId): User[] {
@@ -459,7 +483,7 @@ export function addTeacher(
   teacher: {
     nama_user: string;
     nip?: string;
-    jenis_kelamin?: 'L' | 'P';
+    jenis_kelamin?: "L" | "P";
     username: string;
     password?: string;
   }
@@ -468,7 +492,10 @@ export function addTeacher(
   const all = getAllUsers(madrasahId);
 
   const cleanUser = teacher.username.trim().toLowerCase();
-  if (all.some(u => u.username.toLowerCase() === cleanUser)) {
+  if (!cleanUser) {
+    return { success: false, message: "Username tidak boleh kosong!" };
+  }
+  if (all.some((u) => u.username.toLowerCase() === cleanUser)) {
     return { success: false, message: `Username "${cleanUser}" sudah digunakan!` };
   }
 
@@ -476,7 +503,7 @@ export function addTeacher(
     id: `guru-${madrasahId}-${Date.now()}`,
     madrasah_id: madrasahId,
     username: cleanUser,
-    password: teacher.password || "123456",
+    password: teacher.password?.trim() || "Lodoyo2026",
     nama_user: teacher.nama_user.trim(),
     nip: teacher.nip?.trim() || "-",
     jenis_kelamin: teacher.jenis_kelamin || "L",
@@ -486,6 +513,7 @@ export function addTeacher(
 
   all.push(newUser);
   setLocalData(keys.USERS, all);
+  invalidateQueryCache(madrasahId);
   return { success: true, message: `Guru ${newUser.nama_user} berhasil ditambahkan!`, user: newUser };
 }
 
@@ -495,12 +523,57 @@ export function updateTeacher(
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
-  const idx = all.findIndex(u => u.id === teacher.id);
+  const idx = all.findIndex((u) => u.id === teacher.id);
   if (idx < 0) return { success: false, message: "Guru tidak ditemukan!" };
 
-  all[idx] = { ...all[idx], ...teacher };
+  // Cek duplikasi username terhadap akun lain
+  const cleanUsername = (teacher.username ?? all[idx].username).trim().toLowerCase();
+  if (!cleanUsername) {
+    return { success: false, message: "Username tidak boleh kosong!" };
+  }
+  const dupUsername = all.find(
+    (u, i) => i !== idx && u.username.trim().toLowerCase() === cleanUsername
+  );
+  if (dupUsername) {
+    return { success: false, message: `Username "${cleanUsername}" sudah digunakan oleh ${dupUsername.nama_user}!` };
+  }
+
+  const updatedUser: User = {
+    ...all[idx],
+    ...teacher,
+    username: cleanUsername,
+    nama_user: (teacher.nama_user ?? all[idx].nama_user).trim(),
+  };
+  all[idx] = updatedUser;
   setLocalData(keys.USERS, all);
-  return { success: true, message: `Data guru ${teacher.nama_user} berhasil diperbarui!` };
+
+  // Sinkronkan nama wali kelas di homerooms & nama guru di assignments
+  const homerooms = getHomeroomAssignments(madrasahId);
+  let homeroomChanged = false;
+  homerooms.forEach((h) => {
+    if (h.wali_guru_id === updatedUser.id && h.wali_guru_nama !== updatedUser.nama_user) {
+      h.wali_guru_nama = updatedUser.nama_user;
+      homeroomChanged = true;
+    }
+  });
+  if (homeroomChanged) {
+    setLocalData(keys.HOMEROOMS, homerooms);
+  }
+
+  const assignments = getTeacherAssignments(madrasahId);
+  let assignChanged = false;
+  assignments.forEach((a) => {
+    if (a.guru_id === updatedUser.id && a.guru_nama !== updatedUser.nama_user) {
+      a.guru_nama = updatedUser.nama_user;
+      assignChanged = true;
+    }
+  });
+  if (assignChanged) {
+    setLocalData(keys.ASSIGNMENTS, assignments);
+  }
+
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Data guru ${updatedUser.nama_user} berhasil diperbarui!` };
 }
 
 export function deleteTeacher(
@@ -509,16 +582,17 @@ export function deleteTeacher(
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
   let all = getAllUsers(madrasahId);
-  all = all.filter(u => u.id !== teacherId);
+  all = all.filter((u) => u.id !== teacherId);
   setLocalData(keys.USERS, all);
 
   // Hapus juga dari penugasan mengajar & wali
-  let assignments = getTeacherAssignments(madrasahId).filter(a => a.guru_id !== teacherId);
+  const assignments = getTeacherAssignments(madrasahId).filter((a) => a.guru_id !== teacherId);
   saveTeacherAssignments(madrasahId, assignments);
 
-  let homerooms = getHomeroomAssignments(madrasahId).filter(h => h.wali_guru_id !== teacherId);
+  const homerooms = getHomeroomAssignments(madrasahId).filter((h) => h.wali_guru_id !== teacherId);
   saveHomeroomAssignments(madrasahId, homerooms);
 
+  invalidateQueryCache(madrasahId);
   return { success: true, message: "Guru berhasil dihapus dari sistem." };
 }
 
@@ -528,11 +602,12 @@ export function resetTeacherPassword(
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
-  const idx = all.findIndex(u => u.id === teacherId);
+  const idx = all.findIndex((u) => u.id === teacherId);
   if (idx < 0) return { success: false, message: "Guru tidak ditemukan!" };
 
   all[idx].password = "Lodoyo2026";
   setLocalData(keys.USERS, all);
+  invalidateQueryCache(madrasahId);
 
   if (isSupabaseConfigured && supabase) {
     supabase
@@ -554,13 +629,14 @@ export function resetAllTeachersPassword(
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
   let count = 0;
-  all.forEach(u => {
+  all.forEach((u) => {
     if (u.role !== "admin" && u.role !== "kamad") {
       u.password = "Lodoyo2026";
       count++;
     }
   });
   setLocalData(keys.USERS, all);
+  invalidateQueryCache(madrasahId);
   return { success: true, message: `Seluruh password (${count} guru) berhasil direset ke default "Lodoyo2026"!`, count };
 }
 
@@ -571,11 +647,12 @@ export function updateUserProfile(
 ): { success: boolean; message: string; user?: User } {
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
-  const idx = all.findIndex(u => u.id === userId);
+  const idx = all.findIndex((u) => u.id === userId);
   if (idx < 0) return { success: false, message: "Pengguna tidak ditemukan!" };
 
-  // Cek duplikasi Email
-  const cleanEmail = profile.email ? profile.email.trim().toLowerCase() : "";
+  // Cek duplikasi Email hanya bila email diberikan
+  const hasEmailField = profile.email !== undefined;
+  const cleanEmail = hasEmailField ? (profile.email || "").trim().toLowerCase() : undefined;
   if (cleanEmail) {
     const dupEmail = all.find(
       (u, i) => i !== idx && u.email && u.email.trim().toLowerCase() === cleanEmail
@@ -585,7 +662,7 @@ export function updateUserProfile(
     }
   }
 
-  // Cek duplikasi Nomor WhatsApp
+  // Cek duplikasi Nomor WhatsApp hanya bila no_wa diberikan
   const normWa = profile.no_wa ? normalizePhoneNumber(profile.no_wa) : "";
   if (normWa && normWa.length >= 9) {
     const dupWa = all.find(
@@ -596,12 +673,40 @@ export function updateUserProfile(
     }
   }
 
-  all[idx] = {
+  const nextUser: User = {
     ...all[idx],
     ...profile,
-    email: cleanEmail || profile.email,
+    ...(hasEmailField ? { email: cleanEmail } : {}),
   };
+
+  all[idx] = nextUser;
   setLocalData(keys.USERS, all);
+
+  // Sinkronkan nama di homerooms & assignments jika nama_user ikut diperbarui
+  if (profile.nama_user && profile.nama_user.trim()) {
+    const cleanName = profile.nama_user.trim();
+    const homerooms = getHomeroomAssignments(madrasahId);
+    let hChanged = false;
+    homerooms.forEach((h) => {
+      if (h.wali_guru_id === userId && h.wali_guru_nama !== cleanName) {
+        h.wali_guru_nama = cleanName;
+        hChanged = true;
+      }
+    });
+    if (hChanged) setLocalData(keys.HOMEROOMS, homerooms);
+
+    const assignments = getTeacherAssignments(madrasahId);
+    let aChanged = false;
+    assignments.forEach((a) => {
+      if (a.guru_id === userId && a.guru_nama !== cleanName) {
+        a.guru_nama = cleanName;
+        aChanged = true;
+      }
+    });
+    if (aChanged) setLocalData(keys.ASSIGNMENTS, assignments);
+  }
+
+  invalidateQueryCache(madrasahId);
 
   if (isSupabaseConfigured && supabase) {
     supabase
@@ -626,7 +731,9 @@ export function updateUserProfile(
       });
   }
 
-  return { success: true, message: "Identitas profil berhasil diperbarui!", user: all[idx] };
+  // Re-enrich dengan homerooms agar simpan profil tidak pernah mencabut peran Wali Kelas
+  const enriched = enrichUserWithHomeroom(madrasahId, all[idx]);
+  return { success: true, message: "Identitas profil berhasil diperbarui!", user: enriched };
 }
 
 export function changeUserPassword(
@@ -637,26 +744,27 @@ export function changeUserPassword(
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
-  const idx = all.findIndex(u => u.id === userId);
+  const idx = all.findIndex((u) => u.id === userId);
   if (idx < 0) return { success: false, message: "Pengguna tidak ditemukan!" };
 
   const currentPass = all[idx].password || "Lodoyo2026";
-  if (oldPass !== currentPass && oldPass !== "Lodoyo2026" && oldPass !== "123") {
+  if (oldPass.trim() !== currentPass) {
     return { success: false, message: "Kata sandi lama yang Anda masukkan salah!" };
   }
 
-  if (!newPass || newPass.trim().length < 4) {
+  const trimmedNew = (newPass || "").trim();
+  if (trimmedNew.length < 4) {
     return { success: false, message: "Kata sandi baru minimal 4 karakter!" };
   }
 
-  all[idx].password = newPass.trim();
+  all[idx].password = trimmedNew;
   setLocalData(keys.USERS, all);
 
   if (isSupabaseConfigured && supabase) {
     supabase
       .from("profiles")
       .update({
-        password: newPass.trim(),
+        password: trimmedNew,
         updated_at: new Date().toISOString(),
       })
       .eq("username", all[idx].username)
@@ -683,6 +791,7 @@ export function saveTeacherAssignments(
 ): void {
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.ASSIGNMENTS, assignments);
+  invalidateQueryCache(madrasahId);
 }
 
 export function addTeacherAssignment(
@@ -690,29 +799,33 @@ export function addTeacherAssignment(
   assignment: Omit<TeacherAssignment, "id" | "madrasah_id">
 ): { success: boolean; message: string } {
   const list = getTeacherAssignments(madrasahId);
-  // Cek duplikasi
+  const normKelas = normalizeKelas(assignment.kelas);
+  // Cek duplikasi (normalisasi kelas & kode mapel)
   const exist = list.find(
-    a => a.kode_mapel === assignment.kode_mapel && a.kelas === assignment.kelas
+    (a) =>
+      a.kode_mapel.toLowerCase() === assignment.kode_mapel.toLowerCase() &&
+      isSameKelas(a.kelas, normKelas)
   );
   if (exist) {
     return {
       success: false,
-      message: `Mata pelajaran ${assignment.nama_mapel} di kelas ${assignment.kelas} sudah diampu oleh ${exist.guru_nama}!`,
+      message: `Mata pelajaran ${assignment.nama_mapel} di kelas ${normKelas} sudah diampu oleh ${exist.guru_nama}!`,
     };
   }
 
   const newItem: TeacherAssignment = {
     ...assignment,
+    kelas: normKelas,
     id: `assign-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
     madrasah_id: madrasahId,
   };
   list.push(newItem);
   saveTeacherAssignments(madrasahId, list);
-  return { success: true, message: `Berhasil menugaskan ${assignment.guru_nama} untuk ${assignment.nama_mapel} di ${assignment.kelas}!` };
+  return { success: true, message: `Berhasil menugaskan ${assignment.guru_nama} untuk ${assignment.nama_mapel} di ${normKelas}!` };
 }
 
 export function deleteTeacherAssignment(madrasahId: MadrasahId, id: string): void {
-  const list = getTeacherAssignments(madrasahId).filter(a => a.id !== id);
+  const list = getTeacherAssignments(madrasahId).filter((a) => a.id !== id);
   saveTeacherAssignments(madrasahId, list);
 }
 
@@ -730,6 +843,7 @@ export function saveHomeroomAssignments(
 ): void {
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.HOMEROOMS, assignments);
+  invalidateQueryCache(madrasahId);
 }
 
 export function setHomeroomAssignment(
@@ -738,17 +852,19 @@ export function setHomeroomAssignment(
   waliGuruId: string,
   waliGuruNama: string
 ): { success: boolean; message: string } {
+  const normKelas = normalizeKelas(kelas);
   const list = getHomeroomAssignments(madrasahId);
-  const idx = list.findIndex(h => h.kelas === kelas);
+  const idx = list.findIndex((h) => isSameKelas(h.kelas, normKelas));
+  const prevWaliId = idx >= 0 ? list[idx].wali_guru_id : undefined;
 
   if (waliGuruId === "") {
     // Kosongkan wali kelas
     if (idx >= 0) list.splice(idx, 1);
   } else {
     const newItem: HomeroomAssignment = {
-      id: `wali-${kelas}`,
+      id: `wali-${normKelas}`,
       madrasah_id: madrasahId,
-      kelas,
+      kelas: normKelas,
       wali_guru_id: waliGuruId,
       wali_guru_nama: waliGuruNama,
     };
@@ -757,67 +873,256 @@ export function setHomeroomAssignment(
   }
 
   saveHomeroomAssignments(madrasahId, list);
-  return { success: true, message: `Wali kelas ${kelas} berhasil diperbarui!` };
+
+  // Sinkronkan users[].kelas_diampu agar konsisten antara HomeroomAssignment & tabel User
+  const keys = getStorageKeys(madrasahId);
+  const allUsers = getAllUsers(madrasahId);
+  let usersChanged = false;
+
+  if (prevWaliId && prevWaliId !== waliGuruId) {
+    const prevIdx = allUsers.findIndex((u) => u.id === prevWaliId);
+    if (prevIdx >= 0 && allUsers[prevIdx].role !== "admin" && allUsers[prevIdx].role !== "kamad") {
+      const otherHomeroom = list.find((h) => h.wali_guru_id === prevWaliId);
+      allUsers[prevIdx].kelas_diampu = otherHomeroom ? normalizeKelas(otherHomeroom.kelas) : "-";
+      usersChanged = true;
+    }
+  }
+
+  if (waliGuruId) {
+    const newIdx = allUsers.findIndex((u) => u.id === waliGuruId);
+    if (newIdx >= 0 && allUsers[newIdx].role !== "admin" && allUsers[newIdx].role !== "kamad") {
+      allUsers[newIdx].kelas_diampu = normKelas;
+      usersChanged = true;
+    }
+  }
+
+  if (usersChanged) {
+    setLocalData(keys.USERS, allUsers);
+  }
+
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Wali kelas ${normKelas} berhasil diperbarui!` };
+}
+
+export interface WaliKelasInfo {
+  user?: User;
+  assignment?: HomeroomAssignment;
+  nama: string;
+  nip: string;
+  ttd_url?: string;
+}
+
+export function getWaliKelasByKelas(
+  madrasahId: MadrasahId,
+  kelas: string
+): WaliKelasInfo | null {
+  const normKelas = normalizeKelas(kelas);
+  if (!normKelas) return null;
+
+  const homerooms = getHomeroomAssignments(madrasahId);
+  const allUsers = getAllUsers(madrasahId);
+  const assignment = homerooms.find((h) => isSameKelas(h.kelas, normKelas));
+
+  if (assignment) {
+    const user = allUsers.find((u) => u.id === assignment.wali_guru_id);
+    const gelarDepan = user?.gelar_depan ? `${user.gelar_depan.trim()} ` : "";
+    const gelarBelakang = user?.gelar_belakang ? `, ${user.gelar_belakang.trim()}` : "";
+    const baseName = user?.nama_user || assignment.wali_guru_nama;
+    const formattedName =
+      user && (user.gelar_depan || user.gelar_belakang) && !baseName.includes(user.gelar_belakang || "___")
+        ? `${gelarDepan}${baseName}${gelarBelakang}`.trim()
+        : baseName;
+
+    return {
+      user,
+      assignment,
+      nama: formattedName,
+      nip: user?.nip || "-",
+      ttd_url: user?.ttd_url,
+    };
+  }
+
+  const fallbackUser = allUsers.find(
+    (u) => u.role !== "admin" && u.role !== "kamad" && isSameKelas(u.kelas_diampu, normKelas)
+  );
+  if (fallbackUser) {
+    return {
+      user: fallbackUser,
+      nama: fallbackUser.nama_user,
+      nip: fallbackUser.nip || "-",
+      ttd_url: fallbackUser.ttd_url,
+    };
+  }
+
+  return null;
 }
 
 // =====================================================================
-// 5. BOBOT PENILAIAN GURU (SESUAI VIDEO 2 RDM)
+// 5. BOBOT PENILAIAN GURU (TERISOLASI PER PERIODE & MENDUKUNG BOBOT 0%)
 // =====================================================================
 export function getBobotNilai(
   madrasahId: MadrasahId,
   guruId: string,
   kodeMapel: string,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): BobotNilai {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const normKelas = normalizeKelas(kelas);
+
   const keys = getStorageKeys(madrasahId);
   const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
-  const found = allBobot.find(
-    b => b.kode_mapel === kodeMapel && b.kelas === kelas
+
+  // Prioritaskan kecocokan persis (periode + mapel + kelas)
+  let found = allBobot.find(
+    (b) =>
+      b.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+      isSameKelas(b.kelas, normKelas) &&
+      b.tahun_ajaran === targetTahun &&
+      b.semester === targetSem
   );
-  return (
-    found || {
-      id: `bobot-${kodeMapel}-${kelas}`,
-      madrasah_id: madrasahId,
-      guru_id: guruId,
-      kode_mapel: kodeMapel,
-      kelas: kelas,
-      bobot_formatif: 50,
-      bobot_sts: 25,
-      bobot_sas: 25,
-    }
-  );
+
+  // Fallback data legacy tanpa tahun_ajaran/semester HANYA untuk periode aktif
+  if (!found && targetTahun === active.tahun && targetSem === active.semester) {
+    found = allBobot.find(
+      (b) =>
+        b.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+        isSameKelas(b.kelas, normKelas) &&
+        !b.tahun_ajaran &&
+        !b.semester
+    );
+  }
+
+  if (found) {
+    return {
+      ...found,
+      kelas: normKelas,
+      tahun_ajaran: found.tahun_ajaran || targetTahun,
+      semester: found.semester || targetSem,
+    };
+  }
+
+  return {
+    id: `bobot-${kodeMapel}-${normKelas}-${targetTahun}-${targetSem}`,
+    madrasah_id: madrasahId,
+    guru_id: guruId,
+    kode_mapel: kodeMapel,
+    kelas: normKelas,
+    tahun_ajaran: targetTahun,
+    semester: targetSem,
+    bobot_formatif: 50,
+    bobot_sts: 25,
+    bobot_sas: 25,
+  };
 }
 
-export function saveBobotNilai(madrasahId: MadrasahId, bobot: BobotNilai): void {
+export function saveBobotNilai(
+  madrasahId: MadrasahId,
+  bobot: BobotNilai,
+  tahun?: string,
+  semester?: string
+): { success: boolean; message: string } {
+  const bF = Number(bobot.bobot_formatif);
+  const bSts = Number(bobot.bobot_sts);
+  const bSas = Number(bobot.bobot_sas);
+
+  if (
+    !Number.isFinite(bF) ||
+    !Number.isFinite(bSts) ||
+    !Number.isFinite(bSas) ||
+    bF < 0 ||
+    bSts < 0 ||
+    bSas < 0 ||
+    Math.round(bF + bSts + bSas) !== 100
+  ) {
+    return {
+      success: false,
+      message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100% dan tidak boleh negatif!",
+    };
+  }
+
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = bobot.tahun_ajaran || tahun || active.tahun;
+  const targetSem = bobot.semester || semester || active.semester;
+  const normKelas = normalizeKelas(bobot.kelas);
+
+  const normalizedBobot: BobotNilai = {
+    ...bobot,
+    id: `bobot-${bobot.kode_mapel}-${normKelas}-${targetTahun}-${targetSem}`,
+    madrasah_id: madrasahId,
+    kelas: normKelas,
+    tahun_ajaran: targetTahun,
+    semester: targetSem,
+    bobot_formatif: bF,
+    bobot_sts: bSts,
+    bobot_sas: bSas,
+  };
+
   const keys = getStorageKeys(madrasahId);
   const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
   const idx = allBobot.findIndex(
-    b => b.kode_mapel === bobot.kode_mapel && b.kelas === bobot.kelas
+    (b) =>
+      b.kode_mapel.toLowerCase() === normalizedBobot.kode_mapel.toLowerCase() &&
+      isSameKelas(b.kelas, normKelas) &&
+      (b.tahun_ajaran === targetTahun && b.semester === targetSem)
   );
-  if (idx >= 0) allBobot[idx] = bobot;
-  else allBobot.push(bobot);
+
+  if (idx >= 0) allBobot[idx] = normalizedBobot;
+  else allBobot.push(normalizedBobot);
+
   setLocalData(keys.BOBOT, allBobot);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Bobot penilaian berhasil disimpan!" };
 }
 
 // =====================================================================
-// 6. STATUS KIRIM NILAI KE WALI KELAS (SESUAI VIDEO 1 & 2 RDM)
+// 6. STATUS KIRIM NILAI KE WALI KELAS (TERISOLASI PER PERIODE)
 // =====================================================================
 export function getStatusKirimNilai(
   madrasahId: MadrasahId,
   kodeMapel: string,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): StatusKirimNilai {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const normKelas = normalizeKelas(kelas);
+
   const keys = getStorageKeys(madrasahId);
   const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
-  const found = allStatus.find(
-    s => s.kode_mapel === kodeMapel && s.kelas === kelas
+
+  let found = allStatus.find(
+    (s) =>
+      s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+      isSameKelas(s.kelas, normKelas) &&
+      s.tahun_ajaran === targetTahun &&
+      s.semester === targetSem
   );
+
+  // Fallback legacy tanpa periode HANYA bila periode yang diminta adalah periode aktif
+  if (!found && targetTahun === active.tahun && targetSem === active.semester) {
+    found = allStatus.find(
+      (s) =>
+        s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+        isSameKelas(s.kelas, normKelas) &&
+        !s.tahun_ajaran &&
+        !s.semester
+    );
+  }
+
   return (
     found || {
-      id: `status-${kodeMapel}-${kelas}`,
+      id: `status-${kodeMapel}-${normKelas}-${targetTahun}-${targetSem}`,
       madrasah_id: madrasahId,
       kode_mapel: kodeMapel,
-      kelas: kelas,
+      kelas: normKelas,
+      tahun_ajaran: targetTahun,
+      semester: targetSem,
       is_sent: false,
     }
   );
@@ -827,19 +1132,32 @@ export function kirimNilaiKeWali(
   madrasahId: MadrasahId,
   kodeMapel: string,
   kelas: string,
-  guruNama: string
+  guruNama: string,
+  tahun?: string,
+  semester?: string
 ): { success: boolean; message: string } {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const normKelas = normalizeKelas(kelas);
+
   const keys = getStorageKeys(madrasahId);
   const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
   const idx = allStatus.findIndex(
-    s => s.kode_mapel === kodeMapel && s.kelas === kelas
+    (s) =>
+      s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+      isSameKelas(s.kelas, normKelas) &&
+      s.tahun_ajaran === targetTahun &&
+      s.semester === targetSem
   );
 
   const payload: StatusKirimNilai = {
-    id: `status-${kodeMapel}-${kelas}`,
+    id: `status-${kodeMapel}-${normKelas}-${targetTahun}-${targetSem}`,
     madrasah_id: madrasahId,
     kode_mapel: kodeMapel,
-    kelas: kelas,
+    kelas: normKelas,
+    tahun_ajaran: targetTahun,
+    semester: targetSem,
     is_sent: true,
     tanggal_kirim: new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }),
     guru_pengampu: guruNama,
@@ -849,39 +1167,88 @@ export function kirimNilaiKeWali(
   else allStatus.push(payload);
 
   setLocalData(keys.STATUS_KIRIM, allStatus);
-  return { success: true, message: `Nilai ${kodeMapel} kelas ${kelas} berhasil DIKIRIM ke Wali Kelas!` };
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Nilai ${kodeMapel} kelas ${normKelas} berhasil DIKIRIM ke Wali Kelas!` };
 }
 
 export function batalKirimNilai(
   madrasahId: MadrasahId,
   kodeMapel: string,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): { success: boolean; message: string } {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const normKelas = normalizeKelas(kelas);
+
   const keys = getStorageKeys(madrasahId);
   const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
-  const idx = allStatus.findIndex(
-    s => s.kode_mapel === kodeMapel && s.kelas === kelas
+  let idx = allStatus.findIndex(
+    (s) =>
+      s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+      isSameKelas(s.kelas, normKelas) &&
+      s.tahun_ajaran === targetTahun &&
+      s.semester === targetSem
   );
+
+  if (idx < 0 && targetTahun === active.tahun && targetSem === active.semester) {
+    idx = allStatus.findIndex(
+      (s) =>
+        s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
+        isSameKelas(s.kelas, normKelas) &&
+        !s.tahun_ajaran &&
+        !s.semester
+    );
+  }
+
   if (idx >= 0) {
     allStatus[idx].is_sent = false;
     allStatus[idx].tanggal_kirim = undefined;
+    allStatus[idx].tahun_ajaran = targetTahun;
+    allStatus[idx].semester = targetSem;
     setLocalData(keys.STATUS_KIRIM, allStatus);
   }
-  return { success: true, message: `Pengiriman nilai ${kodeMapel} kelas ${kelas} berhasil DIBATALKAN untuk diedit kembali.` };
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Pengiriman nilai ${kodeMapel} kelas ${normKelas} berhasil DIBATALKAN untuk diedit kembali.` };
 }
 
 export function getRekapKirimNilaiKelas(
   madrasahId: MadrasahId,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): { mapel: Mapel; guru_nama: string; is_sent: boolean; tanggal_kirim?: string }[] {
-  const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-  const assignments = getTeacherAssignments(madrasahId).filter(a => a.kelas === kelas);
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const normKelas = normalizeKelas(kelas);
+
+  const mapelList = getMapelList(madrasahId);
+  const assignments = getTeacherAssignments(madrasahId).filter((a) => isSameKelas(a.kelas, normKelas));
   const keys = getStorageKeys(madrasahId);
   const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
 
-  return defMapel.map(m => {
-    const assign = assignments.find(a => a.kode_mapel === m.kode_mapel);
-    const stat = allStatus.find(s => s.kode_mapel === m.kode_mapel && s.kelas === kelas);
+  return mapelList.map((m) => {
+    const assign = assignments.find((a) => a.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase());
+    let stat = allStatus.find(
+      (s) =>
+        s.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase() &&
+        isSameKelas(s.kelas, normKelas) &&
+        s.tahun_ajaran === targetTahun &&
+        s.semester === targetSem
+    );
+    if (!stat && targetTahun === active.tahun && targetSem === active.semester) {
+      stat = allStatus.find(
+        (s) =>
+          s.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase() &&
+          isSameKelas(s.kelas, normKelas) &&
+          !s.tahun_ajaran &&
+          !s.semester
+      );
+    }
+
     return {
       mapel: m,
       guru_nama: stat?.guru_pengampu || (assign ? assign.guru_nama : "Menunggu Pengisian"),
@@ -892,25 +1259,14 @@ export function getRekapKirimNilaiKelas(
 }
 
 // =====================================================================
-// 7. DROPDOWNS & SISWA (ROMBEL SORTING & PENCARIAN)
+// 7. DROPDOWNS, MAPEL, EKSKUL & SISWA (CRUD + ROMBEL SORTING)
 // =====================================================================
 export function compareRombel(a: string, b: string): number {
   const parseRombel = (name: string) => {
-    const clean = (name || "").trim().toUpperCase();
+    const clean = normalizeKelas(name);
+    const grade = getTingkatFromKelas(clean) ?? 99;
     const match = clean.match(/^(XII|XI|X|VIII|VII|IX|12|11|10|9|8|7)[.\s\-_]*(.*)$/i);
-    if (!match) return { grade: 99, suffix: clean };
-
-    const gradeMap: Record<string, number> = {
-      "VII": 7, "7": 7,
-      "VIII": 8, "8": 8,
-      "IX": 9, "9": 9,
-      "X": 10, "10": 10,
-      "XI": 11, "11": 11,
-      "XII": 12, "12": 12,
-    };
-
-    const grade = gradeMap[match[1]] ?? 99;
-    const suffix = match[2] || "";
+    const suffix = match ? match[2] || "" : clean;
     return { grade, suffix };
   };
 
@@ -920,31 +1276,149 @@ export function compareRombel(a: string, b: string): number {
   if (pa.grade !== pb.grade) {
     return pa.grade - pb.grade;
   }
-  return pa.suffix.localeCompare(pb.suffix, undefined, { numeric: true, sensitivity: 'base' });
+  return pa.suffix.localeCompare(pb.suffix, undefined, { numeric: true, sensitivity: "base" });
 }
 
 export function sortRombelList(classes: string[]): string[] {
   return [...classes].sort(compareRombel);
 }
 
-export function getDropdownOptions(madrasahId: MadrasahId) {
+export function getMapelList(madrasahId: MadrasahId): Mapel[] {
   const keys = getStorageKeys(madrasahId);
-  const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
   const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
+  const list = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
+  return [...list].sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999));
+}
+
+export function addMapel(
+  madrasahId: MadrasahId,
+  mapel: Omit<Mapel, "id" | "madrasah_id">
+): { success: boolean; message: string; mapel?: Mapel } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getMapelList(madrasahId);
+  const cleanKode = mapel.kode_mapel.trim().toUpperCase();
+  if (!cleanKode || !mapel.nama_mapel.trim()) {
+    return { success: false, message: "Kode dan nama mata pelajaran wajib diisi!" };
+  }
+  if (list.some((m) => m.kode_mapel.toLowerCase() === cleanKode.toLowerCase())) {
+    return { success: false, message: `Kode mapel "${cleanKode}" sudah terdaftar!` };
+  }
+  const newItem: Mapel = {
+    ...mapel,
+    id: `${madrasahId}-m-${Date.now()}`,
+    madrasah_id: madrasahId,
+    kode_mapel: cleanKode,
+    nama_mapel: mapel.nama_mapel.trim(),
+    kkm: Number(mapel.kkm) || 75,
+    urutan: mapel.urutan ?? list.length + 1,
+  };
+  list.push(newItem);
+  setLocalData(keys.MAPEL, list);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Mata pelajaran ${newItem.nama_mapel} berhasil ditambahkan!`, mapel: newItem };
+}
+
+export function updateMapel(
+  madrasahId: MadrasahId,
+  mapel: Mapel
+): { success: boolean; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getMapelList(madrasahId);
+  const idx = list.findIndex((m) => m.id === mapel.id);
+  if (idx < 0) return { success: false, message: "Mata pelajaran tidak ditemukan!" };
+
+  const cleanKode = mapel.kode_mapel.trim().toUpperCase();
+  const dup = list.find((m, i) => i !== idx && m.kode_mapel.toLowerCase() === cleanKode.toLowerCase());
+  if (dup) {
+    return { success: false, message: `Kode mapel "${cleanKode}" sudah digunakan oleh ${dup.nama_mapel}!` };
+  }
+
+  list[idx] = {
+    ...list[idx],
+    ...mapel,
+    kode_mapel: cleanKode,
+    nama_mapel: mapel.nama_mapel.trim(),
+    kkm: Number(mapel.kkm) || 75,
+  };
+  setLocalData(keys.MAPEL, list);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Mata pelajaran ${list[idx].nama_mapel} berhasil diperbarui!` };
+}
+
+export function deleteMapel(
+  madrasahId: MadrasahId,
+  mapelId: string
+): { success: boolean; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getMapelList(madrasahId);
+  const next = list.filter((m) => m.id !== mapelId);
+  if (next.length === list.length) {
+    return { success: false, message: "Mata pelajaran tidak ditemukan!" };
+  }
+  setLocalData(keys.MAPEL, next);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Mata pelajaran berhasil dihapus." };
+}
+
+export function getEkskulList(madrasahId: MadrasahId): Ekskul[] {
+  const keys = getStorageKeys(madrasahId);
   const defEkskul = madrasahId === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
+  return getLocalData<Ekskul[]>(keys.EKSKUL, defEkskul);
+}
+
+export function addEkskul(
+  madrasahId: MadrasahId,
+  ekskul: Omit<Ekskul, "id" | "madrasah_id">
+): { success: boolean; message: string; ekskul?: Ekskul } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getEkskulList(madrasahId);
+  const cleanName = ekskul.nama_ekskul.trim();
+  if (!cleanName) {
+    return { success: false, message: "Nama ekstrakurikuler wajib diisi!" };
+  }
+  if (list.some((e) => e.nama_ekskul.trim().toLowerCase() === cleanName.toLowerCase())) {
+    return { success: false, message: `Ekstrakurikuler "${cleanName}" sudah terdaftar!` };
+  }
+  const newItem: Ekskul = {
+    id: `${madrasahId}-e-${Date.now()}`,
+    madrasah_id: madrasahId,
+    nama_ekskul: cleanName,
+    pembina: ekskul.pembina?.trim() || undefined,
+  };
+  list.push(newItem);
+  setLocalData(keys.EKSKUL, list);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Ekstrakurikuler ${cleanName} berhasil ditambahkan!`, ekskul: newItem };
+}
+
+export function deleteEkskul(
+  madrasahId: MadrasahId,
+  ekskulId: string
+): { success: boolean; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getEkskulList(madrasahId);
+  const next = list.filter((e) => e.id !== ekskulId);
+  if (next.length === list.length) {
+    return { success: false, message: "Ekstrakurikuler tidak ditemukan!" };
+  }
+  setLocalData(keys.EKSKUL, next);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Ekstrakurikuler berhasil dihapus." };
+}
+
+export function getDropdownOptions(madrasahId: MadrasahId) {
   const defClasses = madrasahId === "mts" ? SEED_CLASSES_MTS : SEED_CLASSES_MA;
+  const siswa = getAllSiswa(madrasahId);
+  const mapel = getMapelList(madrasahId);
+  const ekskul = getEkskulList(madrasahId);
 
-  const siswa = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
-  const mapel = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
-  const ekskul = getLocalData<Ekskul[]>(keys.EKSKUL, defEkskul);
-
-  const rawList = Array.from(new Set(siswa.map(s => s.kelas.trim().toUpperCase())));
+  const rawList = Array.from(new Set(siswa.map((s) => normalizeKelas(s.kelas))));
   const kelasList = sortRombelList(rawList.length > 0 ? rawList : defClasses);
 
   return {
     kelas: kelasList,
-    mapel: mapel.map(m => ({ kode: m.kode_mapel, nama: m.nama_mapel, kelompok: m.kelompok, kkm: m.kkm })),
-    ekskul: ekskul.map(e => e.nama_ekskul),
+    mapel: mapel.map((m) => ({ kode: m.kode_mapel, nama: m.nama_mapel, kelompok: m.kelompok, kkm: m.kkm })),
+    ekskul: ekskul.map((e) => e.nama_ekskul),
   };
 }
 
@@ -954,12 +1428,82 @@ export function getAllSiswa(madrasahId: MadrasahId): Siswa[] {
   return getLocalData<Siswa[]>(keys.SISWA, defSiswa);
 }
 
+export function addSiswa(
+  madrasahId: MadrasahId,
+  siswa: Omit<Siswa, "id" | "madrasah_id">
+): { success: boolean; message: string; siswa?: Siswa } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getAllSiswa(madrasahId);
+  const cleanNis = siswa.nis.trim();
+  if (!cleanNis || !siswa.nama_siswa.trim() || !siswa.kelas.trim()) {
+    return { success: false, message: "NIS, Nama Siswa, dan Kelas wajib diisi!" };
+  }
+  if (list.some((s) => s.nis.trim() === cleanNis)) {
+    return { success: false, message: `NIS "${cleanNis}" sudah terdaftar!` };
+  }
+  const newSiswa: Siswa = {
+    ...siswa,
+    id: `${madrasahId}-s-${cleanNis}-${Date.now()}`,
+    madrasah_id: madrasahId,
+    nis: cleanNis,
+    nisn: (siswa.nisn || "").trim(),
+    nama_siswa: siswa.nama_siswa.trim().toUpperCase(),
+    kelas: normalizeKelas(siswa.kelas),
+    jenis_kelamin: siswa.jenis_kelamin || "L",
+  };
+  list.push(newSiswa);
+  setLocalData(keys.SISWA, list);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Siswa ${newSiswa.nama_siswa} berhasil ditambahkan!`, siswa: newSiswa };
+}
+
+export function updateSiswa(
+  madrasahId: MadrasahId,
+  siswa: Siswa
+): { success: boolean; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getAllSiswa(madrasahId);
+  const idx = list.findIndex((s) => s.id === siswa.id);
+  if (idx < 0) return { success: false, message: "Siswa tidak ditemukan!" };
+
+  const cleanNis = siswa.nis.trim();
+  if (list.some((s, i) => i !== idx && s.nis.trim() === cleanNis)) {
+    return { success: false, message: `NIS "${cleanNis}" sudah digunakan oleh siswa lain!` };
+  }
+
+  list[idx] = {
+    ...list[idx],
+    ...siswa,
+    nis: cleanNis,
+    nama_siswa: siswa.nama_siswa.trim(),
+    kelas: normalizeKelas(siswa.kelas),
+  };
+  setLocalData(keys.SISWA, list);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Data siswa ${list[idx].nama_siswa} berhasil diperbarui!` };
+}
+
+export function deleteSiswa(
+  madrasahId: MadrasahId,
+  siswaId: string
+): { success: boolean; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getAllSiswa(madrasahId);
+  const next = list.filter((s) => s.id !== siswaId);
+  if (next.length === list.length) {
+    return { success: false, message: "Siswa tidak ditemukan!" };
+  }
+  setLocalData(keys.SISWA, next);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Data siswa berhasil dihapus." };
+}
+
 export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const list = getAllSiswa(madrasahId);
   return list.filter(
-    s =>
+    (s) =>
       s.nama_siswa.toLowerCase().includes(q) ||
       s.nis.toLowerCase().includes(q) ||
       (s.nisn && s.nisn.toLowerCase().includes(q)) ||
@@ -968,11 +1512,8 @@ export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {
 }
 
 export function getSiswaByKelas(madrasahId: MadrasahId, kelas: string): Siswa[] {
-  const target = kelas.trim().toUpperCase();
-  const keys = getStorageKeys(madrasahId);
-  const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  const siswa = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
-  return siswa.filter(s => s.kelas.trim().toUpperCase() === target);
+  const siswa = getAllSiswa(madrasahId);
+  return siswa.filter((s) => isSameKelas(s.kelas, kelas));
 }
 
 // =====================================================================
@@ -986,27 +1527,39 @@ export function getNilaiByKelasMapel(
   kodeMapel: string
 ): NilaiMapelItem[] {
   const siswaList = getSiswaByKelas(madrasahId, kelas);
+  const siswaNisSet = new Set(siswaList.map((s) => s.nis));
   const keys = getStorageKeys(madrasahId);
   const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+  const kodeLower = kodeMapel.toLowerCase();
+  const isLangDev = isLanguageDevMapel(kodeMapel);
 
-  const existingClassMapel = allNilai.find(
-    n => n.tahun_ajaran === tahun && n.semester === semester && n.kode_mapel.toLowerCase() === kodeMapel.toLowerCase()
-  );
+  // Indeks O(N) hanya untuk periode, mapel, dan siswa DI KELAS YANG SAMA
+  const nilaiByNis = new Map<string, NilaiMapelItem>();
+  let existingClassMapel: NilaiMapelItem | undefined;
 
-  return siswaList.map(siswa => {
-    const rec = allNilai.find(
-      n =>
-        n.tahun_ajaran === tahun &&
-        n.semester === semester &&
-        n.nis === siswa.nis &&
-        n.kode_mapel.toLowerCase() === kodeMapel.toLowerCase()
-    );
+  for (const n of allNilai) {
+    if (
+      n.tahun_ajaran === tahun &&
+      n.semester === semester &&
+      n.kode_mapel.toLowerCase() === kodeLower &&
+      siswaNisSet.has(n.nis)
+    ) {
+      nilaiByNis.set(n.nis, n);
+      if (!existingClassMapel && (n.materi_1 || n.materi_2 || n.materi_3 || n.materi_4)) {
+        existingClassMapel = n;
+      }
+    }
+  }
+
+  return siswaList.map((siswa) => {
+    const rec = nilaiByNis.get(siswa.nis);
 
     return {
       madrasah_id: madrasahId,
       tahun_ajaran: tahun,
       semester: semester,
       nis: siswa.nis,
+      nisn: siswa.nisn || rec?.nisn || "",
       nama_siswa: siswa.nama_siswa,
       kode_mapel: kodeMapel,
       materi_1: rec?.materi_1 ?? existingClassMapel?.materi_1 ?? "",
@@ -1020,8 +1573,10 @@ export function getNilaiByKelasMapel(
       nilai_uts: Number(rec?.nilai_uts) || 0,
       nilai_uas: Number(rec?.nilai_uas) || 0,
       nilai_akhir: Number(rec?.nilai_akhir) || 0,
-      predikat: rec?.predikat ?? "C",
+      is_manual_na: rec?.is_manual_na,
+      predikat: rec?.predikat,
       catatan_mapel: rec?.catatan_mapel || "",
+      sub_skills: isLangDev ? rec?.sub_skills : undefined,
     };
   });
 }
@@ -1036,31 +1591,19 @@ export function simpanNilaiBatch(
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
-    let allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+    const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+    const kodeLower = kodeMapel.toLowerCase();
+    const isLangDev = isLanguageDevMapel(kodeMapel);
 
-    const wFormatif = (bobot?.bobot_formatif || 50) / 100;
-    const wSts = (bobot?.bobot_sts || 25) / 100;
-    const wSas = (bobot?.bobot_sas || 25) / 100;
+    // Indeks O(N) untuk upsert cepat pada 1.280+ siswa
+    const indexByKey = new Map<string, number>();
+    for (let i = 0; i < allNilai.length; i++) {
+      const n = allNilai[i];
+      indexByKey.set(`${n.tahun_ajaran}::${n.semester}::${n.nis}::${n.kode_mapel.toLowerCase()}`, i);
+    }
 
-    dataNilai.forEach(item => {
-      const h1 = Number(item.nilai_harian_1) || 0;
-      const h2 = Number(item.nilai_harian_2) || 0;
-      const h3 = Number(item.nilai_harian_3) || 0;
-      const h4 = Number(item.nilai_harian_4) || 0;
-
-      let count = 0;
-      let tot = 0;
-      if (item.materi_1 || h1 > 0) { tot += h1; count++; }
-      if (item.materi_2 || h2 > 0) { tot += h2; count++; }
-      if (item.materi_3 || h3 > 0) { tot += h3; count++; }
-      if (item.materi_4 || h4 > 0) { tot += h4; count++; }
-
-      const avg = count > 0 ? tot / count : (h1 + h2 + h3 + h4) / 4;
-      const uts = Number(item.nilai_uts) || 0;
-      const uas = Number(item.nilai_uas) || 0;
-
-      const na = Math.round((avg * wFormatif) + (uts * wSts) + (uas * wSas));
-      const predikat: "A" | "B" | "C" | "D" = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
+    for (const item of dataNilai) {
+      const calc = calculateNilaiMapel(item, bobot);
 
       const enriched: NilaiMapelItem = {
         ...item,
@@ -1068,21 +1611,27 @@ export function simpanNilaiBatch(
         tahun_ajaran: tahun,
         semester: semester,
         kode_mapel: kodeMapel,
-        nilai_akhir: na,
-        predikat: predikat,
+        nilai_harian_1: Number(item.nilai_harian_1) || 0,
+        nilai_harian_2: Number(item.nilai_harian_2) || 0,
+        nilai_harian_3: Number(item.nilai_harian_3) || 0,
+        nilai_harian_4: Number(item.nilai_harian_4) || 0,
+        nilai_uts: Number(item.nilai_uts) || 0,
+        nilai_uas: Number(item.nilai_uas) || 0,
+        nilai_akhir: calc.nilaiAkhir,
+        is_manual_na: calc.isManualNa,
+        predikat: calc.predikat,
+        sub_skills: isLangDev ? item.sub_skills : undefined,
       };
 
-      const idx = allNilai.findIndex(
-        n =>
-          n.tahun_ajaran === tahun &&
-          n.semester === semester &&
-          n.nis === item.nis &&
-          n.kode_mapel.toLowerCase() === kodeMapel.toLowerCase()
-      );
-
-      if (idx >= 0) allNilai[idx] = enriched;
-      else allNilai.push(enriched);
-    });
+      const lookupKey = `${tahun}::${semester}::${item.nis}::${kodeLower}`;
+      const idx = indexByKey.get(lookupKey);
+      if (idx !== undefined) {
+        allNilai[idx] = enriched;
+      } else {
+        indexByKey.set(lookupKey, allNilai.length);
+        allNilai.push(enriched);
+      }
+    }
 
     setLocalData(keys.NILAI, allNilai);
     invalidateQueryCache(madrasahId);
@@ -1105,15 +1654,17 @@ export function getNilaiEkskulByKelas(
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const keys = getStorageKeys(madrasahId);
   const allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+  const eksLower = namaEkskul.toLowerCase();
 
-  return siswaList.map(siswa => {
-    const rec = allEkskul.find(
-      e =>
-        e.tahun_ajaran === tahun &&
-        e.semester === semester &&
-        e.nis === siswa.nis &&
-        e.nama_ekskul.toLowerCase() === namaEkskul.toLowerCase()
-    );
+  const byNis = new Map<string, NilaiEkskulItem>();
+  for (const e of allEkskul) {
+    if (e.tahun_ajaran === tahun && e.semester === semester && e.nama_ekskul.toLowerCase() === eksLower) {
+      byNis.set(e.nis, e);
+    }
+  }
+
+  return siswaList.map((siswa) => {
+    const rec = byNis.get(siswa.nis);
 
     return {
       madrasah_id: madrasahId,
@@ -1134,19 +1685,46 @@ export function simpanNilaiEkskulBatch(
   tahun: string,
   semester: string,
   namaEkskul: string,
-  dataNilai: NilaiEkskulItem[]
+  dataNilai: NilaiEkskulItem[],
+  kelas?: string
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
     let allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+    const eksLower = namaEkskul.toLowerCase();
 
-    dataNilai.forEach(item => {
+    const checkedItems = dataNilai.filter((item) => item.checked !== false);
+    const checkedNisSet = new Set(checkedItems.map((item) => item.nis));
+    const explicitUncheckedNisSet = new Set(
+      dataNilai.filter((item) => item.checked === false).map((item) => item.nis)
+    );
+
+    // Jika parameter kelas diberikan, hapus semua siswa di kelas tsb yang tidak tercentang
+    const classNisSet = kelas
+      ? new Set(getSiswaByKelas(madrasahId, kelas).map((s) => s.nis))
+      : null;
+
+    allEkskul = allEkskul.filter((e) => {
+      if (e.tahun_ajaran !== tahun || e.semester !== semester || e.nama_ekskul.toLowerCase() !== eksLower) {
+        return true;
+      }
+      if (explicitUncheckedNisSet.has(e.nis)) {
+        return false;
+      }
+      if (classNisSet && classNisSet.has(e.nis) && !checkedNisSet.has(e.nis)) {
+        return false;
+      }
+      return true;
+    });
+
+    // Upsert hanya siswa yang tercentang
+    for (const item of checkedItems) {
       const idx = allEkskul.findIndex(
-        e =>
+        (e) =>
           e.tahun_ajaran === tahun &&
           e.semester === semester &&
           e.nis === item.nis &&
-          e.nama_ekskul.toLowerCase() === namaEkskul.toLowerCase()
+          e.nama_ekskul.toLowerCase() === eksLower
       );
 
       const payload: NilaiEkskulItem = {
@@ -1158,15 +1736,20 @@ export function simpanNilaiEkskulBatch(
         nama_ekskul: namaEkskul,
         predikat: item.predikat || "Baik",
         keterangan: item.keterangan || "",
+        checked: true,
       };
 
       if (idx >= 0) allEkskul[idx] = payload;
       else allEkskul.push(payload);
-    });
+    }
 
     setLocalData(keys.NILAI_EKSKUL, allEkskul);
     invalidateQueryCache(madrasahId);
-    return { success: true, message: `Nilai ekskul ${dataNilai.length} siswa berhasil disimpan!` };
+    const msg =
+      checkedItems.length > 0
+        ? `Nilai ekskul ${namaEkskul} untuk ${checkedItems.length} siswa peserta berhasil disimpan!`
+        : `Daftar peserta ekskul ${namaEkskul} berhasil diperbarui (0 peserta).`;
+    return { success: true, message: msg };
   } catch (err: any) {
     return { success: false, message: "Gagal: " + err.toString() };
   }
@@ -1185,19 +1768,24 @@ export function getRaporWaliByKelas(
   const keys = getStorageKeys(madrasahId);
   const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
 
-  return siswaList.map(siswa => {
-    const rec = allWali.find(
-      w => w.tahun_ajaran === tahun && w.semester === semester && w.nis === siswa.nis
-    );
+  const byNis = new Map<string, RaporWaliItem>();
+  for (const w of allWali) {
+    if (w.tahun_ajaran === tahun && w.semester === semester) {
+      byNis.set(w.nis, w);
+    }
+  }
+
+  return siswaList.map((siswa) => {
+    const rec = byNis.get(siswa.nis);
     return {
       madrasah_id: madrasahId,
       tahun_ajaran: tahun,
       semester: semester,
       nis: siswa.nis,
       nama_siswa: siswa.nama_siswa,
-      sakit: Number(rec?.sakit) || 0,
-      izin: Number(rec?.izin) || 0,
-      tanpa_keterangan: Number(rec?.tanpa_keterangan) || 0,
+      sakit: Math.max(0, Number(rec?.sakit) || 0),
+      izin: Math.max(0, Number(rec?.izin) || 0),
+      tanpa_keterangan: Math.max(0, Number(rec?.tanpa_keterangan) || 0),
       catatan_wali: rec?.catatan_wali || "",
       keputusan: rec?.keputusan || "-",
     };
@@ -1212,29 +1800,36 @@ export function simpanRaporWaliBatch(
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
-    let allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+    const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
 
-    dataWali.forEach(item => {
-      const idx = allWali.findIndex(
-        w => w.tahun_ajaran === tahun && w.semester === semester && w.nis === item.nis
-      );
+    const indexByKey = new Map<string, number>();
+    for (let i = 0; i < allWali.length; i++) {
+      const w = allWali[i];
+      indexByKey.set(`${w.tahun_ajaran}::${w.semester}::${w.nis}`, i);
+    }
 
+    for (const item of dataWali) {
       const payload: RaporWaliItem = {
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester: semester,
         nis: item.nis,
         nama_siswa: item.nama_siswa,
-        sakit: Number(item.sakit) || 0,
-        izin: Number(item.izin) || 0,
-        tanpa_keterangan: Number(item.tanpa_keterangan) || 0,
+        sakit: Math.max(0, Number(item.sakit) || 0),
+        izin: Math.max(0, Number(item.izin) || 0),
+        tanpa_keterangan: Math.max(0, Number(item.tanpa_keterangan) || 0),
         catatan_wali: item.catatan_wali || "",
         keputusan: item.keputusan || "-",
       };
 
-      if (idx >= 0) allWali[idx] = payload;
-      else allWali.push(payload);
-    });
+      const key = `${tahun}::${semester}::${item.nis}`;
+      const idx = indexByKey.get(key);
+      if (idx !== undefined) allWali[idx] = payload;
+      else {
+        indexByKey.set(key, allWali.length);
+        allWali.push(payload);
+      }
+    }
 
     setLocalData(keys.RAPOR_WALI, allWali);
     invalidateQueryCache(madrasahId);
@@ -1245,22 +1840,35 @@ export function simpanRaporWaliBatch(
 }
 
 // =====================================================================
-// 11. KOKURIKULER P5RA & KBC (KURIKULUM BERBASIS CINTA KMA 1503/2025)
+// 11. KOKURIKULER P5RA & KBC (TERISOLASI PER PERIODE)
 // =====================================================================
 export function getNilaiP5RA(
   madrasahId: MadrasahId,
-  kelas: string
+  kelas: string,
+  tahun?: string,
+  semester?: string
 ): NilaiP5RAItem[] {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const keys = getStorageKeys(madrasahId);
   const allP5 = getLocalData<NilaiP5RAItem[]>(keys.P5RA, []);
 
-  return siswaList.map(siswa => {
-    const rec = allP5.find(p => p.nis === siswa.nis);
+  const byNis = new Map<string, NilaiP5RAItem>();
+  for (const p of allP5) {
+    if (p.tahun_ajaran === targetTahun && p.semester === targetSem) {
+      byNis.set(p.nis, p);
+    }
+  }
+
+  return siswaList.map((siswa) => {
+    const rec = byNis.get(siswa.nis);
     return {
       madrasah_id: madrasahId,
-      tahun_ajaran: "2025/2026",
-      semester: "1",
+      tahun_ajaran: targetTahun,
+      semester: targetSem,
       nis: siswa.nis,
       nama_siswa: siswa.nama_siswa,
       tema: rec?.tema || "Kearifan Lokal & Moderasi Beragama",
@@ -1273,23 +1881,45 @@ export function getNilaiP5RA(
 
 export function saveNilaiP5RABatch(
   madrasahId: MadrasahId,
-  data: NilaiP5RAItem[]
+  data: NilaiP5RAItem[],
+  tahun?: string,
+  semester?: string
 ): { success: boolean; message: string } {
+  const active = getActivePeriod(madrasahId);
   const keys = getStorageKeys(madrasahId);
-  let allP5 = getLocalData<NilaiP5RAItem[]>(keys.P5RA, []);
+  const allP5 = getLocalData<NilaiP5RAItem[]>(keys.P5RA, []);
 
-  data.forEach(item => {
-    const idx = allP5.findIndex(p => p.nis === item.nis);
-    if (idx >= 0) allP5[idx] = item;
-    else allP5.push(item);
-  });
+  const indexByKey = new Map<string, number>();
+  for (let i = 0; i < allP5.length; i++) {
+    const p = allP5[i];
+    indexByKey.set(`${p.tahun_ajaran}::${p.semester}::${p.nis}`, i);
+  }
+
+  for (const item of data) {
+    const t = tahun || item.tahun_ajaran || active.tahun;
+    const s = semester || item.semester || active.semester;
+    const payload: NilaiP5RAItem = {
+      ...item,
+      madrasah_id: madrasahId,
+      tahun_ajaran: t,
+      semester: s,
+    };
+    const key = `${t}::${s}::${item.nis}`;
+    const idx = indexByKey.get(key);
+    if (idx !== undefined) allP5[idx] = payload;
+    else {
+      indexByKey.set(key, allP5.length);
+      allP5.push(payload);
+    }
+  }
 
   setLocalData(keys.P5RA, allP5);
+  invalidateQueryCache(madrasahId);
   return { success: true, message: `Penilaian Kokurikuler P5RA (KBC) ${data.length} siswa tersimpan!` };
 }
 
 // =====================================================================
-// 12. LEGGER KELAS (RANKING & RATA-RATA KELAS OTOMATIS)
+// 12. LEGGER KELAS (RANKING KOMPETISI STANDAR & LOOKUP MAP O(N))
 // =====================================================================
 export function getLeggerDataByKelas(
   madrasahId: MadrasahId,
@@ -1297,47 +1927,80 @@ export function getLeggerDataByKelas(
   semester: string,
   kelas: string
 ): LeggerResponse {
-  const cacheKey = `legger:${madrasahId}:${kelas}:${tahun}:${semester}`;
+  const normKelas = normalizeKelas(kelas);
+  const cacheKey = `legger:${madrasahId}:${normalizeKelasKey(normKelas)}:${tahun}:${semester}`;
+
   return getCachedQuery(cacheKey, () => {
-    const siswaList = getSiswaByKelas(madrasahId, kelas);
+    const siswaList = getSiswaByKelas(madrasahId, normKelas);
     if (!siswaList.length) {
       return { success: false, message: "Data siswa di kelas ini tidak ditemukan.", mapel: [], siswa: [] };
     }
 
     const keys = getStorageKeys(madrasahId);
-    const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-    const mapelList = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
+    const mapelList = getMapelList(madrasahId);
     const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
     const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
     const allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
 
+    const siswaNisSet = new Set(siswaList.map((s) => s.nis));
+
+    // Indeks O(N) untuk nilai, wali, ekskul, dan KKTP efektif per mapel
+    const nilaiMap = new Map<string, NilaiMapelItem>();
+    for (const n of allNilai) {
+      if (n.tahun_ajaran === tahun && n.semester === semester && siswaNisSet.has(n.nis)) {
+        nilaiMap.set(`${n.nis}::${n.kode_mapel.toLowerCase()}`, n);
+      }
+    }
+
+    const waliMap = new Map<string, RaporWaliItem>();
+    for (const w of allWali) {
+      if (w.tahun_ajaran === tahun && w.semester === semester && siswaNisSet.has(w.nis)) {
+        waliMap.set(w.nis, w);
+      }
+    }
+
+    const ekskulByNis = new Map<string, { nama: string; nilai: string; materi: string }[]>();
+    for (const e of allEkskul) {
+      if (
+        e.tahun_ajaran === tahun &&
+        e.semester === semester &&
+        siswaNisSet.has(e.nis) &&
+        e.nama_ekskul &&
+        e.predikat &&
+        e.checked !== false
+      ) {
+        const arr = ekskulByNis.get(e.nis) || [];
+        arr.push({
+          nama: e.nama_ekskul,
+          nilai: e.predikat,
+          materi: e.keterangan || "-",
+        });
+        ekskulByNis.set(e.nis, arr);
+      }
+    }
+
+    const kkmEfektifByMapel = new Map<string, number>();
+    for (const m of mapelList) {
+      const kktpCfg = getKKTPConfig(madrasahId, m.kode_mapel, normKelas, tahun, semester, m.nama_mapel);
+      kkmEfektifByMapel.set(m.kode_mapel.toLowerCase(), kktpCfg.nilai_tuntas_minimal ?? m.kkm ?? 75);
+    }
+
     // Ekstraksi nilai per siswa
-    const rawSiswa: Omit<SiswaLegger, "ranking">[] = siswaList.map(siswa => {
-      const mapelDetails: Record<string, any> = {};
+    interface RawSiswaLegger extends Omit<SiswaLegger, "ranking"> {
+      _mapelCount: number;
+      _exactAvg: number;
+    }
+
+    const rawSiswa: RawSiswaLegger[] = siswaList.map((siswa, idx) => {
+      const mapelDetails: Record<string, MapelDetail> = {};
       const scores: Record<string, number> = {};
       let totalScore = 0;
       let mapelCount = 0;
 
-      mapelList.forEach(m => {
-        const rec = allNilai.find(
-          n =>
-            n.tahun_ajaran === tahun &&
-            n.semester === semester &&
-            n.nis === siswa.nis &&
-            n.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase()
-        );
-
-        const h1 = Number(rec?.nilai_harian_1) || 0;
-        const h2 = Number(rec?.nilai_harian_2) || 0;
-        const h3 = Number(rec?.nilai_harian_3) || 0;
-        const h4 = Number(rec?.nilai_harian_4) || 0;
-
-        let count = 0;
-        let tot = 0;
-        if (rec?.materi_1 || h1 > 0) { tot += h1; count++; }
-        if (rec?.materi_2 || h2 > 0) { tot += h2; count++; }
-        if (rec?.materi_3 || h3 > 0) { tot += h3; count++; }
-        if (rec?.materi_4 || h4 > 0) { tot += h4; count++; }
+      for (const m of mapelList) {
+        const kodeLower = m.kode_mapel.toLowerCase();
+        const rec = nilaiMap.get(`${siswa.nis}::${kodeLower}`);
+        const kkmEfektif = kkmEfektifByMapel.get(kodeLower) ?? m.kkm ?? 75;
 
         const mat: string[] = [];
         if (rec?.materi_1) mat.push(rec.materi_1);
@@ -1345,91 +2008,109 @@ export function getLeggerDataByKelas(
         if (rec?.materi_3) mat.push(rec.materi_3);
         if (rec?.materi_4) mat.push(rec.materi_4);
 
-        const na = Number(rec?.nilai_akhir) || 0;
-        const predikat = rec?.predikat || (na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D");
+        const calc = rec ? calculateNilaiMapel(rec) : null;
+        // Gunakan nilai_akhir tersimpan jika ada & valid, atau fallback hasil kalkulasi
+        const na = rec && rec.nilai_akhir !== undefined && rec.nilai_akhir > 0
+          ? Math.round(Number(rec.nilai_akhir))
+          : calc?.nilaiAkhir ?? 0;
+        const hasScore = Boolean(calc?.hasScore || na > 0);
+        const predikat = hasScore ? (rec?.predikat || calculatePredikat(na)) : undefined;
 
         mapelDetails[m.kode_mapel] = {
-          lm: count > 0 ? Math.round(tot / count) : 0,
+          lm: calc?.avgFormatifRounded ?? 0,
           sts: Number(rec?.nilai_uts) || 0,
           sas: Number(rec?.nilai_uas) || 0,
           lingkup_materi: mat.join("; ") || "-",
+          catatan_mapel: rec?.catatan_mapel || "",
+          kkm_efektif: kkmEfektif,
           nilai_akhir: na,
-          predikat: predikat,
-          sub_skills: rec?.sub_skills || undefined,
+          predikat,
+          sub_skills: isLanguageDevMapel(m.kode_mapel) ? rec?.sub_skills : undefined,
         };
 
         scores[m.kode_mapel] = na;
-        if (na > 0) {
+        if (hasScore) {
           totalScore += na;
           mapelCount++;
         }
-      });
+      }
 
-      const averageScore = mapelCount > 0 ? Math.round(totalScore / mapelCount) : 0;
-
-      const rw = allWali.find(
-        w => w.tahun_ajaran === tahun && w.semester === semester && w.nis === siswa.nis
-      );
-
-      const eks = allEkskul
-        .filter(
-          e =>
-            e.tahun_ajaran === tahun &&
-            e.semester === semester &&
-            e.nis === siswa.nis &&
-            e.nama_ekskul &&
-            e.predikat
-        )
-        .map(e => ({
-          nama: e.nama_ekskul,
-          nilai: e.predikat,
-          materi: e.keterangan || "-",
-        }));
+      const exactAvg = mapelCount > 0 ? totalScore / mapelCount : 0;
+      const averageScore = mapelCount > 0 ? Math.round(exactAvg) : 0;
+      const rw = waliMap.get(siswa.nis);
 
       return {
         nis: siswa.nis,
         nisn: siswa.nisn || "",
         nama: siswa.nama_siswa,
         nama_ortu: siswa.nama_ortu || "",
-        no_absen: siswaList.findIndex(s => s.nis === siswa.nis) + 1,
+        jenis_kelamin: siswa.jenis_kelamin,
+        no_absen: idx + 1,
         scores,
         mapelDetails,
         totalScore,
         averageScore,
-        ekskul: eks,
+        ekskul: ekskulByNis.get(siswa.nis) || [],
         sakit: rw?.sakit || 0,
         izin: rw?.izin || 0,
         alpha: rw?.tanpa_keterangan || 0,
         catatan: rw?.catatan_wali || "",
         keputusan: rw?.keputusan || "-",
+        _mapelCount: mapelCount,
+        _exactAvg: exactAvg,
       };
     });
 
-    // Hitung Peringkat (Ranking) berdasarkan totalScore
-    const sortedScores = [...rawSiswa].sort((a, b) => b.totalScore - a.totalScore);
-    const dataSiswa: SiswaLegger[] = rawSiswa.map(s => {
-      const rank = sortedScores.findIndex(item => item.nis === s.nis) + 1;
-      return { ...s, ranking: rank };
-    });
+    // Hitung Peringkat (Standard Competition Ranking: 1, 1, 3) berbasis averageScore (tie-break totalScore)
+    // Siswa tanpa nilai sama sekali (_mapelCount === 0) mendapat ranking: 0
+    const gradedSorted = rawSiswa
+      .filter((s) => s._mapelCount > 0)
+      .sort((a, b) => {
+        if (b.averageScore !== a.averageScore) return b.averageScore - a.averageScore;
+        if (b._exactAvg !== a._exactAvg) return b._exactAvg - a._exactAvg;
+        return b.totalScore - a.totalScore;
+      });
+
+    const rankByNis = new Map<string, number>();
+    let currentRank = 0;
+    for (let i = 0; i < gradedSorted.length; i++) {
+      const cur = gradedSorted[i];
+      const prev = i > 0 ? gradedSorted[i - 1] : null;
+      const isTied =
+        prev !== null &&
+        cur.averageScore === prev.averageScore &&
+        Math.abs(cur._exactAvg - prev._exactAvg) < 1e-6 &&
+        cur.totalScore === prev.totalScore;
+      if (!isTied) {
+        currentRank = i + 1;
+      }
+      rankByNis.set(cur.nis, currentRank);
+    }
+
+    const dataSiswa: SiswaLegger[] = rawSiswa.map(({ _mapelCount, _exactAvg, ...rest }) => ({
+      ...rest,
+      ranking: _mapelCount > 0 ? (rankByNis.get(rest.nis) ?? 0) : 0,
+    }));
 
     // Hitung Rata-rata Kelas per Mata Pelajaran
     const classAverageMapel: Record<string, number> = {};
-    mapelList.forEach(m => {
+    for (const m of mapelList) {
       let sum = 0;
       let count = 0;
-      dataSiswa.forEach(s => {
+      for (const s of dataSiswa) {
         const val = s.scores[m.kode_mapel];
-        if (val > 0) {
+        const det = s.mapelDetails[m.kode_mapel];
+        if (val > 0 || (det && det.predikat !== undefined)) {
           sum += val;
           count++;
         }
-      });
+      }
       classAverageMapel[m.kode_mapel] = count > 0 ? Math.round(sum / count) : 0;
-    });
+    }
 
     let totalAvgSum = 0;
     let totalAvgCount = 0;
-    Object.values(classAverageMapel).forEach(v => {
+    Object.values(classAverageMapel).forEach((v) => {
       if (v > 0) {
         totalAvgSum += v;
         totalAvgCount++;
@@ -1455,6 +2136,7 @@ export function getSchoolConfig(madrasahId: MadrasahId): SchoolConfig {
 export function updateSchoolConfig(madrasahId: MadrasahId, config: SchoolConfig): void {
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.CONFIG, config);
+  invalidateQueryCache(madrasahId);
 
   if (isSupabaseConfigured && supabase) {
     supabase
@@ -1487,10 +2169,11 @@ export function saveUserTtd(madrasahId: MadrasahId, userId: string, ttdBase64: s
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
   const users = getLocalData<User[]>(keys.USERS, defUsers);
-  const idx = users.findIndex(u => u.id === userId);
+  const idx = users.findIndex((u) => u.id === userId);
   if (idx >= 0) {
     users[idx].ttd_url = ttdBase64;
     setLocalData(keys.USERS, users);
+    invalidateQueryCache(madrasahId);
   }
 }
 
@@ -1509,15 +2192,15 @@ export function getActivePeriod(madrasahId: MadrasahId): AcademicPeriod {
 
   if (cfg.tahun_ajaran_aktif && cfg.semester_aktif) {
     const found = periods.find(
-      p => p.tahun === cfg.tahun_ajaran_aktif && p.semester === cfg.semester_aktif
+      (p) => p.tahun === cfg.tahun_ajaran_aktif && p.semester === cfg.semester_aktif
     );
     if (found) return found;
   }
 
-  const activeOne = periods.find(p => p.is_active);
+  const activeOne = periods.find((p) => p.is_active);
   return (
     activeOne ||
-    periods.find(p => p.id === "2026/2027-1") ||
+    periods.find((p) => p.id === "2026/2027-1") ||
     periods[0] || {
       id: "2026/2027-1",
       tahun: "2026/2027",
@@ -1533,7 +2216,7 @@ export function setActivePeriod(
   periodId: string
 ): { success: boolean; message: string; period: AcademicPeriod } {
   const periods = getAcademicPeriods(madrasahId);
-  const target = periods.find(p => p.id === periodId);
+  const target = periods.find((p) => p.id === periodId);
   if (!target) {
     return {
       success: false,
@@ -1542,7 +2225,7 @@ export function setActivePeriod(
     };
   }
 
-  const updated = periods.map(p => ({
+  const updated = periods.map((p) => ({
     ...p,
     is_active: p.id === periodId,
   }));
@@ -1553,6 +2236,7 @@ export function setActivePeriod(
   cfg.tahun_ajaran_aktif = target.tahun;
   cfg.semester_aktif = target.semester;
   updateSchoolConfig(madrasahId, cfg);
+  invalidateQueryCache(madrasahId);
 
   return {
     success: true,
@@ -1568,7 +2252,7 @@ export function addAcademicYear(
   const tahunStr = `${startYear}/${startYear + 1}`;
   const periods = getAcademicPeriods(madrasahId);
 
-  if (periods.some(p => p.tahun === tahunStr)) {
+  if (periods.some((p) => p.tahun === tahunStr)) {
     return {
       success: false,
       message: `Tahun ajaran ${tahunStr} sudah terdaftar!`,
@@ -1593,6 +2277,7 @@ export function addAcademicYear(
   const updated = [...periods, newGasal, newGenap];
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.PERIODS, updated);
+  invalidateQueryCache(madrasahId);
 
   return {
     success: true,
@@ -1602,7 +2287,7 @@ export function addAcademicYear(
 }
 
 // =====================================================================
-// 14. MATRIKS VISUALISASI PENGISIAN NILAI MADRASAH (MAPEL & KELAS)
+// 14. MATRIKS VISUALISASI PENGISIAN NILAI MADRASAH (O(N) MAP INDEXED)
 // =====================================================================
 export function getMatriksNilaiMadrasah(
   madrasahId: MadrasahId,
@@ -1616,123 +2301,176 @@ export function getMatriksNilaiMadrasah(
 
   return getCachedQuery(cacheKey, () => {
     const keys = getStorageKeys(madrasahId);
-  const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-  const defClasses = madrasahId === "mts" ? SEED_CLASSES_MTS : SEED_CLASSES_MA;
+    const defClasses = madrasahId === "mts" ? SEED_CLASSES_MTS : SEED_CLASSES_MA;
 
-  const siswaList = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
-  const mapelList = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
-  const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
-  const assignments = getTeacherAssignments(madrasahId);
+    const siswaList = getAllSiswa(madrasahId);
+    const mapelList = getMapelList(madrasahId);
+    const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+    const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+    const assignments = getTeacherAssignments(madrasahId);
 
-  // Ambil kelas terurut
-  const rawList = Array.from(new Set(siswaList.map(s => s.kelas.trim().toUpperCase())));
-  const sortedClasses = sortRombelList(rawList.length > 0 ? rawList : defClasses);
+    // Indeks siswa per kelas & NIS -> kelasKey (O(S))
+    const siswaByKelasKey = new Map<string, Siswa[]>();
+    const kelasDisplayByKey = new Map<string, string>();
+    const nisToKelasKey = new Map<string, string>();
 
-  let totalSiswaMadrasah = 0;
-  let totalPersenSum = 0;
-  let kelasLengkapCount = 0;
-  let kelasSebagianCount = 0;
-  let kelasKosongCount = 0;
+    for (const s of siswaList) {
+      const disp = normalizeKelas(s.kelas);
+      const kKey = normalizeKelasKey(disp);
+      if (!kelasDisplayByKey.has(kKey)) kelasDisplayByKey.set(kKey, disp);
+      const arr = siswaByKelasKey.get(kKey) || [];
+      arr.push(s);
+      siswaByKelasKey.set(kKey, arr);
+      nisToKelasKey.set(s.nis, kKey);
+    }
 
-  const listKelas: MatriksKelasProgress[] = sortedClasses.map(kelas => {
-    const siswaDiKelas = siswaList.filter(s => s.kelas.trim().toUpperCase() === kelas);
-    const totalSiswaKelas = siswaDiKelas.length;
-    totalSiswaMadrasah += totalSiswaKelas;
+    const rawClasses = Array.from(kelasDisplayByKey.values());
+    const sortedClasses = sortRombelList(rawClasses.length > 0 ? rawClasses : defClasses);
 
-    let mapelLengkap = 0;
-    let mapelSebagian = 0;
-    let mapelKosong = 0;
+    // Indeks penugasan guru per (kelasKey, kodeMapel) O(A)
+    const assignMap = new Map<string, TeacherAssignment>();
+    for (const a of assignments) {
+      assignMap.set(`${normalizeKelasKey(a.kelas)}::${a.kode_mapel.toLowerCase()}`, a);
+    }
 
-    const details: MatriksMapelItem[] = mapelList.map(m => {
-      const assign = assignments.find(a => a.kode_mapel === m.kode_mapel && a.kelas === kelas);
-      const stat = allStatus.find(s => s.kode_mapel === m.kode_mapel && s.kelas === kelas);
-      const isSent = Boolean(stat?.is_sent);
+    // Indeks status kirim HANYA untuk periode target O(K)
+    const isTargetActive = activeTahun === curPeriod.tahun && activeSem === curPeriod.semester;
+    const statusMap = new Map<string, StatusKirimNilai>();
+    for (const st of allStatus) {
+      const stKey = `${normalizeKelasKey(st.kelas)}::${st.kode_mapel.toLowerCase()}`;
+      if (st.tahun_ajaran === activeTahun && st.semester === activeSem) {
+        statusMap.set(stKey, st);
+      } else if (isTargetActive && !st.tahun_ajaran && !st.semester && !statusMap.has(stKey)) {
+        statusMap.set(stKey, st);
+      }
+    }
 
-      // Hitung siswa di kelas ini yang sudah memiliki data nilai untuk mapel ini
-      const nilaiMapelSiswa = allNilai.filter(
-        n =>
-          n.tahun_ajaran === activeTahun &&
-          n.semester === activeSem &&
-          n.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase() &&
-          siswaDiKelas.some(s => s.nis === n.nis) &&
-          (Number(n.nilai_uts) > 0 ||
-            Number(n.nilai_uas) > 0 ||
-            Number(n.nilai_harian_1) > 0 ||
-            (n.nilai_akhir !== undefined && Number(n.nilai_akhir) > 0))
+    // Indeks siswa ternilai per (kelasKey, kodeMapel) dalam 1 lintasan O(N)
+    const gradedNisMap = new Map<string, Set<string>>();
+    for (const n of allNilai) {
+      if (n.tahun_ajaran !== activeTahun || n.semester !== activeSem) continue;
+      const kKey = nisToKelasKey.get(n.nis);
+      if (!kKey) continue;
+
+      const hasSubSkills = Boolean(
+        n.sub_skills &&
+          (Number(n.sub_skills.reading) > 0 ||
+            Number(n.sub_skills.speaking) > 0 ||
+            Number(n.sub_skills.listening) > 0 ||
+            Number(n.sub_skills.writing) > 0)
       );
+      const hasAnyGrade =
+        Number(n.nilai_harian_1) > 0 ||
+        Number(n.nilai_harian_2) > 0 ||
+        Number(n.nilai_harian_3) > 0 ||
+        Number(n.nilai_harian_4) > 0 ||
+        Number(n.nilai_uts) > 0 ||
+        Number(n.nilai_uas) > 0 ||
+        Number(n.nilai_akhir) > 0 ||
+        hasSubSkills;
 
-      const siswaTernilai = nilaiMapelSiswa.length;
+      if (hasAnyGrade) {
+        const cellKey = `${kKey}::${n.kode_mapel.toLowerCase()}`;
+        let set = gradedNisMap.get(cellKey);
+        if (!set) {
+          set = new Set<string>();
+          gradedNisMap.set(cellKey, set);
+        }
+        set.add(n.nis);
+      }
+    }
 
-      let statusItem: 'lengkap' | 'sebagian' | 'kosong' = 'kosong';
-      if (isSent || (totalSiswaKelas > 0 && siswaTernilai >= totalSiswaKelas)) {
-        statusItem = 'lengkap';
-        mapelLengkap++;
-      } else if (siswaTernilai > 0) {
-        statusItem = 'sebagian';
-        mapelSebagian++;
+    let totalSiswaMadrasah = 0;
+    let totalPersenSum = 0;
+    let kelasLengkapCount = 0;
+    let kelasSebagianCount = 0;
+    let kelasKosongCount = 0;
+
+    const listKelas: MatriksKelasProgress[] = sortedClasses.map((kelas) => {
+      const kKey = normalizeKelasKey(kelas);
+      const siswaDiKelas = siswaByKelasKey.get(kKey) || [];
+      const totalSiswaKelas = siswaDiKelas.length;
+      totalSiswaMadrasah += totalSiswaKelas;
+
+      let mapelLengkap = 0;
+      let mapelSebagian = 0;
+      let mapelKosong = 0;
+
+      const details: MatriksMapelItem[] = mapelList.map((m) => {
+        const cellKey = `${kKey}::${m.kode_mapel.toLowerCase()}`;
+        const assign = assignMap.get(cellKey);
+        const stat = statusMap.get(cellKey);
+        const isSent = Boolean(stat?.is_sent);
+        const siswaTernilai = gradedNisMap.get(cellKey)?.size ?? 0;
+
+        let statusItem: "lengkap" | "sebagian" | "kosong" = "kosong";
+        if (isSent || (totalSiswaKelas > 0 && siswaTernilai >= totalSiswaKelas)) {
+          statusItem = "lengkap";
+          mapelLengkap++;
+        } else if (siswaTernilai > 0) {
+          statusItem = "sebagian";
+          mapelSebagian++;
+        } else {
+          statusItem = "kosong";
+          mapelKosong++;
+        }
+
+        return {
+          kode_mapel: m.kode_mapel,
+          nama_mapel: m.nama_mapel,
+          guru_pengampu: stat?.guru_pengampu || (assign ? assign.guru_nama : "Menunggu Pengisian"),
+          total_siswa: totalSiswaKelas,
+          siswa_ternilai: siswaTernilai,
+          status: statusItem,
+          is_sent: isSent,
+          tanggal_kirim: stat?.tanggal_kirim,
+        };
+      });
+
+      const totalMapel = mapelList.length;
+      const persenProgres = totalMapel > 0 ? Math.round((mapelLengkap / totalMapel) * 100) : 0;
+      totalPersenSum += persenProgres;
+
+      let statusKelas: "lengkap" | "sebagian" | "kosong" = "kosong";
+      if (persenProgres === 100) {
+        statusKelas = "lengkap";
+        kelasLengkapCount++;
+      } else if (mapelLengkap > 0 || mapelSebagian > 0) {
+        statusKelas = "sebagian";
+        kelasSebagianCount++;
       } else {
-        statusItem = 'kosong';
-        mapelKosong++;
+        statusKelas = "kosong";
+        kelasKosongCount++;
       }
 
       return {
-        kode_mapel: m.kode_mapel,
-        nama_mapel: m.nama_mapel,
-        guru_pengampu: stat?.guru_pengampu || (assign ? assign.guru_nama : "Menunggu Pengisian"),
+        kelas,
         total_siswa: totalSiswaKelas,
-        siswa_ternilai: siswaTernilai,
-        status: statusItem,
-        is_sent: isSent,
-        tanggal_kirim: stat?.tanggal_kirim,
+        total_mapel: totalMapel,
+        mapel_lengkap: mapelLengkap,
+        mapel_sebagian: mapelSebagian,
+        mapel_kosong: mapelKosong,
+        persen_progres: persenProgres,
+        status_kelas: statusKelas,
+        details,
       };
     });
 
-    const totalMapel = mapelList.length;
-    const persenProgres = totalMapel > 0 ? Math.round((mapelLengkap / totalMapel) * 100) : 0;
-    totalPersenSum += persenProgres;
-
-    let statusKelas: 'lengkap' | 'sebagian' | 'kosong' = 'kosong';
-    if (persenProgres === 100) {
-      statusKelas = 'lengkap';
-      kelasLengkapCount++;
-    } else if (mapelLengkap > 0 || mapelSebagian > 0) {
-      statusKelas = 'sebagian';
-      kelasSebagianCount++;
-    } else {
-      statusKelas = 'kosong';
-      kelasKosongCount++;
-    }
+    const rataRata = sortedClasses.length > 0 ? Math.round(totalPersenSum / sortedClasses.length) : 0;
 
     return {
-      kelas,
-      total_siswa: totalSiswaKelas,
-      total_mapel: totalMapel,
-      mapel_lengkap: mapelLengkap,
-      mapel_sebagian: mapelSebagian,
-      mapel_kosong: mapelKosong,
-      persen_progres: persenProgres,
-      status_kelas: statusKelas,
-      details,
+      tahun: activeTahun,
+      semester: activeSem,
+      label_periode: `${activeSem === "1" ? "Gasal" : "Genap"} ${activeTahun}`,
+      total_kelas: sortedClasses.length,
+      total_mapel: mapelList.length,
+      total_siswa: totalSiswaMadrasah,
+      rata_rata_persen: rataRata,
+      kelas_lengkap: kelasLengkapCount,
+      kelas_sebagian: kelasSebagianCount,
+      kelas_kosong: kelasKosongCount,
+      list_kelas: listKelas,
     };
-  });
-
-  const rataRata = sortedClasses.length > 0 ? Math.round(totalPersenSum / sortedClasses.length) : 0;
-
-  return {
-    tahun: activeTahun,
-    semester: activeSem,
-    label_periode: `${activeSem === "1" ? "Gasal" : "Genap"} ${activeTahun}`,
-    total_kelas: sortedClasses.length,
-    total_mapel: mapelList.length,
-    total_siswa: totalSiswaMadrasah,
-    rata_rata_persen: rataRata,
-    kelas_lengkap: kelasLengkapCount,
-    kelas_sebagian: kelasSebagianCount,
-    kelas_kosong: kelasKosongCount,
-    list_kelas: listKelas,
-  };
   });
 }
 
@@ -1744,14 +2482,33 @@ export const DEFAULT_SINUSA_CONFIG: ApiIntegrationConfig = {
   madrasah_id: "all",
   target_name: "SI-NUSA Portal (Pusat)",
   endpoint_url: "https://si-nusa.com/api/v1/sync-grades",
-  secret_token: "sinusa_sec_token_live_9f83a4c2e1",
+  secret_token: "",
   is_active: true,
   auto_sync_on_send: false,
 };
 
 export function getIntegrationConfig(madrasahId: MadrasahId = "mts"): ApiIntegrationConfig {
   const keys = getStorageKeys(madrasahId);
-  return getLocalData<ApiIntegrationConfig>(keys.INTEGRATION, DEFAULT_SINUSA_CONFIG);
+  if (hasLocalKey(keys.INTEGRATION)) {
+    return getLocalData<ApiIntegrationConfig>(keys.INTEGRATION, {
+      ...DEFAULT_SINUSA_CONFIG,
+      id: `sinusa-portal-${madrasahId}`,
+      madrasah_id: madrasahId,
+    });
+  }
+  // Fallback baca dari key lama v1 jika key per-madrasah v2 belum pernah disimpan
+  if (hasLocalKey(LEGACY_INTEGRATION_KEY)) {
+    const legacy = getLocalData<ApiIntegrationConfig>(LEGACY_INTEGRATION_KEY, DEFAULT_SINUSA_CONFIG);
+    return {
+      ...legacy,
+      madrasah_id: madrasahId,
+    };
+  }
+  return {
+    ...DEFAULT_SINUSA_CONFIG,
+    id: `sinusa-portal-${madrasahId}`,
+    madrasah_id: madrasahId,
+  };
 }
 
 export function saveIntegrationConfig(
@@ -1762,6 +2519,7 @@ export function saveIntegrationConfig(
   const updated: ApiIntegrationConfig = {
     ...current,
     ...cfg,
+    madrasah_id: madrasahId,
     updated_at: new Date().toISOString(),
   };
 
@@ -1792,32 +2550,21 @@ export function saveIntegrationConfig(
 
 export function getSyncLogs(madrasahId: MadrasahId): SyncLogItem[] {
   const keys = getStorageKeys(madrasahId);
-  const logs = getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
-  if (logs.length > 0) return logs;
+  if (hasLocalKey(keys.SYNC_LOGS) || getLocalData<boolean>(keys.SYNC_LOGS_SEEDED, false)) {
+    return getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
+  }
+  setLocalData(keys.SYNC_LOGS, []);
+  setLocalData(keys.SYNC_LOGS_SEEDED, true);
+  return [];
+}
 
-  // Sediakan seed log awal yang representatif
-  const seedLogs: SyncLogItem[] = [
-    {
-      id: "sync_seed_1",
-      madrasah_id: madrasahId,
-      student_nisn: madrasahId === "mts" ? "3103430551" : "0081234567",
-      student_nis: madrasahId === "mts" ? "160045" : "262005",
-      student_name: madrasahId === "mts" ? "ADIB ZYAD MAULANA" : "ALVIN CAESAR CRISTHIAN",
-      class_name: madrasahId === "mts" ? "VII A" : "10A",
-      academic_year: "2026/2027",
-      semester: "1",
-      total_grades: 18,
-      status: "SUCCESS",
-      http_status: 200,
-      response_message: "Data rapor siswa berhasil diterima dan disimpan di SI-NUSA.",
-      created_at: new Date(Date.now() - 25 * 60 * 1000).toLocaleString("id-ID", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
-    },
-  ];
-  setLocalData(keys.SYNC_LOGS, seedLogs);
-  return seedLogs;
+export function appendSyncLogs(madrasahId: MadrasahId, newLogs: SyncLogItem[]): SyncLogItem[] {
+  const keys = getStorageKeys(madrasahId);
+  const current = getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
+  const updated = [...newLogs, ...current].slice(0, 150);
+  setLocalData(keys.SYNC_LOGS, updated);
+  setLocalData(keys.SYNC_LOGS_SEEDED, true);
+  return updated;
 }
 
 export function recordSyncLog(madrasahId: MadrasahId, log: Omit<SyncLogItem, "id">): SyncLogItem {
@@ -1830,6 +2577,7 @@ export function recordSyncLog(madrasahId: MadrasahId, log: Omit<SyncLogItem, "id
   const current = getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
   const updated = [newLog, ...current].slice(0, 150);
   setLocalData(keys.SYNC_LOGS, updated);
+  setLocalData(keys.SYNC_LOGS_SEEDED, true);
 
   // Sync log ke Supabase jika aktif
   if (isSupabaseConfigured && supabase) {
@@ -1860,9 +2608,11 @@ export function recordSyncLog(madrasahId: MadrasahId, log: Omit<SyncLogItem, "id
 export function clearSyncLogs(madrasahId: MadrasahId): void {
   const keys = getStorageKeys(madrasahId);
   setLocalData(keys.SYNC_LOGS, []);
+  setLocalData(keys.SYNC_LOGS_SEEDED, true);
 }
 
 // Builder Payload JSON Si-Nusa sesuai Format Resmi Kebutuhan
+// HANYA mengirim nilai nyata yang sudah diinput — TIDAK PERNAH memalsukan nilai fallback 75/78!
 export function buildSiNusaPayloads(
   madrasahId: MadrasahId,
   tahun?: string,
@@ -1875,96 +2625,164 @@ export function buildSiNusaPayloads(
   const activeSem = semester || curPeriod.semester;
 
   const keys = getStorageKeys(madrasahId);
-  const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-
-  const siswaList = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
-  const mapelList = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
+  const siswaList = getAllSiswa(madrasahId);
+  const mapelList = getMapelList(madrasahId);
   const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
 
   let targetStudents = siswaList;
   if (filterKelas && filterKelas !== "all") {
-    targetStudents = targetStudents.filter(
-      s => s.kelas.trim().toUpperCase() === filterKelas.trim().toUpperCase()
-    );
+    targetStudents = targetStudents.filter((s) => isSameKelas(s.kelas, filterKelas));
   }
   if (filterNis) {
-    targetStudents = targetStudents.filter(s => s.nis === filterNis);
+    targetStudents = targetStudents.filter((s) => s.nis === filterNis);
   }
 
-  return targetStudents.map(student => {
-    const grades: SiNusaGradeItem[] = mapelList.map(mapel => {
-      const rec = allNilai.find(
-        n =>
-          n.tahun_ajaran === activeTahun &&
-          n.semester === activeSem &&
-          n.nis === student.nis &&
-          n.kode_mapel.toLowerCase() === mapel.kode_mapel.toLowerCase()
-      );
+  // Indeks nilai untuk periode aktif O(N)
+  const nilaiMap = new Map<string, NilaiMapelItem>();
+  for (const n of allNilai) {
+    if (n.tahun_ajaran === activeTahun && n.semester === activeSem) {
+      nilaiMap.set(`${n.nis}::${n.kode_mapel.toLowerCase()}`, n);
+    }
+  }
 
-      // Hitung score knowledge (harian/UTS) & skill (UAS/praktik/NA)
-      const harianList = [
-        Number(rec?.nilai_harian_1) || 0,
-        Number(rec?.nilai_harian_2) || 0,
-        Number(rec?.nilai_harian_3) || 0,
-        Number(rec?.nilai_harian_4) || 0,
-      ].filter(v => v > 0);
+  const payloads: SiNusaStudentPayload[] = [];
 
-      const avgHarian =
-        harianList.length > 0
-          ? Math.round(harianList.reduce((a, b) => a + b, 0) / harianList.length)
-          : 0;
+  for (const student of targetStudents) {
+    const grades: SiNusaGradeItem[] = [];
 
-      const scoreKnowledge = Number(rec?.nilai_uts) || avgHarian || 75;
-      const scoreSkill = Number(rec?.nilai_uas) || Number(rec?.nilai_akhir) || avgHarian || 78;
+    for (const mapel of mapelList) {
+      const rec = nilaiMap.get(`${student.nis}::${mapel.kode_mapel.toLowerCase()}`);
+      if (!rec) continue;
 
-      let pred: string = rec?.predikat || "B";
-      if (!rec?.predikat) {
-        const na = Math.round((scoreKnowledge + scoreSkill) / 2);
-        if (na >= 90) pred = "A";
-        else if (na >= 80) pred = "B";
-        else if (na >= 70) pred = "C";
-        else pred = "D";
-      }
+      const calc = calculateNilaiMapel(rec);
+      const na = rec.nilai_akhir && rec.nilai_akhir > 0 ? Math.round(rec.nilai_akhir) : calc.nilaiAkhir;
+      if (!calc.hasScore && na <= 0) continue;
 
-      // Gabungkan deskripsi dari materi atau catatan mapel
-      const deskripsiList = [rec?.materi_1, rec?.materi_2, rec?.materi_3, rec?.materi_4]
+      const scoreKnowledge = calc.sts > 0 ? Math.round(calc.sts) : calc.avgFormatifRounded > 0 ? calc.avgFormatifRounded : na;
+      const scoreSkill = calc.sas > 0 ? Math.round(calc.sas) : na;
+      const pred = rec.predikat || calc.predikat || calculatePredikat(na);
+
+      const deskripsiList = [rec.materi_1, rec.materi_2, rec.materi_3, rec.materi_4]
         .filter(Boolean)
         .join("; ");
       const description =
-        rec?.catatan_mapel ||
+        rec.catatan_mapel ||
         (deskripsiList
           ? `Menunjukkan penguasaan pada materi: ${deskripsiList}`
-          : `Menunjukkan penguasaan baik pada materi pembelajaran ${mapel.nama_mapel}.`);
+          : `Capaian pembelajaran ${mapel.nama_mapel}.`);
 
-      return {
+      grades.push({
         subject_code: mapel.kode_mapel,
         subject_name: mapel.nama_mapel,
         score_knowledge: scoreKnowledge,
         score_skill: scoreSkill,
         predicate: pred,
         description,
-      };
-    });
+      });
+    }
 
-    return {
-      academic_year: activeTahun,
-      semester: activeSem,
-      student: {
-        nisn: student.nisn || student.nis,
-        nis: student.nis,
-        name: student.nama_siswa,
-        class_name: student.kelas,
-      },
-      grades,
-    };
-  });
+    if (grades.length > 0) {
+      payloads.push({
+        academic_year: activeTahun,
+        semester: activeSem,
+        student: {
+          nisn: student.nisn || student.nis,
+          nis: student.nis,
+          name: student.nama_siswa,
+          class_name: student.kelas,
+        },
+        grades,
+      });
+    }
+  }
+
+  return payloads;
 }
 
 // =====================================================================
-// PENGELOLAAN KKTP (KRITERIA KETERCAPAIAN TUJUAN PEMBELAJARAN) KURIKULUM MERDEKA
+// 16. BACKUP & RESTORE JSON PER MADRASAH
 // =====================================================================
+export interface MadrasahBackupPayload {
+  version: number;
+  madrasah_id: MadrasahId;
+  exported_at: string;
+  data: Record<string, unknown>;
+}
 
+export function exportMadrasahBackup(madrasahId: MadrasahId): MadrasahBackupPayload {
+  const keys = getStorageKeys(madrasahId);
+  const data: Record<string, unknown> = {
+    config: getSchoolConfig(madrasahId),
+    periods: getAcademicPeriods(madrasahId),
+    users: getAllUsers(madrasahId),
+    siswa: getAllSiswa(madrasahId),
+    mapel: getMapelList(madrasahId),
+    ekskul: getEkskulList(madrasahId),
+    assignments: getTeacherAssignments(madrasahId),
+    homerooms: getHomeroomAssignments(madrasahId),
+    bobot: getLocalData<BobotNilai[]>(keys.BOBOT, []),
+    status_kirim: getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []),
+    nilai: getLocalData<NilaiMapelItem[]>(keys.NILAI, []),
+    nilai_ekskul: getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []),
+    rapor_wali: getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []),
+    p5ra: getLocalData<NilaiP5RAItem[]>(keys.P5RA, []),
+    kktp: getAllKKTPConfigs(madrasahId),
+    integration: getIntegrationConfig(madrasahId),
+  };
+
+  return {
+    version: 1,
+    madrasah_id: madrasahId,
+    exported_at: new Date().toISOString(),
+    data,
+  };
+}
+
+export function importMadrasahBackup(
+  madrasahId: MadrasahId,
+  backup: unknown
+): { success: boolean; message: string } {
+  if (!backup || typeof backup !== "object") {
+    return { success: false, message: "Format file backup tidak valid!" };
+  }
+  const b = backup as Partial<MadrasahBackupPayload>;
+  if (b.madrasah_id && b.madrasah_id !== madrasahId) {
+    return {
+      success: false,
+      message: `File backup ini untuk lembaga "${b.madrasah_id.toUpperCase()}", bukan "${madrasahId.toUpperCase()}"!`,
+    };
+  }
+  if (!b.data || typeof b.data !== "object") {
+    return { success: false, message: "Konten data backup tidak ditemukan!" };
+  }
+
+  const keys = getStorageKeys(madrasahId);
+  const d = b.data as Record<string, unknown>;
+
+  if (d.config) setLocalData(keys.CONFIG, d.config);
+  if (Array.isArray(d.periods)) setLocalData(keys.PERIODS, d.periods);
+  if (Array.isArray(d.users)) setLocalData(keys.USERS, d.users);
+  if (Array.isArray(d.siswa)) setLocalData(keys.SISWA, d.siswa);
+  if (Array.isArray(d.mapel)) setLocalData(keys.MAPEL, d.mapel);
+  if (Array.isArray(d.ekskul)) setLocalData(keys.EKSKUL, d.ekskul);
+  if (Array.isArray(d.assignments)) setLocalData(keys.ASSIGNMENTS, d.assignments);
+  if (Array.isArray(d.homerooms)) setLocalData(keys.HOMEROOMS, d.homerooms);
+  if (Array.isArray(d.bobot)) setLocalData(keys.BOBOT, d.bobot);
+  if (Array.isArray(d.status_kirim)) setLocalData(keys.STATUS_KIRIM, d.status_kirim);
+  if (Array.isArray(d.nilai)) setLocalData(keys.NILAI, d.nilai);
+  if (Array.isArray(d.nilai_ekskul)) setLocalData(keys.NILAI_EKSKUL, d.nilai_ekskul);
+  if (Array.isArray(d.rapor_wali)) setLocalData(keys.RAPOR_WALI, d.rapor_wali);
+  if (Array.isArray(d.p5ra)) setLocalData(keys.P5RA, d.p5ra);
+  if (Array.isArray(d.kktp)) setLocalData(keys.KKTP, d.kktp);
+  if (d.integration) setLocalData(keys.INTEGRATION, d.integration);
+
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Backup data ${madrasahId.toUpperCase()} berhasil dipulihkan!` };
+}
+
+// =====================================================================
+// 17. PENGELOLAAN KKTP (KRITERIA KETERCAPAIAN TUJUAN PEMBELAJARAN)
+// =====================================================================
 export function getDefaultKKTPConfig(
   madrasahId: MadrasahId,
   kode_mapel: string,
@@ -1974,12 +2792,13 @@ export function getDefaultKKTPConfig(
   nama_mapel?: string
 ): KKTPConfig {
   const mapelTitle = nama_mapel || kode_mapel;
+  const normKelas = normalizeKelas(kelas);
   return {
-    id: `kktp-${madrasahId}-${kode_mapel}-${kelas}-${tahun.replace('/', '-')}-${semester}`,
+    id: `kktp-${madrasahId}-${kode_mapel}-${normKelas}-${tahun.replace("/", "-")}-${semester}`,
     madrasah_id: madrasahId,
     kode_mapel,
     nama_mapel: mapelTitle,
-    kelas,
+    kelas: normKelas,
     tahun,
     semester,
     tujuan_pembelajaran: `Peserta didik mampu memahami konsep esensial, menganalisis struktur materi, serta mengaplikasikan pemahaman capaian pembelajaran ${mapelTitle} dalam konteks nyata dan pemecahan masalah.`,
@@ -2020,7 +2839,7 @@ export function getDefaultKKTPConfig(
         mahir: "Mampu memimpin diskusi, memberi sanggahan ilmiah, dan solutif.",
       },
     ],
-    // 3. Interval Nilai (Skala 0% - 100%)
+    // 3. Interval Nilai (Selaras dengan nilai_tuntas_minimal: 75)
     interval_items: [
       {
         min: 0,
@@ -2031,23 +2850,23 @@ export function getDefaultKKTPConfig(
       },
       {
         min: 41,
-        max: 65,
+        max: 74,
         kategori: "Remedial Sebagian",
-        keterangan: "41% – 65%: Belum mencapai ketuntasan sebagian",
+        keterangan: "41% – 74%: Belum mencapai ketuntasan sebagian",
         tindak_lanjut: "Perlu bimbingan remedial khusus pada bagian/indikator materi tertentu.",
       },
       {
-        min: 66,
-        max: 85,
+        min: 75,
+        max: 89,
         kategori: "Tuntas",
-        keterangan: "66% – 85%: Telah mencapai KKTP",
+        keterangan: "75% – 89%: Telah mencapai KKTP",
         tindak_lanjut: "Tuntas, tidak perlu remedial; dipersiapkan untuk asesmen lanjutan.",
       },
       {
-        min: 86,
+        min: 90,
         max: 100,
         kategori: "Pengayaan",
-        keterangan: "86% – 100%: Melampaui KKTP",
+        keterangan: "90% – 100%: Melampaui KKTP",
         tindak_lanjut: "Diberikan program pengayaan, penugasan eksplorasi mandiri, atau tutor sebaya.",
       },
     ],
@@ -2072,9 +2891,9 @@ export function getKKTPConfig(
 ): KKTPConfig {
   const all = getAllKKTPConfigs(madrasahId);
   const found = all.find(
-    c =>
+    (c) =>
       c.kode_mapel.toLowerCase() === kode_mapel.toLowerCase() &&
-      c.kelas === kelas &&
+      isSameKelas(c.kelas, kelas) &&
       c.tahun === tahun &&
       c.semester === semester
   );
@@ -2085,16 +2904,18 @@ export function getKKTPConfig(
 export function saveKKTPConfig(madrasahId: MadrasahId, config: KKTPConfig): void {
   const keys = getStorageKeys(madrasahId);
   const all = getAllKKTPConfigs(madrasahId);
+  const normKelas = normalizeKelas(config.kelas);
   const idx = all.findIndex(
-    c =>
+    (c) =>
       c.kode_mapel.toLowerCase() === config.kode_mapel.toLowerCase() &&
-      c.kelas === config.kelas &&
+      isSameKelas(c.kelas, normKelas) &&
       c.tahun === config.tahun &&
       c.semester === config.semester
   );
 
   const updatedConfig: KKTPConfig = {
     ...config,
+    kelas: normKelas,
     updated_at: new Date().toISOString(),
   };
 
@@ -2105,113 +2926,12 @@ export function saveKKTPConfig(madrasahId: MadrasahId, config: KKTPConfig): void
   }
 
   setLocalData(keys.KKTP, all);
-}
-
-export interface StudentKKTPEvaluation {
-  status: "Tuntas" | "Pengayaan" | "Remedial Sebagian" | "Remedial Total";
-  tindakLanjut: string;
-  badgeClass: string;
-  isTuntas: boolean;
-  score: number;
+  invalidateQueryCache(madrasahId);
 }
 
 export function evaluateStudentKKTP(
   score: number,
   config?: KKTPConfig
 ): StudentKKTPEvaluation {
-  const numScore = Number(score) || 0;
-  
-  if (!config || config.pendekatan === "interval") {
-    if (numScore >= 86) {
-      return {
-        status: "Pengayaan",
-        tindakLanjut: "Pengayaan (86-100%): Diberikan tantangan materi eksploratif & tutor sebaya.",
-        badgeClass: "bg-purple-100 text-purple-900 border-purple-300",
-        isTuntas: true,
-        score: numScore,
-      };
-    } else if (numScore >= 66) {
-      return {
-        status: "Tuntas",
-        tindakLanjut: "Tuntas (66-85%): Capaian KKTP tercapai tanpa perlu remedial.",
-        badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
-        isTuntas: true,
-        score: numScore,
-      };
-    } else if (numScore >= 41) {
-      return {
-        status: "Remedial Sebagian",
-        tindakLanjut: "Remedial (41-65%): Perlu bimbingan perbaikan pada indikator tertentu.",
-        badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
-        isTuntas: false,
-        score: numScore,
-      };
-    } else {
-      return {
-        status: "Remedial Total",
-        tindakLanjut: "Remedial Total (0-40%): Perlu pendampingan khusus di seluruh materi.",
-        badgeClass: "bg-red-100 text-red-900 border-red-300",
-        isTuntas: false,
-        score: numScore,
-      };
-    }
-  }
-
-  // Jika pendekatan Rubrik
-  if (config.pendekatan === "rubrik") {
-    if (numScore >= 85) {
-      return {
-        status: "Pengayaan",
-        tindakLanjut: "Level Mahir: Melampaui standar minimal level 'Cakap'. Berhak pengayaan.",
-        badgeClass: "bg-purple-100 text-purple-900 border-purple-300",
-        isTuntas: true,
-        score: numScore,
-      };
-    } else if (numScore >= 75) {
-      return {
-        status: "Tuntas",
-        tindakLanjut: "Level Cakap: Memenuhi kriteria standar minimal Kurikulum Merdeka.",
-        badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
-        isTuntas: true,
-        score: numScore,
-      };
-    } else if (numScore >= 60) {
-      return {
-        status: "Remedial Sebagian",
-        tindakLanjut: "Level Layak: Di bawah kriteria minimal 'Cakap'. Bimbingan latihan terbimbing.",
-        badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
-        isTuntas: false,
-        score: numScore,
-      };
-    } else {
-      return {
-        status: "Remedial Total",
-        tindakLanjut: "Level Baru Berkembang: Perlu bimbingan dasar pemahaman materi.",
-        badgeClass: "bg-red-100 text-red-900 border-red-300",
-        isTuntas: false,
-        score: numScore,
-      };
-    }
-  }
-
-  // Pendekatan Deskripsi Kriteria
-  const minScore = config.nilai_tuntas_minimal || 75;
-  if (numScore >= minScore) {
-    return {
-      status: "Tuntas",
-      tindakLanjut: `Tuntas: Memenuhi minimal ${config.min_kriteria_tuntas || 3} dari ${config.kriteria_list?.length || 4} kriteria konkret.`,
-      badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
-      isTuntas: true,
-      score: numScore,
-    };
-  } else {
-    return {
-      status: "Remedial Sebagian",
-      tindakLanjut: `Belum Tuntas: Belum mencapai syarat minimal ${config.min_kriteria_tuntas || 3} kriteria ketercapaian.`,
-      badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
-      isTuntas: false,
-      score: numScore,
-    };
-  }
+  return evaluateKKTPScore(score, config);
 }
-

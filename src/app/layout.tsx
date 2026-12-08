@@ -21,8 +21,8 @@ export const metadata: Metadata = {
     apple: "/logo.png",
   },
   robots: {
-    index: true,
-    follow: true,
+    index: false,
+    follow: false,
   },
 };
 
@@ -33,9 +33,6 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id">
-      <head>
-        <link rel="icon" href="/logo.png" type="image/png" />
-      </head>
       <body>{children}</body>
     </html>
   );

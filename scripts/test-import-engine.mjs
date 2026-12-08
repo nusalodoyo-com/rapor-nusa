@@ -28,6 +28,7 @@ globalThis.window = {};
 
 // Import modul yang diuji
 const {
+  extractExcelCellValue,
   normalizeNis,
   normalizeStudentName,
   parseCellValue,
@@ -41,20 +42,26 @@ const {
   return await import("../src/lib/excel/importEngine.ts");
 });
 
+const {
+  calculateNilaiMapel,
+  evaluateKKTPScore,
+  isLanguageDevMapel,
+} = await import("../src/lib/grading.ts");
+
 console.log("===============================================================");
-console.log("🚀 MEMULAI PENGUJIAN OTOMATIS: 12 SKENARIO IMPOR INKREMENTAL");
+console.log("🚀 MEMULAI PENGUJIAN OTOMATIS: 17 SKENARIO IMPOR, GRADING & KKTP");
 console.log("===============================================================\n");
 
 let passedCount = 0;
-let totalCount = 12;
+let totalCount = 17;
 
 function runTest(num, name, fn) {
   try {
     fn();
-    console.log(`✅ [TEST ${num}/12 PASSED] ${name}`);
+    console.log(`✅ [TEST ${num}/${totalCount} PASSED] ${name}`);
     passedCount++;
   } catch (err) {
-    console.error(`❌ [TEST ${num}/12 FAILED] ${name}`);
+    console.error(`❌ [TEST ${num}/${totalCount} FAILED] ${name}`);
     console.error(err);
     process.exitCode = 1;
   }
@@ -412,11 +419,11 @@ runTest(11, "Jalankan 'Urungkan impor ini' -> seluruh data kembali persis ke sna
   );
 
   assert.ok(savedRecord, "Snapshot harus tersimpan");
-  const history = getImportHistory("mts", "matematika", "VII A");
+  const history = getImportHistory("mts", "matematika", "VII A", "2026/2027", "1");
   assert.equal(history.length, 1, "Riwayat impor harus bertambah 1");
 
   // Sekarang lakukan Rollback (Undo)
-  const rollbackRes = rollbackImport("mts", "matematika", "VII A", savedRecord.id);
+  const rollbackRes = rollbackImport("mts", "matematika", "VII A", savedRecord.id, "2026/2027", "1", false);
   assert.equal(rollbackRes.success, true, "Rollback harus sukses");
   assert.deepEqual(rollbackRes.restoredData, previousSnapshot, "Data hasil restore harus identik dengan snapshot lama");
 
@@ -466,6 +473,170 @@ runTest(12, "Impor 3 format template RDM (Formatif, PTS, PAS) bergantian -> semu
   assert.equal(finalS1.nilai_uts, 90, "UTS dari RDM PTS tetap ada");
   assert.equal(finalS1.nilai_uas, 92, "UAS dari RDM PAS tetap ada");
   assert.ok(finalS1.nilai_akhir > 0, "Nilai akhir terhitung dengan benar");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 13: Unwrap objek sel ExcelJS (formula, richText, error, desimal koma)
+// -------------------------------------------------------------
+runTest(13, "Unwrap sel ExcelJS ({ formula, result }, { richText }, { error }, desimal koma)", () => {
+  assert.equal(extractExcelCellValue({ formula: "AVERAGE(B7:E7)", result: 88 }), 88);
+  assert.equal(extractExcelCellValue({ richText: [{ text: "9" }, { text: "2" }] }), "92");
+  assert.equal(extractExcelCellValue({ text: "Ahmad", hyperlink: "mailto:a@b.com" }), "Ahmad");
+
+  const parsedFormula = parseCellValue({ formula: "ROUND(87.6,0)", result: 88 });
+  assert.equal(parsedFormula.isInvalid, false);
+  assert.equal(parsedFormula.numericValue, 88);
+
+  const parsedComma = parseCellValue("85,5");
+  assert.equal(parsedComma.isInvalid, false);
+  assert.equal(parsedComma.numericValue, 85.5);
+
+  const parsedErr = parseCellValue({ formula: "1/0", result: { error: "#DIV/0!" } });
+  assert.equal(parsedErr.isInvalid, true, "Sel error Excel harus ditolak sebagai INVALID");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 14: Isolasi periode (tahun/semester) & proteksi lock pada Riwayat Impor/Undo
+// -------------------------------------------------------------
+runTest(14, "Riwayat Impor terisolasi per tahun/semester & Rollback ditolak saat terkunci", () => {
+  localStorage.clear();
+  const snap1 = saveImportSnapshot(
+    "mts",
+    "matematika",
+    "VII-A",
+    "2026/2027",
+    "1",
+    "sem1.xlsx",
+    initialStudents,
+    initialStudents,
+    "Impor Sem 1"
+  );
+  assert.ok(snap1);
+
+  const histSem1 = getImportHistory("mts", "matematika", "VII A", "2026/2027", "1");
+  const histSem2 = getImportHistory("mts", "matematika", "VII-A", "2026/2027", "2");
+  assert.equal(histSem1.length, 1, "Sem 1 harus memiliki 1 riwayat (normalisasi kelas VII-A vs VII A)");
+  assert.equal(histSem2.length, 0, "Sem 2 TIDAK boleh melihat riwayat impor Sem 1");
+
+  const blockedRes = rollbackImport("mts", "matematika", "VII-A", snap1.id, "2026/2027", "1", true);
+  assert.equal(blockedRes.success, false, "Rollback harus ditolak ketika status nilai terkunci (isLocked=true)");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 15: Deduplikasi baris siswa ganda & pembatalan DELETE (use_old)
+// -------------------------------------------------------------
+runTest(15, "Deduplikasi baris siswa ganda & opsi Pertahankan pada sel DELETE", () => {
+  const base = JSON.parse(JSON.stringify(initialStudents));
+  base[0].nilai_harian_1 = 80;
+  base[0].nilai_harian_2 = 90;
+
+  const incomingDup = [
+    { nis: "16001", nama_siswa: "Ahmad Dahlan", nilai_harian_1: 85, nilai_harian_2: "HAPUS" },
+    { nis: "16001", nama_siswa: "Ahmad Dahlan", nilai_harian_1: 95 },
+  ];
+
+  const diff = computeImportDiff(base, incomingDup);
+  const h1Diffs = diff.cellDiffs.filter(d => d.id === "16001_nilai_harian_1");
+  assert.equal(h1Diffs.length, 1, "Tidak boleh ada duplikasi diff.id untuk siswa & field yang sama");
+  assert.equal(h1Diffs[0].newValue, 95, "Baris terakhir yang non-kosong harus menang");
+
+  // Guru menolak hapus H2 (pilih 'use_old') dan menerima H1 baru (95)
+  const applyRes = applyImportDiff(base, diff, {
+    "16001_nilai_harian_1": "use_new",
+    "16001_nilai_harian_2": "use_old",
+  });
+  const s1 = applyRes.mergedData.find(s => s.nis === "16001");
+  assert.equal(s1.nilai_harian_1, 95);
+  assert.equal(s1.nilai_harian_2, 90, "H2 harus dipertahankan saat guru menolak DELETE");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 16: Kontrak grading.ts (Bobot 0%, materi tanpa skor, Mode Ringkas, EDP/ADP sub_skills)
+// -------------------------------------------------------------
+runTest(16, "Kontrak grading.ts: bobot 0%, materi tanpa skor, Mode Ringkas & EDP/ADP sub_skills", () => {
+  // Bobot STS = 0% (Formatif 60%, STS 0%, SAS 40%)
+  const resZeroSts = calculateNilaiMapel(
+    {
+      materi_1: "M1",
+      materi_2: "M2",
+      materi_3: "M3",
+      materi_4: "M4",
+      nilai_harian_1: 80,
+      nilai_harian_2: 0,
+      nilai_harian_3: 0,
+      nilai_harian_4: 0,
+      nilai_uts: 0,
+      nilai_uas: 90,
+    },
+    { bobot_formatif: 60, bobot_sts: 0, bobot_sas: 40 }
+  );
+  // Formatif avg harus 80 (bukan 80/4 = 20!), NA = 80*0.6 + 0*0 + 90*0.4 = 48 + 36 = 84
+  assert.equal(resZeroSts.avgFormatif, 80, "Materi terisi tanpa skor tidak boleh menurunkan rata-rata formatif");
+  assert.equal(resZeroSts.nilaiAkhir, 84, "Bobot 0% pada STS harus dihitung sebagai 0, bukan fallback 25%");
+
+  // Mode Ringkas manual NA
+  const resManual = calculateNilaiMapel({
+    nilai_harian_1: 0,
+    nilai_harian_2: 0,
+    nilai_harian_3: 0,
+    nilai_harian_4: 0,
+    nilai_uts: 0,
+    nilai_uas: 0,
+    nilai_akhir: 87,
+    is_manual_na: true,
+  });
+  assert.equal(resManual.nilaiAkhir, 87, "Nilai akhir manual Mode Ringkas tidak boleh tertimpa 0");
+  assert.equal(resManual.predikat, "B");
+  assert.equal(resManual.isManualNa, true);
+
+  // EDP/ADP sub_skills hanya untuk EDP/ADP saat applyImportDiff
+  assert.equal(isLanguageDevMapel("EDP"), true);
+  assert.equal(isLanguageDevMapel("PJOK"), false);
+
+  const edpStudent = [{ ...initialStudents[0], kode_mapel: "EDP", nilai_harian_1: 0 }];
+  const edpDiff = computeImportDiff(edpStudent, [{ nis: "16001", nilai_harian_1: 88, nilai_harian_2: 84 }]);
+  const edpMerged = applyImportDiff(edpStudent, edpDiff, {
+    "16001_nilai_harian_1": "use_new",
+    "16001_nilai_harian_2": "use_new",
+  }).mergedData[0];
+  assert.deepEqual(edpMerged.sub_skills, { reading: 88, speaking: 84, listening: 0, writing: 0 });
+
+  const mtkMerged = applyImportDiff(initialStudents, computeImportDiff(initialStudents, [{ nis: "16001", nilai_harian_1: 88 }]), {
+    "16001_nilai_harian_1": "use_new",
+  }).mergedData[0];
+  assert.equal(mtkMerged.sub_skills, undefined, "Mapel non-EDP/ADP tidak boleh memiliki sub_skills");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 17: evaluateKKTPScore membaca interval kustom & rubrik_level_min secara nyata
+// -------------------------------------------------------------
+runTest(17, "evaluateKKTPScore membaca interval_items kustom & rubrik_level_min", () => {
+  const customIntervalCfg = {
+    id: "k1",
+    madrasah_id: "ma",
+    kode_mapel: "MTK",
+    kelas: "10A",
+    tahun: "2026/2027",
+    semester: "1",
+    tujuan_pembelajaran: "TP",
+    pendekatan: "interval",
+    kriteria_list: [],
+    min_kriteria_tuntas: 3,
+    rubrik_level_min: "Cakap",
+    rubrik_items: [],
+    interval_items: [
+      { min: 0, max: 49, kategori: "Remedial Total", keterangan: "", tindak_lanjut: "Rem Total" },
+      { min: 50, max: 79, kategori: "Remedial Sebagian", keterangan: "", tindak_lanjut: "Rem Sebagian" },
+      { min: 80, max: 94, kategori: "Tuntas", keterangan: "", tindak_lanjut: "Tuntas" },
+      { min: 95, max: 100, kategori: "Pengayaan", keterangan: "", tindak_lanjut: "Pengayaan" },
+    ],
+    nilai_tuntas_minimal: 80,
+  };
+  assert.equal(evaluateKKTPScore(78, customIntervalCfg).isTuntas, false, "Skor 78 harus belum tuntas saat interval Tuntas >= 80");
+  assert.equal(evaluateKKTPScore(82, customIntervalCfg).isTuntas, true, "Skor 82 harus tuntas saat interval Tuntas >= 80");
+
+  const rubrikMahirCfg = { ...customIntervalCfg, pendekatan: "rubrik", rubrik_level_min: "Mahir", nilai_tuntas_minimal: 85 };
+  assert.equal(evaluateKKTPScore(76, rubrikMahirCfg).isTuntas, false, "Skor 76 harus belum tuntas saat rubrik_level_min = Mahir");
 });
 
 console.log("\n===============================================================");
