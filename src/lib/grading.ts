@@ -2,11 +2,13 @@ import type {
   BobotNilai,
   KKTPConfig,
   MadrasahId,
+  NilaiMapelItem,
   SubSkillsLanguage,
 } from "@/types";
 
 // =====================================================================
-// SINGLE SOURCE OF TRUTH: NORMALISASI KELAS, TINGKAT, FASE, KKM, NILAI & KKTP
+// SINGLE SOURCE OF TRUTH: NORMALISASI KELAS, TINGKAT, FASE, KKM, NILAI,
+// BOBOT PROPORSIONAL, CAPAIAN KOMPETENSI & KKTP
 // Pure module — aman diimpor oleh Browser maupun Node.js (tanpa DOM/localStorage)
 // =====================================================================
 
@@ -139,6 +141,109 @@ export function isLanguageDevMapel(kodeMapel?: string, namaMapel?: string): bool
   );
 }
 
+// =====================================================================
+// BOBOT PROPORSIONAL BERIMBANG (DINAMIS 100 / N KOMPONEN AKTIF)
+// =====================================================================
+export type WeightComponentKey = "formatif" | "sts" | "sas";
+
+/**
+ * Menghitung komposisi bobot "Proporsional Berimbang" berdasarkan komponen aktif:
+ * - 3 aktif: 33.33, 33.33, 33.34 (total tepat 100)
+ * - 2 aktif: 50, 50 (komponen nonaktif 0, total tepat 100)
+ * - 1 aktif: 100 (lainnya 0, total tepat 100)
+ * - 0 aktif (kosong): fallback ke 3 komponen aktif (33.33, 33.33, 33.34)
+ */
+export function calculateProportionalWeights(activeComponents: WeightComponentKey[]): {
+  bobot_formatif: number;
+  bobot_sts: number;
+  bobot_sas: number;
+} {
+  const canonicalOrder: WeightComponentKey[] = ["formatif", "sts", "sas"];
+  const uniqueActive = canonicalOrder.filter((k) => activeComponents.includes(k));
+  const effectiveActive = uniqueActive.length > 0 ? uniqueActive : canonicalOrder;
+
+  const result = {
+    bobot_formatif: 0,
+    bobot_sts: 0,
+    bobot_sas: 0,
+  };
+
+  if (effectiveActive.length === 3) {
+    return {
+      bobot_formatif: 33.33,
+      bobot_sts: 33.33,
+      bobot_sas: 33.34,
+    };
+  }
+
+  const baseShare = Math.floor((100 / effectiveActive.length) * 100) / 100;
+  let assignedTotal = 0;
+
+  effectiveActive.forEach((key, index) => {
+    const isLast = index === effectiveActive.length - 1;
+    const share = isLast
+      ? Math.round((100 - assignedTotal) * 100) / 100
+      : baseShare;
+    assignedTotal = Math.round((assignedTotal + share) * 100) / 100;
+
+    if (key === "formatif") result.bobot_formatif = share;
+    else if (key === "sts") result.bobot_sts = share;
+    else if (key === "sas") result.bobot_sas = share;
+  });
+
+  return result;
+}
+
+/**
+ * Validasi & normalisasi bobot desimal (toleransi floating-point <= 0.05)
+ * agar total yang tersimpan selalu tepat 100.00.
+ */
+export function validateAndNormalizeBobot(
+  bF: number,
+  bSts: number,
+  bSas: number
+): { valid: boolean; bobot_formatif: number; bobot_sts: number; bobot_sas: number; total: number } {
+  if (
+    !Number.isFinite(bF) ||
+    !Number.isFinite(bSts) ||
+    !Number.isFinite(bSas) ||
+    bF < 0 ||
+    bSts < 0 ||
+    bSas < 0
+  ) {
+    return { valid: false, bobot_formatif: 0, bobot_sts: 0, bobot_sas: 0, total: 0 };
+  }
+
+  const rF = Math.round(bF * 100) / 100;
+  const rSts = Math.round(bSts * 100) / 100;
+  const rSas = Math.round(bSas * 100) / 100;
+  const total = Math.round((rF + rSts + rSas) * 100) / 100;
+
+  if (Math.abs(total - 100) > 0.05) {
+    return { valid: false, bobot_formatif: rF, bobot_sts: rSts, bobot_sas: rSas, total };
+  }
+
+  // Sesuaikan residual floating-point <= 0.05 pada komponen terakhir yang > 0 agar jumlah tepat 100
+  const diff = Math.round((100 - total) * 100) / 100;
+  let normF = rF;
+  let normSts = rSts;
+  let normSas = rSas;
+
+  if (diff !== 0) {
+    if (normSas > 0) normSas = Math.round((normSas + diff) * 100) / 100;
+    else if (normSts > 0) normSts = Math.round((normSts + diff) * 100) / 100;
+    else normF = Math.round((normF + diff) * 100) / 100;
+  }
+
+  return {
+    valid: true,
+    bobot_formatif: normF,
+    bobot_sts: normSts,
+    bobot_sas: normSas,
+    total: 100,
+  };
+}
+
 export function clampScore(val: number): number {
   if (!Number.isFinite(val)) return 0;
   if (val < 0) return 0;
@@ -162,6 +267,8 @@ export interface NilaiCalculationInput {
   nilai_harian_2?: number | null;
   nilai_harian_3?: number | null;
   nilai_harian_4?: number | null;
+  nilai_harian_5?: number | null;
+  nilai_harian_6?: number | null;
   nilai_uts?: number | null;
   nilai_uas?: number | null;
   nilai_akhir?: number | null;
@@ -171,6 +278,14 @@ export interface NilaiCalculationInput {
   materi_2?: string;
   materi_3?: string;
   materi_4?: string;
+  materi_5?: string;
+  materi_6?: string;
+  self_report_1?: string;
+  self_report_2?: string;
+  self_report_3?: string;
+  self_report_4?: string;
+  self_report_5?: string;
+  self_report_6?: string;
   sub_skills?: SubSkillsLanguage;
 }
 
@@ -218,12 +333,13 @@ export function calculatePredikat(
 }
 
 /**
- * Single Source of Truth perhitungan Nilai Akhir (Murni & Olahan), Rata-Rata Formatif, & Predikat.
- * - Menggunakan `??` untuk bobot sehingga bobot 0% (mis. STS=0%, Formatif=60%, SAS=40%) sah.
- * - Rata-rata formatif HANYA membagi slot H1..H4 yang benar-benar terisi nilai
- *   (TIDAK terpengaruh oleh string `materi_1..4` yang terisi tanpa skor).
+ * Single Source of Truth perhitungan Nilai Akhir (Murni & Olahan), Rata-Rata Formatif (PH1–PH6), & Predikat.
+ * - Mendukung hingga 6 kolom PH (PH1–PH6) dan tetap 100% backward-compatible dengan data lama PH1–PH4.
+ * - Menggunakan `??` untuk bobot sehingga bobot 0% maupun bobot desimal (33.33/33.33/33.34) sah.
+ * - Rata-rata formatif HANYA membagi slot PH1..PH6 yang benar-benar terisi nilai
+ *   (TIDAK terpengaruh oleh string `materi_1..6` yang terisi tanpa skor).
  * - Mempertahankan `nilai_akhir` manual Mode Ringkas (`is_manual_na === true` atau
- *   semua komponen H1..H4/STS/SAS kosong/0 sementara `nilai_akhir > 0`).
+ *   semua komponen PH1..PH6/STS/SAS kosong/0 sementara `nilai_akhir > 0`).
  * - Mendukung dual-grading (murni vs olahan >= KKM).
  */
 export function calculateNilaiMapel(
@@ -244,6 +360,8 @@ export function calculateNilaiMapel(
     parseOptionalScore(item.nilai_harian_2),
     parseOptionalScore(item.nilai_harian_3),
     parseOptionalScore(item.nilai_harian_4),
+    parseOptionalScore(item.nilai_harian_5),
+    parseOptionalScore(item.nilai_harian_6),
   ];
 
   let totFormatif = 0;
@@ -358,6 +476,144 @@ export function calculateNilaiMapel(
     hasScore: false,
     isManualNa: false,
   };
+}
+
+// =====================================================================
+// GENERATOR DESKRIPSI CAPAIAN KOMPETENSI OTOMATIS (KMA 1503 / KURMER)
+// =====================================================================
+export interface GenerateCapaianOptions {
+  kkm?: number;
+  namaMapel?: string;
+  isLanguageDev?: boolean;
+  materis?: string[];
+}
+
+/**
+ * Menyusun deskripsi Capaian Kompetensi Bahasa Indonesia secara otomatis, natural,
+ * dan spesifik berdasarkan seluruh PH1–PH6 yang terisi nilai (atau fallback STS/SAS/NA).
+ * Mengembalikan "" jika siswa belum memiliki nilai sama sekali.
+ */
+export function generateCapaianKompetensi(
+  item: Partial<NilaiMapelItem>,
+  options?: GenerateCapaianOptions
+): string {
+  const kkm =
+    options?.kkm && Number.isFinite(options.kkm) && options.kkm > 0
+      ? clampScore(options.kkm)
+      : getStandardKKM(item.kode_mapel || "", options?.namaMapel || "");
+
+  const kodeUpper = (item.kode_mapel || "").trim().toUpperCase();
+  const isLangDev = Boolean(
+    options?.isLanguageDev ?? isLanguageDevMapel(item.kode_mapel, options?.namaMapel)
+  );
+  const namaMapel = (options?.namaMapel || item.kode_mapel || "mata pelajaran ini").trim();
+
+  const defaultLdpLabels =
+    kodeUpper === "ADP" || namaMapel.toUpperCase().includes("ARAB")
+      ? ["keterampilan Qira'ah (Membaca)", "keterampilan Kalam (Berbicara)", "keterampilan Istima' (Menyimak)", "keterampilan Kitabah (Menulis)"]
+      : ["keterampilan Reading", "keterampilan Speaking", "keterampilan Listening", "keterampilan Writing"];
+
+  const rawSlots: Array<{ score: number | null; materi?: string; index: number }> = [
+    { score: parseOptionalScore(item.nilai_harian_1), materi: options?.materis?.[0] || item.materi_1, index: 1 },
+    { score: parseOptionalScore(item.nilai_harian_2), materi: options?.materis?.[1] || item.materi_2, index: 2 },
+    { score: parseOptionalScore(item.nilai_harian_3), materi: options?.materis?.[2] || item.materi_3, index: 3 },
+    { score: parseOptionalScore(item.nilai_harian_4), materi: options?.materis?.[3] || item.materi_4, index: 4 },
+    { score: parseOptionalScore(item.nilai_harian_5), materi: options?.materis?.[4] || item.materi_5, index: 5 },
+    { score: parseOptionalScore(item.nilai_harian_6), materi: options?.materis?.[5] || item.materi_6, index: 6 },
+  ];
+
+  const filledSlots = rawSlots
+    .filter((s): s is { score: number; materi?: string; index: number } => s.score !== null && s.score > 0)
+    .map((s) => {
+      const cleanMateri = (s.materi || "").trim();
+      const label = cleanMateri
+        ? cleanMateri
+        : isLangDev && s.index <= 4
+          ? defaultLdpLabels[s.index - 1]
+          : `materi Lingkup ${s.index}`;
+      return { score: s.score, label, index: s.index };
+    });
+
+  // Kasus A: >= 2 PH terisi nilai -> sebutkan kompetensi tertinggi & area peningkatan/konsistensi
+  if (filledSlots.length >= 2) {
+    const sorted = [...filledSlots].sort((a, b) => b.score - a.score);
+    const highest = sorted[0];
+    const lowest = sorted[sorted.length - 1];
+
+    if (highest.score === lowest.score) {
+      if (highest.score >= 90) {
+        return `Menunjukkan penguasaan sangat mahir dan konsisten pada seluruh kompetensi yang dinilai, termasuk ${highest.label} dan ${lowest.label}.`;
+      }
+      if (highest.score >= kkm) {
+        return `Menunjukkan penguasaan baik dan konsisten dalam ${highest.label} serta ${lowest.label} sesuai KKTP.`;
+      }
+      return `Masih memerlukan bimbingan dan penguatan lebih lanjut dalam ${highest.label} serta ${lowest.label} agar mencapai ketuntasan KKTP.`;
+    }
+
+    let kalimatKekuatan: string;
+    if (highest.score >= 90) {
+      kalimatKekuatan = `Menunjukkan penguasaan sangat baik dalam ${highest.label}.`;
+    } else if (highest.score >= kkm) {
+      kalimatKekuatan = `Menunjukkan penguasaan baik dalam ${highest.label}.`;
+    } else {
+      kalimatKekuatan = `Menunjukkan capaian cukup dalam ${highest.label}, namun tetap membutuhkan pendampingan.`;
+    }
+
+    let kalimatPeningkatan: string;
+    if (lowest.score < kkm) {
+      kalimatPeningkatan = `Perlu bimbingan dan penguatan lebih lanjut dalam ${lowest.label} agar mencapai ketuntasan KKTP.`;
+    } else if (lowest.score >= 90) {
+      kalimatPeningkatan = `Secara keseluruhan konsisten sangat mahir dan melampaui KKTP, termasuk dalam ${lowest.label}.`;
+    } else {
+      kalimatPeningkatan = `Perlu peningkatan dan latihan berkelanjutan dalam ${lowest.label} untuk mencapai hasil yang lebih optimal.`;
+    }
+
+    return `${kalimatKekuatan} ${kalimatPeningkatan}`;
+  }
+
+  // Kasus B: tepat 1 PH terisi nilai
+  if (filledSlots.length === 1) {
+    const only = filledSlots[0];
+    if (only.score >= 90) {
+      return `Menunjukkan penguasaan sangat baik dan melampaui KKTP dalam ${only.label}.`;
+    }
+    if (only.score >= kkm) {
+      return `Menunjukkan penguasaan baik dan telah mencapai kompetensi KKTP dalam ${only.label}.`;
+    }
+    return `Masih memerlukan bimbingan dan penguatan lebih lanjut dalam ${only.label} agar mencapai ketuntasan KKTP.`;
+  }
+
+  // Kasus C: tidak ada PH terisi -> fallback ke STS / SAS / Nilai Akhir (atau sub_skills EDP/ADP)
+  const calc = calculateNilaiMapel(item, undefined, { kkm, useOlahan: false });
+  const subSkillScores = item.sub_skills
+    ? [
+        parseOptionalScore(item.sub_skills.reading),
+        parseOptionalScore(item.sub_skills.speaking),
+        parseOptionalScore(item.sub_skills.listening),
+        parseOptionalScore(item.sub_skills.writing),
+      ].filter((v): v is number => v !== null && v > 0)
+    : [];
+
+  const subSkillAvg =
+    subSkillScores.length > 0
+      ? Math.round(subSkillScores.reduce((a, b) => a + b, 0) / subSkillScores.length)
+      : 0;
+
+  const fallbackScore = calc.hasScore
+    ? calc.nilaiAkhirMurni || calc.nilaiAkhir
+    : parseOptionalScore(item.nilai_akhir) || subSkillAvg;
+
+  if (!fallbackScore || fallbackScore <= 0) {
+    return "";
+  }
+
+  if (fallbackScore >= 90) {
+    return `Menunjukkan penguasaan sangat baik dan melampaui KKTP pada capaian pembelajaran ${namaMapel}.`;
+  }
+  if (fallbackScore >= kkm) {
+    return `Menunjukkan penguasaan baik dan telah mencapai ketuntasan pada capaian pembelajaran ${namaMapel}.`;
+  }
+  return `Masih memerlukan bimbingan dan penguatan pada capaian pembelajaran ${namaMapel} agar mencapai ketuntasan KKTP.`;
 }
 
 export interface StudentKKTPEvaluation {

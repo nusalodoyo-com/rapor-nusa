@@ -28,8 +28,11 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
-import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM } from "@/lib/grading";
+import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
 import HelpTooltip from "@/components/ui/HelpTooltip";
+
+const formatBobot = (val?: number, fallback = 25): string =>
+  Number((val ?? fallback).toFixed(2)).toString();
 
 // Lazy loading modal KKTP untuk meringankan bundle utama
 const KelolaKKTPModal = dynamic(() => import("./guru/KelolaKKTPModal"), {
@@ -280,8 +283,10 @@ export default function NilaiMapelTable({
   const [materi2, setMateri2] = useState("");
   const [materi3, setMateri3] = useState("");
   const [materi4, setMateri4] = useState("");
+  const [materi5, setMateri5] = useState("");
+  const [materi6, setMateri6] = useState("");
 
-  // Mode Tampilan: 'lengkap' (Semua H1-H4, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
+  // Mode Tampilan: 'lengkap' (Semua H1-H6, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
   const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
   // Toggle Kolom Isian Self Report Harian (agar tabel tetap ramping saat entri angka)
   const [showSelfReport, setShowSelfReport] = useState(false);
@@ -364,6 +369,8 @@ export default function NilaiMapelTable({
       const foundM2 = initialData.find(r => r.materi_2 && r.materi_2.trim())?.materi_2?.trim() || "";
       const foundM3 = initialData.find(r => r.materi_3 && r.materi_3.trim())?.materi_3?.trim() || "";
       const foundM4 = initialData.find(r => r.materi_4 && r.materi_4.trim())?.materi_4?.trim() || "";
+      const foundM5 = initialData.find(r => r.materi_5 && r.materi_5.trim())?.materi_5?.trim() || "";
+      const foundM6 = initialData.find(r => r.materi_6 && r.materi_6.trim())?.materi_6?.trim() || "";
 
       const defaultM1 = isLanguageDevProgram
         ? (isEDP ? "Reading Comprehension" : "Qira'ah (Membaca Teks Arab)")
@@ -382,11 +389,15 @@ export default function NilaiMapelTable({
       setMateri2(foundM2 || defaultM2);
       setMateri3(foundM3 || defaultM3);
       setMateri4(foundM4 || defaultM4);
+      setMateri5(isLanguageDevProgram ? "" : foundM5);
+      setMateri6(isLanguageDevProgram ? "" : foundM6);
     } else {
       setMateri1("");
       setMateri2("");
       setMateri3("");
       setMateri4("");
+      setMateri5("");
+      setMateri6("");
     }
   }, [initialData, contextKey, isLanguageDevProgram, isEDP]);
 
@@ -413,6 +424,7 @@ export default function NilaiMapelTable({
   );
 
   const buildPayload = useCallback((): NilaiMapelItem[] => {
+    const materis = [materi1, materi2, materi3, materi4, materi5, materi6];
     return data.map(item => {
       const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
       const h1 = Number(item.nilai_harian_1) || 0;
@@ -420,12 +432,16 @@ export default function NilaiMapelTable({
       const h3 = Number(item.nilai_harian_3) || 0;
       const h4 = Number(item.nilai_harian_4) || 0;
 
-      return {
+      const baseRow: NilaiMapelItem = {
         ...item,
         materi_1: materi1,
         materi_2: materi2,
         materi_3: materi3,
         materi_4: materi4,
+        materi_5: isLanguageDevProgram ? undefined : materi5,
+        materi_6: isLanguageDevProgram ? undefined : materi6,
+        nilai_harian_5: isLanguageDevProgram ? undefined : (item.nilai_harian_5 ?? 0),
+        nilai_harian_6: isLanguageDevProgram ? undefined : (item.nilai_harian_6 ?? 0),
         rata_harian_murni: calc.rataHarianMurni,
         rata_harian_olahan: calc.rataHarianOlahan,
         nilai_uts_olahan: calc.stsOlahan,
@@ -444,8 +460,19 @@ export default function NilaiMapelTable({
             }
           : undefined,
       };
+
+      if (!baseRow.is_manual_catatan && calc.hasScore && !(baseRow.catatan_mapel || "").trim()) {
+        baseRow.catatan_mapel = generateCapaianKompetensi(baseRow, {
+          kkm: activeKkm,
+          namaMapel: namaMapel || kodeMapel,
+          isLanguageDev: isLanguageDevProgram,
+          materis,
+        });
+      }
+
+      return baseRow;
     });
-  }, [data, materi1, materi2, materi3, materi4, bobot, activeKkm, isLanguageDevProgram]);
+  }, [data, materi1, materi2, materi3, materi4, materi5, materi6, bobot, activeKkm, isLanguageDevProgram, namaMapel, kodeMapel]);
 
   const formatNowTime = () => {
     const now = new Date();
@@ -481,7 +508,7 @@ export default function NilaiMapelTable({
     };
   }, [isDirty, readOnly, isSaving, data, buildPayload, onSave]);
 
-  // Hitung progres kelengkapan nilai (cek seluruh H1-H4, STS, SAS, NA)
+  // Hitung progres kelengkapan nilai (cek seluruh H1-H6, STS, SAS, NA)
   const progressStats = useMemo(() => {
     const total = data.length;
     if (total === 0) return { total: 0, filled: 0, percent: 0, firstUnfilledNis: null };
@@ -497,6 +524,8 @@ export default function NilaiMapelTable({
             (item.nilai_harian_2 || 0) > 0 ||
             (item.nilai_harian_3 || 0) > 0 ||
             (item.nilai_harian_4 || 0) > 0 ||
+            (item.nilai_harian_5 || 0) > 0 ||
+            (item.nilai_harian_6 || 0) > 0 ||
             (item.nilai_uts || 0) > 0 ||
             (item.nilai_uas || 0) > 0 ||
             (item.nilai_akhir || 0) > 0;
@@ -544,20 +573,36 @@ export default function NilaiMapelTable({
     }
   };
 
-  const handleMateriChange = (idx: 1 | 2 | 3 | 4, value: string) => {
+  const handleMateriChange = (idx: 1 | 2 | 3 | 4 | 5 | 6, value: string) => {
     if (readOnly) return;
     if (idx === 1) setMateri1(value);
     if (idx === 2) setMateri2(value);
     if (idx === 3) setMateri3(value);
     if (idx === 4) setMateri4(value);
+    if (idx === 5) setMateri5(value);
+    if (idx === 6) setMateri6(value);
+
+    const nextMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
+    nextMateris[idx - 1] = value;
 
     setIsDirty(true);
     setSaveStatus("unsaved");
     setData(prev =>
-      prev.map(row => ({
-        ...row,
-        [`materi_${idx}`]: value,
-      }))
+      prev.map(row => {
+        const updatedRow: NilaiMapelItem = {
+          ...row,
+          [`materi_${idx}`]: value,
+        };
+        if (!updatedRow.is_manual_catatan) {
+          updatedRow.catatan_mapel = generateCapaianKompetensi(updatedRow, {
+            kkm: activeKkm,
+            namaMapel: namaMapel || kodeMapel,
+            isLanguageDev: isLanguageDevProgram,
+            materis: nextMateris,
+          });
+        }
+        return updatedRow;
+      })
     );
   };
 
@@ -569,17 +614,27 @@ export default function NilaiMapelTable({
     if (readOnly) return;
     setIsDirty(true);
     setSaveStatus("unsaved");
+    const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
 
     setData(prev =>
       prev.map(row => {
         if (row.nis !== nis) return row;
 
+        if (field === "catatan_mapel") {
+          return {
+            ...row,
+            catatan_mapel: String(val),
+            is_manual_catatan: true,
+          };
+        }
+
         if (
-          field === "catatan_mapel" ||
           field === "self_report_1" ||
           field === "self_report_2" ||
           field === "self_report_3" ||
-          field === "self_report_4"
+          field === "self_report_4" ||
+          field === "self_report_5" ||
+          field === "self_report_6"
         ) {
           return {
             ...row,
@@ -589,7 +644,7 @@ export default function NilaiMapelTable({
 
         if (field === "nilai_akhir") {
           const manualNa = Math.round(Math.min(100, Math.max(0, Number(val) || 0)));
-          return {
+          const nextManualRow: NilaiMapelItem = {
             ...row,
             nilai_akhir: manualNa,
             nilai_olahan: manualNa,
@@ -597,6 +652,15 @@ export default function NilaiMapelTable({
             is_manual_na: manualNa > 0,
             predikat: manualNa > 0 ? calculatePredikat(manualNa, activeKkm) : undefined,
           };
+          if (!nextManualRow.is_manual_catatan) {
+            nextManualRow.catatan_mapel = generateCapaianKompetensi(nextManualRow, {
+              kkm: activeKkm,
+              namaMapel: namaMapel || kodeMapel,
+              isLanguageDev: isLanguageDevProgram,
+              materis: currentMateris,
+            });
+          }
+          return nextManualRow;
         }
 
         const updated: NilaiMapelItem = {
@@ -611,7 +675,7 @@ export default function NilaiMapelTable({
         const h3 = Number(updated.nilai_harian_3) || 0;
         const h4 = Number(updated.nilai_harian_4) || 0;
 
-        return {
+        const nextRow: NilaiMapelItem = {
           ...updated,
           rata_harian_murni: calc.rataHarianMurni,
           rata_harian_olahan: calc.rataHarianOlahan,
@@ -631,68 +695,62 @@ export default function NilaiMapelTable({
               }
             : undefined,
         };
+
+        if (!nextRow.is_manual_catatan) {
+          nextRow.catatan_mapel = generateCapaianKompetensi(nextRow, {
+            kkm: activeKkm,
+            namaMapel: namaMapel || kodeMapel,
+            isLanguageDev: isLanguageDevProgram,
+            materis: currentMateris,
+          });
+        }
+
+        return nextRow;
+      })
+    );
+  };
+
+  const handleResetRowDeskripsi = (nis: string) => {
+    if (readOnly) return;
+    const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
+    setIsDirty(true);
+    setSaveStatus("unsaved");
+    setData(prev =>
+      prev.map(row => {
+        if (row.nis !== nis) return row;
+        const generated = generateCapaianKompetensi(row, {
+          kkm: activeKkm,
+          namaMapel: namaMapel || kodeMapel,
+          isLanguageDev: isLanguageDevProgram,
+          materis: currentMateris,
+        });
+        return {
+          ...row,
+          catatan_mapel: generated,
+          is_manual_catatan: false,
+        };
       })
     );
   };
 
   const handleAutoGenerateDeskripsi = () => {
     if (readOnly) return;
-    const minTuntas = kktpConfig.nilai_tuntas_minimal ?? 75;
-    const highThreshold = Math.min(95, Math.max(85, minTuntas + 10));
+    const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
 
     setIsDirty(true);
     setSaveStatus("unsaved");
     setData(prev =>
       prev.map(row => {
-        // Hanya masukkan materi yang BENAR-BENAR memiliki nilai (> 0)
-        const filledScores = [
-          { name: materi1.trim() || (isLanguageDevProgram ? "Reading" : "Materi 1"), score: Number(row.nilai_harian_1) || 0 },
-          { name: materi2.trim() || (isLanguageDevProgram ? "Speaking" : "Materi 2"), score: Number(row.nilai_harian_2) || 0 },
-          { name: materi3.trim() || (isLanguageDevProgram ? "Listening" : "Materi 3"), score: Number(row.nilai_harian_3) || 0 },
-          { name: materi4.trim() || (isLanguageDevProgram ? "Writing" : "Materi 4"), score: Number(row.nilai_harian_4) || 0 },
-        ].filter(s => s.score > 0 && s.name !== "");
-
-        const calc = calculateNilaiMapel(row, bobot);
-        if (filledScores.length === 0) {
-          // Jika siswa dinilai di Mode Ringkas / hanya STS-SAS tanpa H1-H4, pakai NA + KKTP
-          if (!calc.hasScore) return row;
-          const kktpEval = evaluateStudentKKTP(calc.nilaiAkhir, kktpConfig);
-          const subjectLabel = namaMapel || kodeMapel || "mata pelajaran ini";
-          let desc = "";
-          if (calc.nilaiAkhir >= highThreshold) {
-            desc = `Menunjukkan penguasaan sangat baik pada capaian pembelajaran ${subjectLabel}.`;
-          } else if (kktpEval.isTuntas) {
-            desc = `Menunjukkan penguasaan yang baik dan tuntas pada capaian pembelajaran ${subjectLabel}.`;
-          } else {
-            desc = `Perlu bimbingan dan penguatan lebih lanjut untuk mencapai ketuntasan pada ${subjectLabel}.`;
-          }
-          return { ...row, catatan_mapel: desc };
-        }
-
-        filledScores.sort((a, b) => b.score - a.score);
-        const best = filledScores[0];
-        const lowest = filledScores[filledScores.length - 1];
-
-        let desc = "";
-        if (best.score >= highThreshold) {
-          desc = `Menunjukkan penguasaan sangat baik dalam ${best.name}`;
-        } else if (best.score >= minTuntas) {
-          desc = `Menunjukkan pemahaman yang baik dalam ${best.name}`;
-        } else {
-          desc = `Memerlukan bimbingan dalam memahami ${best.name}`;
-        }
-
-        if (filledScores.length > 1 && lowest.score < minTuntas && lowest.name !== best.name) {
-          desc += `, serta perlu peningkatan pada materi ${lowest.name}.`;
-        } else if (filledScores.length > 1 && lowest.name !== best.name && best.score >= minTuntas) {
-          desc += `, serta cukup baik dalam ${lowest.name}.`;
-        } else {
-          desc += `. Pertahankan motivasi belajar.`;
-        }
-
+        const desc = generateCapaianKompetensi(row, {
+          kkm: activeKkm,
+          namaMapel: namaMapel || kodeMapel,
+          isLanguageDev: isLanguageDevProgram,
+          materis: currentMateris,
+        });
         return {
           ...row,
           catatan_mapel: desc,
+          is_manual_catatan: false,
         };
       })
     );
@@ -817,7 +875,7 @@ export default function NilaiMapelTable({
                 : "Lingkup Materi Pembelajaran (Formatif)"}
             </span>
             <span className="text-[11px] bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-medium">
-              Bobot: Formatif {bobot?.bobot_formatif ?? 50}% | STS {bobot?.bobot_sts ?? 25}% | SAS {bobot?.bobot_sas ?? 25}%
+              Bobot: Formatif {formatBobot(bobot?.bobot_formatif, 50)}% | STS {formatBobot(bobot?.bobot_sts, 25)}% | SAS {formatBobot(bobot?.bobot_sas, 25)}%
             </span>
           </div>
 
@@ -848,17 +906,17 @@ export default function NilaiMapelTable({
                 type="button"
                 onClick={handleAutoGenerateDeskripsi}
                 className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium text-amber-900 bg-amber-50/60 hover:bg-amber-100 border-amber-200"
-                title="Buat kalimat capaian kompetensi secara otomatis berdasarkan nilai tertinggi dan terendah"
+                title="Generate ulang seluruh deskripsi capaian kompetensi otomatis dari nilai PH 1-6 dan KKTP"
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>Otomatiskan Deskripsi</span>
+                <span>Generate Ulang Deskripsi</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Form Input 4 Materi / Sub-Skills */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Form Input 6 Materi (atau 4 Sub-Skills untuk EDP/ADP) */}
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${isLanguageDevProgram ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-[11px] font-semibold text-slate-700 uppercase">
@@ -935,6 +993,48 @@ export default function NilaiMapelTable({
               className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
+          {!isLanguageDevProgram && (
+            <>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                    Materi 5 (Harian 5):
+                  </label>
+                  <HelpTooltip
+                    title="Lingkup Materi 5"
+                    content="Judul pokok bahasan atau tujuan pembelajaran kelima yang dinilai pada asesmen formatif 5."
+                  />
+                </div>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={materi5}
+                  onChange={e => handleMateriChange(5, e.target.value)}
+                  placeholder="Contoh: Penerapan Konsep..."
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                    Materi 6 (Harian 6):
+                  </label>
+                  <HelpTooltip
+                    title="Lingkup Materi 6"
+                    content="Judul pokok bahasan atau tujuan pembelajaran keenam yang dinilai pada asesmen formatif 6."
+                  />
+                </div>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={materi6}
+                  onChange={e => handleMateriChange(6, e.target.value)}
+                  placeholder="Contoh: Analisis Lanjutan..."
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Ringkasan Tujuan Pembelajaran KKTP */}
@@ -1002,7 +1102,7 @@ export default function NilaiMapelTable({
                 <Sliders className="w-3.5 h-3.5 text-emerald-600" />
               )}
               <span className="hidden sm:inline">Bobot:</span>
-              <span>F {bobot?.bobot_formatif ?? 50}% &bull; STS {bobot?.bobot_sts ?? 25}% &bull; SAS {bobot?.bobot_sas ?? 25}%</span>
+              <span>F {formatBobot(bobot?.bobot_formatif, 50)}% &bull; STS {formatBobot(bobot?.bobot_sts, 25)}% &bull; SAS {formatBobot(bobot?.bobot_sas, 25)}%</span>
               <span className={`px-1.5 py-0.2 rounded text-[10px] font-black border ${
                 readOnly
                   ? "bg-amber-100 text-amber-900 border-amber-200"
@@ -1177,13 +1277,39 @@ export default function NilaiMapelTable({
                     </div>
                   </th>
 
+                  {!isLanguageDevProgram && (
+                    <>
+                      {/* H5 */}
+                      <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                        <div className="flex items-center justify-center gap-1">
+                          <span>H5</span>
+                          <HelpTooltip
+                            title="Harian 5 (Asesmen Formatif)"
+                            content="Nilai asesmen formatif materi 5 (skor 0-100)."
+                          />
+                        </div>
+                      </th>
+
+                      {/* H6 */}
+                      <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
+                        <div className="flex items-center justify-center gap-1">
+                          <span>H6</span>
+                          <HelpTooltip
+                            title="Harian 6 (Asesmen Formatif)"
+                            content="Nilai asesmen formatif materi 6 (skor 0-100)."
+                          />
+                        </div>
+                      </th>
+                    </>
+                  )}
+
                   {/* STS */}
                   <th scope="col" className="py-3 px-2 text-center w-16 bg-amber-50/60 text-amber-950 border-b border-slate-200">
                     <div className="flex items-center justify-center gap-1">
                       <span>STS</span>
                       <HelpTooltip
                         title="Sumatif Tengah Semester (STS)"
-                        content={`Nilai tes sumatif di tengah semester (sebelumnya dikenal sebagai PTS). Bobot aktif: ${bobot?.bobot_sts ?? 25}%.`}
+                        content={`Nilai tes sumatif di tengah semester (sebelumnya dikenal sebagai PTS). Bobot aktif: ${formatBobot(bobot?.bobot_sts, 25)}%.`}
                       />
                     </div>
                   </th>
@@ -1194,7 +1320,7 @@ export default function NilaiMapelTable({
                       <span>SAS</span>
                       <HelpTooltip
                         title="Sumatif Akhir Semester (SAS)"
-                        content={`Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot aktif: ${bobot?.bobot_sas ?? 25}%.`}
+                        content={`Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot aktif: ${formatBobot(bobot?.bobot_sas, 25)}%.`}
                       />
                     </div>
                   </th>
@@ -1404,6 +1530,74 @@ export default function NilaiMapelTable({
                         ) : null}
                       </td>
 
+                      {!isLanguageDevProgram && (
+                        <>
+                          {/* H5 */}
+                          <td className="p-1.5 text-center bg-emerald-50/20">
+                            <DebouncedScoreInput
+                              inputRefCallback={el => (inputRefs.current[`${item.nis}-h5`] = el)}
+                              cellId={`${item.nis}-h5`}
+                              disabled={readOnly}
+                              value={item.nilai_harian_5 ?? 0}
+                              onChange={val => handleRowChange(item.nis, "nilai_harian_5", val)}
+                              onNavigateDown={() => navigateVertical(idx, "h5", "down")}
+                              onNavigateUp={() => navigateVertical(idx, "h5", "up")}
+                            />
+                            {showSelfReport ? (
+                              <input
+                                type="text"
+                                disabled={readOnly}
+                                placeholder="Catatan tugas..."
+                                value={item.self_report_5 || ""}
+                                onChange={e => handleRowChange(item.nis, "self_report_5", e.target.value)}
+                                className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                                title="Catatan mandiri tugas harian 5"
+                              />
+                            ) : item.self_report_5 ? (
+                              <span
+                                className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                                title={`Catatan: ${item.self_report_5}`}
+                                onClick={() => setShowSelfReport(true)}
+                              >
+                                {item.self_report_5}
+                              </span>
+                            ) : null}
+                          </td>
+
+                          {/* H6 */}
+                          <td className="p-1.5 text-center bg-emerald-50/20">
+                            <DebouncedScoreInput
+                              inputRefCallback={el => (inputRefs.current[`${item.nis}-h6`] = el)}
+                              cellId={`${item.nis}-h6`}
+                              disabled={readOnly}
+                              value={item.nilai_harian_6 ?? 0}
+                              onChange={val => handleRowChange(item.nis, "nilai_harian_6", val)}
+                              onNavigateDown={() => navigateVertical(idx, "h6", "down")}
+                              onNavigateUp={() => navigateVertical(idx, "h6", "up")}
+                            />
+                            {showSelfReport ? (
+                              <input
+                                type="text"
+                                disabled={readOnly}
+                                placeholder="Catatan tugas..."
+                                value={item.self_report_6 || ""}
+                                onChange={e => handleRowChange(item.nis, "self_report_6", e.target.value)}
+                                className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                                title="Catatan mandiri tugas harian 6"
+                              />
+                            ) : item.self_report_6 ? (
+                              <span
+                                className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                                title={`Catatan: ${item.self_report_6}`}
+                                onClick={() => setShowSelfReport(true)}
+                              >
+                                {item.self_report_6}
+                              </span>
+                            ) : null}
+                          </td>
+                        </>
+                      )}
+
                       {/* STS */}
                       <td className="p-1.5 text-center bg-amber-50/20">
                         <DebouncedScoreInput
@@ -1520,15 +1714,49 @@ export default function NilaiMapelTable({
 
                   {/* Catatan / Lingkup Kompetensi RDM */}
                   <td className="p-1.5">
-                    <DebouncedTextInput
-                      inputRefCallback={el => (inputRefs.current[`${item.nis}-cat`] = el)}
-                      disabled={readOnly}
-                      value={item.catatan_mapel || ""}
-                      onChange={val => handleRowChange(item.nis, "catatan_mapel", val)}
-                      onNavigateDown={() => navigateVertical(idx, "cat", "down")}
-                      onNavigateUp={() => navigateVertical(idx, "cat", "up")}
-                      placeholder="Ketik catatan capaian kompetensi..."
-                    />
+                    <div className="space-y-1">
+                      <DebouncedTextInput
+                        inputRefCallback={el => (inputRefs.current[`${item.nis}-cat`] = el)}
+                        disabled={readOnly}
+                        value={item.catatan_mapel || ""}
+                        onChange={val => handleRowChange(item.nis, "catatan_mapel", val)}
+                        onNavigateDown={() => navigateVertical(idx, "cat", "down")}
+                        onNavigateUp={() => navigateVertical(idx, "cat", "up")}
+                        placeholder="Otomatis terisi saat nilai diinput..."
+                      />
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        {item.is_manual_catatan ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            Manual
+                          </span>
+                        ) : (item.catatan_mapel || "").trim() ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            Otomatis
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 italic">
+                            Belum ada deskripsi
+                          </span>
+                        )}
+
+                        {!readOnly && (item.is_manual_catatan || calc.hasScore) && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetRowDeskripsi(item.nis)}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-emerald-700 transition px-1 py-0.5 rounded hover:bg-emerald-50"
+                            title={
+                              item.is_manual_catatan
+                                ? "Kembalikan ke deskripsi otomatis berdasarkan nilai PH & KKTP"
+                                : "Generate ulang deskripsi otomatis baris ini"
+                            }
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>{item.is_manual_catatan ? "Reset Otomatis" : "Perbarui"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </td>
                 </tr>
               );

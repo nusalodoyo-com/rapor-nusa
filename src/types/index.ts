@@ -135,6 +135,12 @@ export interface NilaiMapelItem {
   materi_4?: string;
   nilai_harian_4: number;
   self_report_4?: string;
+  materi_5?: string;
+  nilai_harian_5?: number | null;
+  self_report_5?: string;
+  materi_6?: string;
+  nilai_harian_6?: number | null;
+  self_report_6?: string;
 
   // Agregat Harian
   rata_harian_murni?: number;
@@ -154,6 +160,7 @@ export interface NilaiMapelItem {
 
   predikat?: 'A' | 'B' | 'C' | 'D';
   catatan_mapel?: string;
+  is_manual_catatan?: boolean;
   sub_skills?: SubSkillsLanguage;
 }
 
@@ -349,6 +356,17 @@ export interface MatriksOverviewMadrasah {
   kelas_sebagian: number;
   kelas_kosong: number;
   list_kelas: MatriksKelasProgress[];
+}
+
+export interface KelasMapelProgressItem {
+  kelas: string;
+  kodeMapel: string;
+  namaMapel: string;
+  totalSiswa: number;
+  siswaTernilai: number;
+  percent: number;
+  isSent: boolean;
+  status: "lengkap" | "sebagian" | "belum";
 }
 
 export interface SchoolConfig {

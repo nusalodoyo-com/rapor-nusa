@@ -44,16 +44,19 @@ const {
 
 const {
   calculateNilaiMapel,
+  calculateProportionalWeights,
+  validateAndNormalizeBobot,
+  generateCapaianKompetensi,
   evaluateKKTPScore,
   isLanguageDevMapel,
 } = await import("../src/lib/grading.ts");
 
 console.log("===============================================================");
-console.log("🚀 MEMULAI PENGUJIAN OTOMATIS: 17 SKENARIO IMPOR, GRADING & KKTP");
+console.log("🚀 MEMULAI PENGUJIAN OTOMATIS: 21 SKENARIO IMPOR, PH6, BOBOT & DESKRIPSI");
 console.log("===============================================================\n");
 
 let passedCount = 0;
-let totalCount = 17;
+let totalCount = 21;
 
 function runTest(num, name, fn) {
   try {
@@ -637,6 +640,205 @@ runTest(17, "evaluateKKTPScore membaca interval_items kustom & rubrik_level_min"
 
   const rubrikMahirCfg = { ...customIntervalCfg, pendekatan: "rubrik", rubrik_level_min: "Mahir", nilai_tuntas_minimal: 85 };
   assert.equal(evaluateKKTPScore(76, rubrikMahirCfg).isTuntas, false, "Skor 76 harus belum tuntas saat rubrik_level_min = Mahir");
+});
+
+// -------------------------------------------------------------
+// SKENARIO 18: Rata-rata PH1-PH6 & backward compatibility 4-PH lama (anti NaN / div-by-zero)
+// -------------------------------------------------------------
+runTest(18, "Rata-rata PH1–PH6 & kompatibilitas data lama 4-PH (nilai_harian_5/6 null/undefined)", () => {
+  // 6 PH terisi semua: (80+82+84+86+88+90)/6 = 510/6 = 85
+  const full6 = calculateNilaiMapel(
+    {
+      nilai_harian_1: 80,
+      nilai_harian_2: 82,
+      nilai_harian_3: 84,
+      nilai_harian_4: 86,
+      nilai_harian_5: 88,
+      nilai_harian_6: 90,
+      nilai_uts: 85,
+      nilai_uas: 85,
+    },
+    { bobot_formatif: 50, bobot_sts: 25, bobot_sas: 25 }
+  );
+  assert.equal(full6.filledFormatifCount, 6);
+  assert.equal(full6.avgFormatif, 85);
+  assert.equal(full6.nilaiAkhir, 85);
+
+  // Backward-compatible 4-PH lama (nilai_harian_5: null, nilai_harian_6: undefined)
+  const legacy4 = calculateNilaiMapel(
+    {
+      nilai_harian_1: 80,
+      nilai_harian_2: 90,
+      nilai_harian_3: 85,
+      nilai_harian_4: 85,
+      nilai_harian_5: null,
+      nilai_harian_6: undefined,
+      nilai_uts: 80,
+      nilai_uas: 90,
+    },
+    { bobot_formatif: 50, bobot_sts: 25, bobot_sas: 25 }
+  );
+  assert.equal(legacy4.filledFormatifCount, 4);
+  assert.equal(legacy4.avgFormatif, 85);
+  assert.equal(legacy4.nilaiAkhir, 85);
+  assert.equal(Number.isNaN(legacy4.nilaiAkhir), false);
+
+  // Semua kosong/null tidak boleh NaN atau divide-by-zero
+  const emptyAll = calculateNilaiMapel({
+    nilai_harian_1: 0,
+    nilai_harian_2: 0,
+    nilai_harian_3: 0,
+    nilai_harian_4: 0,
+    nilai_harian_5: null,
+    nilai_harian_6: undefined,
+    nilai_uts: 0,
+    nilai_uas: 0,
+  });
+  assert.equal(emptyAll.hasScore, false);
+  assert.equal(emptyAll.avgFormatif, 0);
+  assert.equal(emptyAll.nilaiAkhir, 0);
+  assert.equal(Number.isNaN(emptyAll.avgFormatif), false);
+});
+
+// -------------------------------------------------------------
+// SKENARIO 19: Bobot proporsional otomatis (1, 2, 3 komponen) & validasi desimal
+// -------------------------------------------------------------
+runTest(19, "calculateProportionalWeights (1, 2, 3 komponen) & validateAndNormalizeBobot desimal", () => {
+  const w3 = calculateProportionalWeights(["formatif", "sts", "sas"]);
+  assert.deepEqual(w3, { bobot_formatif: 33.33, bobot_sts: 33.33, bobot_sas: 33.34 });
+  assert.equal(Number((w3.bobot_formatif + w3.bobot_sts + w3.bobot_sas).toFixed(2)), 100);
+
+  const w2 = calculateProportionalWeights(["formatif", "sas"]);
+  assert.deepEqual(w2, { bobot_formatif: 50, bobot_sts: 0, bobot_sas: 50 });
+
+  const w1 = calculateProportionalWeights(["formatif"]);
+  assert.deepEqual(w1, { bobot_formatif: 100, bobot_sts: 0, bobot_sas: 0 });
+
+  // Validasi desimal (33.33 + 33.33 + 33.33 = 99.99 dalam toleransi <= 0.05 -> dinormalisasi ke 100)
+  const norm = validateAndNormalizeBobot(33.33, 33.33, 33.33);
+  assert.equal(norm.valid, true);
+  assert.equal(Number((norm.bobot_formatif + norm.bobot_sts + norm.bobot_sas).toFixed(2)), 100);
+
+  // Kalkulasi NA dengan bobot 33.33 / 33.33 / 33.34
+  const calc3 = calculateNilaiMapel(
+    { nilai_harian_1: 90, nilai_uts: 90, nilai_uas: 90 },
+    w3
+  );
+  assert.equal(calc3.nilaiAkhir, 90);
+});
+
+// -------------------------------------------------------------
+// SKENARIO 20: generateCapaianKompetensi (rentang >=90, >=KKM, <KKM, PH1–PH6, siswa kosong)
+// -------------------------------------------------------------
+runTest(20, "generateCapaianKompetensi mencakup PH1–PH6, rentang >=90 / >=KKM / <KKM, dan kosong", () => {
+  // Siswa belum punya nilai -> ""
+  const emptyDesc = generateCapaianKompetensi({
+    kode_mapel: "MTK",
+    nilai_harian_1: 0,
+    nilai_harian_5: null,
+    nilai_uts: 0,
+    nilai_uas: 0,
+  });
+  assert.equal(emptyDesc, "", "Siswa tanpa nilai harus menghasilkan deskripsi kosong");
+
+  // PH6 tertinggi (>=90) & PH5 terendah (<KKM 75)
+  const mixedDesc = generateCapaianKompetensi(
+    {
+      kode_mapel: "MTK",
+      materi_1: "Bilangan Bulat",
+      materi_5: "Trigonometri Dasar",
+      materi_6: "Statistika Lanjutan",
+      nilai_harian_1: 82,
+      nilai_harian_5: 65,
+      nilai_harian_6: 94,
+    },
+    { kkm: 75, namaMapel: "Matematika" }
+  );
+  assert.ok(mixedDesc.includes("Statistika Lanjutan"), "Harus menyebut materi PH6 tertinggi");
+  assert.ok(mixedDesc.includes("Trigonometri Dasar"), "Harus menyebut materi PH5 terendah");
+  assert.ok(mixedDesc.toLowerCase().includes("sangat baik"), "Nilai >=90 harus bernuansa sangat baik");
+  assert.ok(mixedDesc.toLowerCase().includes("bimbingan"), "Nilai <KKM harus menyebut perlu bimbingan");
+
+  // Rentang >= KKM (<90)
+  const goodDesc = generateCapaianKompetensi(
+    {
+      kode_mapel: "IPA",
+      materi_1: "Ekosistem",
+      nilai_harian_1: 82,
+    },
+    { kkm: 75, namaMapel: "IPA" }
+  );
+  assert.ok(goodDesc.includes("Ekosistem"));
+  assert.ok(goodDesc.toLowerCase().includes("baik"));
+});
+
+// -------------------------------------------------------------
+// SKENARIO 21: Impor Excel inkremental PH5 & PH6 + proteksi is_manual_catatan
+// -------------------------------------------------------------
+runTest(21, "Impor inkremental PH5 & PH6 menjaga PH1–PH4, menyimpan materi 5–6, & hormati is_manual_catatan", () => {
+  const base = JSON.parse(JSON.stringify(initialStudents));
+  base[0].nilai_harian_1 = 84;
+  base[0].nilai_harian_4 = 88;
+  base[0].materi_1 = "Bilangan Bulat";
+  base[0].materi_4 = "Persamaan Linear";
+  base[0].catatan_mapel = "";
+  base[0].is_manual_catatan = false;
+
+  // Siswa ke-2 sudah diedit manual deskripsinya -> TIDAK boleh ditimpa auto-generator
+  base[1].nilai_harian_1 = 80;
+  base[1].catatan_mapel = "Catatan khusus guru wali yang disunting manual.";
+  base[1].is_manual_catatan = true;
+
+  const incomingPh56 = [
+    {
+      nis: "16001",
+      nama_siswa: "Ahmad Dahlan",
+      materi_5: "Bangun Ruang",
+      materi_6: "Peluang Kejadian",
+      nilai_harian_5: 70,
+      nilai_harian_6: 96,
+    },
+    {
+      nis: "16002",
+      nama_siswa: "Budi Santoso",
+      materi_5: "Bangun Ruang",
+      materi_6: "Peluang Kejadian",
+      nilai_harian_5: 85,
+      nilai_harian_6: 90,
+    },
+  ];
+
+  const diff = computeImportDiff(base, incomingPh56, { fileName: "ph5_ph6_update.xlsx" });
+  assert.equal(diff.summary.newCount, 4, "Harus mendeteksi 4 nilai baru (PH5 & PH6 x 2 siswa)");
+  assert.equal(diff.detectedMaterials?.materi_5, "Bangun Ruang");
+  assert.equal(diff.detectedMaterials?.materi_6, "Peluang Kejadian");
+
+  const resolutions = {};
+  diff.cellDiffs.forEach(d => (resolutions[d.id] = d.resolution));
+
+  // Simulasikan pemanggil lama (ImportNilaiModal) yang hanya meneruskan materi_1..4
+  const applied = applyImportDiff(base, diff, resolutions, undefined, { materi_1: "Bilangan Bulat" });
+  const s1 = applied.mergedData.find(s => s.nis === "16001");
+  const s2 = applied.mergedData.find(s => s.nis === "16002");
+
+  // PH1 & PH4 aman, PH5 & PH6 masuk, materi_5 & materi_6 masuk via detectedMaterials
+  assert.equal(s1.nilai_harian_1, 84);
+  assert.equal(s1.nilai_harian_4, 88);
+  assert.equal(s1.nilai_harian_5, 70);
+  assert.equal(s1.nilai_harian_6, 96);
+  assert.equal(s1.materi_5, "Bangun Ruang");
+  assert.equal(s1.materi_6, "Peluang Kejadian");
+  assert.ok(s1.catatan_mapel.includes("Peluang Kejadian"), "Deskripsi otomatis s1 harus menyebut PH6 tertinggi");
+  assert.ok(s1.catatan_mapel.includes("Bangun Ruang"), "Deskripsi otomatis s1 harus menyebut PH5 terendah");
+
+  // s2 manual catatan tetap terjaga!
+  assert.equal(s2.nilai_harian_5, 85);
+  assert.equal(s2.nilai_harian_6, 90);
+  assert.equal(
+    s2.catatan_mapel,
+    "Catatan khusus guru wali yang disunting manual.",
+    "Catatan manual (is_manual_catatan: true) TIDAK boleh ditimpa oleh auto-generator saat impor"
+  );
 });
 
 console.log("\n===============================================================");

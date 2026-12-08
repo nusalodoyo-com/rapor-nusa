@@ -1,19 +1,21 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { BobotNilai, MadrasahId } from "@/types";
+import {
+  calculateProportionalWeights,
+  validateAndNormalizeBobot,
+  WeightComponentKey,
+} from "@/lib/grading";
 import {
   Sliders,
   X,
   CheckCircle2,
-  AlertCircle,
-  Sparkles,
-  BookOpen,
-  Layers,
-  HelpCircle,
   RotateCcw,
+  Scale,
+  Lock,
+  Info,
 } from "lucide-react";
-import HelpTooltip from "@/components/ui/HelpTooltip";
 
 interface Props {
   isOpen: boolean;
@@ -34,7 +36,7 @@ interface Props {
   readOnly?: boolean;
 }
 
-interface PresetOption {
+interface FixedPresetOption {
   id: string;
   title: string;
   description: string;
@@ -44,7 +46,7 @@ interface PresetOption {
   badge?: string;
 }
 
-const PRESETS: PresetOption[] = [
+const FIXED_PRESETS: FixedPresetOption[] = [
   {
     id: "rdm_standard",
     title: "Standar RDM Kemenag",
@@ -56,22 +58,77 @@ const PRESETS: PresetOption[] = [
   },
   {
     id: "fokus_formatif",
-    title: "Prioritas Formatif (Kurikulum Merdeka)",
-    description: "Penekanan pada asesmen proses & portofolio harian",
+    title: "Prioritas Formatif",
+    description: "Penekanan pada asesmen proses & harian (Kurikulum Merdeka)",
     formatif: 60,
     sts: 20,
     sas: 20,
     badge: "Kurikulum Merdeka",
   },
+];
+
+const COMPONENT_META: Array<{
+  key: WeightComponentKey;
+  shortLabel: string;
+  label: string;
+  dotClass: string;
+  accentClass: string;
+  focusClass: string;
+}> = [
   {
-    id: "berimbang",
-    title: "Proporsional Berimbang",
-    description: "Distribusi evaluasi merata formatif dan sumatif",
-    formatif: 40,
-    sts: 30,
-    sas: 30,
+    key: "formatif",
+    shortLabel: "PH",
+    label: "Formatif / Rata Harian (PH 1–6)",
+    dotClass: "bg-emerald-600",
+    accentClass: "accent-emerald-600",
+    focusClass: "focus:border-emerald-500",
+  },
+  {
+    key: "sts",
+    shortLabel: "STS",
+    label: "Sumatif Tengah Semester (PTS / STS)",
+    dotClass: "bg-sky-500",
+    accentClass: "accent-sky-500",
+    focusClass: "focus:border-sky-500",
+  },
+  {
+    key: "sas",
+    shortLabel: "SAS",
+    label: "Sumatif Akhir Semester (PAS / SAS)",
+    dotClass: "bg-amber-500",
+    accentClass: "accent-amber-500",
+    focusClass: "focus:border-amber-500",
   },
 ];
+
+function formatWeight(val: number): string {
+  if (!Number.isFinite(val)) return "0";
+  const rounded = Math.round(val * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function formatWeightId(val: number): string {
+  return formatWeight(val).replace(".", ",");
+}
+
+function approxEqual(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 0.02;
+}
+
+function deriveActiveComponents(bF: number, bSts: number, bSas: number): Record<WeightComponentKey, boolean> {
+  const f = bF > 0;
+  const s = bSts > 0;
+  const a = bSas > 0;
+  if (!f && !s && !a) {
+    return { formatif: true, sts: true, sas: true };
+  }
+  return { formatif: f, sts: s, sas: a };
+}
+
+function getActiveList(map: Record<WeightComponentKey, boolean>): WeightComponentKey[] {
+  const order: WeightComponentKey[] = ["formatif", "sts", "sas"];
+  return order.filter(k => map[k]);
+}
 
 export default function KelolaBobotModal({
   isOpen,
@@ -87,36 +144,123 @@ export default function KelolaBobotModal({
   semester,
   readOnly = false,
 }: Props) {
-  const [formatif, setFormatif] = useState<number>(initialBobot.bobot_formatif ?? 50);
-  const [sts, setSts] = useState<number>(initialBobot.bobot_sts ?? 25);
-  const [sas, setSas] = useState<number>(initialBobot.bobot_sas ?? 25);
+  const initF = initialBobot.bobot_formatif ?? 50;
+  const initSts = initialBobot.bobot_sts ?? 25;
+  const initSas = initialBobot.bobot_sas ?? 25;
+
+  const [formatif, setFormatif] = useState<number>(initF);
+  const [sts, setSts] = useState<number>(initSts);
+  const [sas, setSas] = useState<number>(initSas);
+  const [activeMap, setActiveMap] = useState<Record<WeightComponentKey, boolean>>(() =>
+    deriveActiveComponents(initF, initSts, initSas)
+  );
+  const [isProportionalMode, setIsProportionalMode] = useState<boolean>(false);
 
   const [applyToMultiple, setApplyToMultiple] = useState(false);
   const [selectedClasses, setSelectedClasses] = useState<string[]>([currentKelas]);
 
-  // Sinkronkan state saat modal dibuka atau bobot berubah (dukung 0% lewat ??)
+  // Sinkronkan state saat modal dibuka atau bobot berubah (dukung 0% & desimal lewat ??)
   useEffect(() => {
     if (isOpen) {
-      setFormatif(initialBobot.bobot_formatif ?? 50);
-      setSts(initialBobot.bobot_sts ?? 25);
-      setSas(initialBobot.bobot_sas ?? 25);
+      const f = initialBobot.bobot_formatif ?? 50;
+      const s = initialBobot.bobot_sts ?? 25;
+      const a = initialBobot.bobot_sas ?? 25;
+      const nextActive = deriveActiveComponents(f, s, a);
+      const propMatch = calculateProportionalWeights(getActiveList(nextActive));
+      const matchesProp =
+        approxEqual(f, propMatch.bobot_formatif) &&
+        approxEqual(s, propMatch.bobot_sts) &&
+        approxEqual(a, propMatch.bobot_sas);
+
+      setFormatif(f);
+      setSts(s);
+      setSas(a);
+      setActiveMap(nextActive);
+      setIsProportionalMode(matchesProp);
       setSelectedClasses([currentKelas]);
       setApplyToMultiple(false);
     }
   }, [isOpen, initialBobot, currentKelas]);
 
+  const activeList = useMemo(() => getActiveList(activeMap), [activeMap]);
+  const proportionalPreview = useMemo(
+    () => calculateProportionalWeights(activeList),
+    [activeList]
+  );
+
+  const validation = useMemo(
+    () => validateAndNormalizeBobot(Number(formatif) || 0, Number(sts) || 0, Number(sas) || 0),
+    [formatif, sts, sas]
+  );
+
   if (!isOpen) return null;
 
-  const total = Number(formatif) + Number(sts) + Number(sas);
-  const isValid = total === 100;
+  const totalRounded = Math.round(((Number(formatif) || 0) + (Number(sts) || 0) + (Number(sas) || 0)) * 100) / 100;
+  const diffRounded = Math.round((totalRounded - 100) * 100) / 100;
+  const isValid = validation.valid;
 
-  const handleApplyPreset = (preset: PresetOption) => {
+  const isProportionalSelected =
+    approxEqual(formatif, proportionalPreview.bobot_formatif) &&
+    approxEqual(sts, proportionalPreview.bobot_sts) &&
+    approxEqual(sas, proportionalPreview.bobot_sas);
+
+  const handleApplyFixedPreset = (preset: FixedPresetOption) => {
+    if (readOnly) return;
+    setIsProportionalMode(false);
     setFormatif(preset.formatif);
     setSts(preset.sts);
     setSas(preset.sas);
+    setActiveMap(deriveActiveComponents(preset.formatif, preset.sts, preset.sas));
+  };
+
+  const handleApplyProportional = (overrideActive?: WeightComponentKey[]) => {
+    if (readOnly) return;
+    const keysToUse = overrideActive && overrideActive.length > 0 ? overrideActive : activeList;
+    const weights = calculateProportionalWeights(keysToUse);
+    setIsProportionalMode(true);
+    setFormatif(weights.bobot_formatif);
+    setSts(weights.bobot_sts);
+    setSas(weights.bobot_sas);
+  };
+
+  const handleToggleComponent = (key: WeightComponentKey) => {
+    if (readOnly) return;
+    const currentlyActive = activeMap[key];
+    // Minimal 1 komponen harus selalu aktif
+    if (currentlyActive && activeList.length <= 1) return;
+
+    const nextMap: Record<WeightComponentKey, boolean> = {
+      ...activeMap,
+      [key]: !currentlyActive,
+    };
+    const nextList = getActiveList(nextMap);
+    setActiveMap(nextMap);
+
+    if (isProportionalMode || isProportionalSelected) {
+      const weights = calculateProportionalWeights(nextList);
+      setIsProportionalMode(true);
+      setFormatif(weights.bobot_formatif);
+      setSts(weights.bobot_sts);
+      setSas(weights.bobot_sas);
+    } else if (currentlyActive) {
+      // Komponen dinonaktifkan saat mode kustom → set bobotnya menjadi 0
+      if (key === "formatif") setFormatif(0);
+      else if (key === "sts") setSts(0);
+      else setSas(0);
+    }
+  };
+
+  const handleManualValueChange = (key: WeightComponentKey, rawValue: number) => {
+    if (readOnly) return;
+    const clamped = Math.max(0, Math.min(100, Math.round((Number.isFinite(rawValue) ? rawValue : 0) * 100) / 100));
+    setIsProportionalMode(false);
+    if (key === "formatif") setFormatif(clamped);
+    else if (key === "sts") setSts(clamped);
+    else setSas(clamped);
   };
 
   const handleToggleClass = (k: string) => {
+    if (readOnly) return;
     if (selectedClasses.includes(k)) {
       if (selectedClasses.length > 1) {
         setSelectedClasses(selectedClasses.filter(c => c !== k));
@@ -127,6 +271,7 @@ export default function KelolaBobotModal({
   };
 
   const handleSelectAllClasses = () => {
+    if (readOnly) return;
     if (selectedClasses.length === allKelas.length) {
       setSelectedClasses([currentKelas]);
     } else {
@@ -145,13 +290,32 @@ export default function KelolaBobotModal({
       kelas: currentKelas,
       tahun_ajaran: tahun || initialBobot.tahun_ajaran,
       semester: semester || initialBobot.semester,
-      bobot_formatif: Number(formatif),
-      bobot_sts: Number(sts),
-      bobot_sas: Number(sas),
+      bobot_formatif: validation.bobot_formatif,
+      bobot_sts: validation.bobot_sts,
+      bobot_sas: validation.bobot_sas,
     };
 
     onSave(updated, applyToMultiple, selectedClasses);
   };
+
+  // Narasi rumus dinamis Proporsional Berimbang
+  const activeNamesLabel = activeList
+    .map(k => COMPONENT_META.find(m => m.key === k)?.shortLabel || k)
+    .join(", ");
+  const activeShareSummary = activeList
+    .map(k => {
+      const val =
+        k === "formatif"
+          ? proportionalPreview.bobot_formatif
+          : k === "sts"
+          ? proportionalPreview.bobot_sts
+          : proportionalPreview.bobot_sas;
+      return `${formatWeightId(val)}%`;
+    })
+    .join(" / ");
+
+  const getComponentValue = (key: WeightComponentKey) =>
+    key === "formatif" ? formatif : key === "sts" ? sts : sas;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -163,21 +327,27 @@ export default function KelolaBobotModal({
       />
 
       {/* Modal Dialog */}
-      <div className="relative bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full my-auto overflow-hidden animate-in fade-in zoom-in-95 duration-150 z-10 text-slate-800">
+      <div className="relative bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full my-auto overflow-hidden animate-in fade-in zoom-in-95 duration-150 z-10 text-slate-800 max-h-[94vh] flex flex-col">
         {/* Header Modal */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 bg-gradient-to-r from-emerald-50/80 to-teal-50/50 flex items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 border-b border-slate-200 bg-gradient-to-r from-emerald-50/80 to-teal-50/50 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <Sliders className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
                   Atur Bobot Penilaian
                 </h3>
                 <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
                   Kelas {currentKelas}
                 </span>
+                {readOnly && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                    <Lock className="w-3 h-3" />
+                    Terkunci
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 font-medium truncate max-w-xs sm:max-w-md">
                 {namaMapel || kodeMapel} &bull; {madrasahId === "mts" ? "MTs Ma'arif NU 2" : "MA Ma'arif Nurus Salam"}
@@ -196,8 +366,17 @@ export default function KelolaBobotModal({
         </div>
 
         {/* Body Modal Form */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5">
-          {/* 1. Quick Presets */}
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5 overflow-y-auto">
+          {readOnly && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-start gap-2">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Nilai pada kelas ini sedang terkunci / sudah dikirim ke Wali Kelas. Pengaturan bobot hanya dapat ditinjau (mode baca).
+              </span>
+            </div>
+          )}
+
+          {/* 1. Quick Presets (termasuk Proporsional Berimbang Dinamis) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-black uppercase text-slate-500 tracking-wider">
@@ -209,23 +388,27 @@ export default function KelolaBobotModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {PRESETS.map(p => {
+              {FIXED_PRESETS.map(p => {
                 const isSelected =
-                  formatif === p.formatif && sts === p.sts && sas === p.sas;
+                  !isProportionalMode &&
+                  approxEqual(formatif, p.formatif) &&
+                  approxEqual(sts, p.sts) &&
+                  approxEqual(sas, p.sas);
 
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => handleApplyPreset(p)}
-                    className={`p-3 rounded-xl border text-left transition duration-150 relative ${
+                    disabled={readOnly}
+                    onClick={() => handleApplyFixedPreset(p)}
+                    className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed ${
                       isSelected
                         ? "border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-500"
                         : "border-slate-200 bg-slate-50/60 hover:bg-slate-100 hover:border-slate-300"
                     }`}
                   >
                     {p.badge && (
-                      <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 mb-1">
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 mb-1">
                         {p.badge}
                       </span>
                     )}
@@ -238,22 +421,72 @@ export default function KelolaBobotModal({
                   </button>
                 );
               })}
+
+              {/* Preset Dinamis: Proporsional Berimbang */}
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => handleApplyProportional()}
+                className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed ${
+                  isProportionalMode || isProportionalSelected
+                    ? "border-teal-600 bg-teal-50/80 shadow-xs ring-1 ring-teal-500"
+                    : "border-slate-200 bg-slate-50/60 hover:bg-teal-50/40 hover:border-teal-300"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-teal-100 text-teal-900 mb-1">
+                  <Scale className="w-2.5 h-2.5" />
+                  Dinamis ({activeList.length} Aktif)
+                </span>
+                <div className="text-xs font-bold text-slate-900 leading-snug">
+                  Proporsional Berimbang
+                </div>
+                <div className="text-[11px] font-black text-teal-700 mt-1">
+                  F: {formatWeight(proportionalPreview.bobot_formatif)}% &bull; STS: {formatWeight(proportionalPreview.bobot_sts)}% &bull; SAS: {formatWeight(proportionalPreview.bobot_sas)}%
+                </div>
+              </button>
+            </div>
+
+            {/* Info Rumus Proporsional Berimbang */}
+            <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200 text-[11px] text-teal-950 flex items-start gap-2">
+              <Info className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong>Proporsional Berimbang:</strong>{" "}
+                <span className="font-mono font-bold">
+                  100% &divide; {activeList.length} komponen aktif ({activeNamesLabel}) = {activeShareSummary} (Total 100%)
+                </span>
+                . Aktif/nonaktifkan komponen di bawah sesuai penilaian yang digunakan.
+              </div>
             </div>
           </div>
 
           {/* 2. Visual Segmented Bar */}
           <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-slate-700">Komposisi Bobot Nilai:</span>
-              <span
-                className={`font-black px-2 py-0.5 rounded text-xs ${
-                  isValid
-                    ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                    : "bg-red-100 text-red-800 border border-red-300 animate-pulse"
-                }`}
-              >
-                Total: {total}% {isValid ? "✓ (Tepat 100%)" : `(Selisih ${total > 100 ? `+${total - 100}` : total - 100}%)`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {!isValid && !readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyProportional()}
+                    className="px-2 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold transition"
+                    title="Bagi rata 100% ke komponen yang aktif"
+                  >
+                    Bagi Rata Otomatis
+                  </button>
+                )}
+                <span
+                  className={`font-black px-2 py-0.5 rounded text-xs ${
+                    isValid
+                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      : "bg-red-100 text-red-800 border border-red-300 animate-pulse"
+                  }`}
+                >
+                  Total: {formatWeight(totalRounded)}%{" "}
+                  {isValid
+                    ? "✓ (Tepat 100%)"
+                    : `(Selisih ${diffRounded > 0 ? `+${formatWeight(diffRounded)}` : formatWeight(diffRounded)}%)`}
+                </span>
+              </div>
             </div>
 
             {/* Segmented Progress Bar */}
@@ -261,148 +494,123 @@ export default function KelolaBobotModal({
               <div
                 style={{ width: `${Math.min(100, Math.max(0, formatif))}%` }}
                 className="bg-emerald-600 transition-all duration-200"
-                title={`Formatif: ${formatif}%`}
+                title={`Formatif: ${formatWeight(formatif)}%`}
               />
               <div
-                style={{ width: `${Math.min(100 - formatif, Math.max(0, sts))}%` }}
+                style={{ width: `${Math.min(Math.max(0, 100 - formatif), Math.max(0, sts))}%` }}
                 className="bg-sky-500 transition-all duration-200"
-                title={`STS: ${sts}%`}
+                title={`STS: ${formatWeight(sts)}%`}
               />
               <div
-                style={{ width: `${Math.min(100 - formatif - sts, Math.max(0, sas))}%` }}
+                style={{ width: `${Math.min(Math.max(0, 100 - formatif - sts), Math.max(0, sas))}%` }}
                 className="bg-amber-500 transition-all duration-200"
-                title={`SAS: ${sas}%`}
+                title={`SAS: ${formatWeight(sas)}%`}
               />
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-600 font-semibold pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 font-semibold pt-1">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-                Formatif ({formatif}%)
+                Formatif ({formatWeight(formatif)}%)
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
-                STS ({sts}%)
+                STS ({formatWeight(sts)}%)
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-                SAS ({sas}%)
+                SAS ({formatWeight(sas)}%)
               </span>
             </div>
           </div>
 
-          {/* 3. Sliders & Input Controls */}
-          <div className="space-y-4">
-            {/* Formatif */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-                  Formatif / Rata Harian (LM 1–4):
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={formatif}
-                    onChange={e => setFormatif(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                    className="w-16 py-1 px-2 text-right text-xs font-black text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:border-emerald-500 focus:outline-none"
-                  />
-                  <span className="text-xs font-bold text-slate-600">%</span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={formatif}
-                onChange={e => setFormatif(Number(e.target.value))}
-                className="w-full accent-emerald-600 cursor-pointer"
-              />
-            </div>
+          {/* 3. Component Toggles + Decimal Sliders & Inputs */}
+          <div className="space-y-3.5">
+            {COMPONENT_META.map(comp => {
+              const isActive = activeMap[comp.key];
+              const isOnlyActive = isActive && activeList.length <= 1;
+              const val = getComponentValue(comp.key);
 
-            {/* STS */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
-                  Sumatif Tengah Semester (STS):
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={sts}
-                    onChange={e => setSts(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                    className="w-16 py-1 px-2 text-right text-xs font-black text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:border-sky-500 focus:outline-none"
-                  />
-                  <span className="text-xs font-bold text-slate-600">%</span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={sts}
-                onChange={e => setSts(Number(e.target.value))}
-                className="w-full accent-sky-500 cursor-pointer"
-              />
-            </div>
+              return (
+                <div
+                  key={comp.key}
+                  className={`p-3 rounded-xl border transition space-y-1.5 ${
+                    isActive
+                      ? "bg-white border-slate-200"
+                      : "bg-slate-50/70 border-slate-200/70 opacity-75"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      className={`text-xs font-bold flex items-center gap-2 select-none ${
+                        readOnly || isOnlyActive ? "cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                      title={
+                        isOnlyActive
+                          ? "Minimal 1 komponen penilaian harus aktif"
+                          : `Aktifkan / nonaktifkan ${comp.shortLabel}`
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isActive}
+                        disabled={readOnly || isOnlyActive}
+                        onChange={() => handleToggleComponent(comp.key)}
+                        className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
+                      />
+                      <span className={`w-2.5 h-2.5 rounded-full ${comp.dotClass} shrink-0`} />
+                      <span className={isActive ? "text-slate-800" : "text-slate-400 line-through"}>
+                        {comp.label}
+                      </span>
+                    </label>
 
-            {/* SAS */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                  Sumatif Akhir Semester (SAS):
-                </label>
-                <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.01"
+                        disabled={readOnly || !isActive}
+                        value={val}
+                        onChange={e => handleManualValueChange(comp.key, parseFloat(e.target.value))}
+                        className={`w-20 py-1 px-2 text-right text-xs font-black text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${comp.focusClass}`}
+                      />
+                      <span className="text-xs font-bold text-slate-600">%</span>
+                    </div>
+                  </div>
+
                   <input
-                    type="number"
+                    type="range"
                     min={0}
                     max={100}
-                    step={5}
-                    value={sas}
-                    onChange={e => setSas(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                    className="w-16 py-1 px-2 text-right text-xs font-black text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:border-amber-500 focus:outline-none"
+                    step={1}
+                    disabled={readOnly || !isActive}
+                    value={val}
+                    onChange={e => handleManualValueChange(comp.key, parseFloat(e.target.value))}
+                    className={`w-full ${comp.accentClass} cursor-pointer disabled:cursor-not-allowed`}
                   />
-                  <span className="text-xs font-bold text-slate-600">%</span>
                 </div>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={sas}
-                onChange={e => setSas(Number(e.target.value))}
-                className="w-full accent-amber-500 cursor-pointer"
-              />
-            </div>
+              );
+            })}
           </div>
 
           {/* 4. Multi-class Sync Option */}
           {allKelas.length > 1 && (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
+              <label className={`flex items-center gap-2 select-none ${readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                 <input
                   type="checkbox"
+                  disabled={readOnly}
                   checked={applyToMultiple}
                   onChange={e => setApplyToMultiple(e.target.checked)}
-                  className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+                  className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
                 />
                 <span className="text-xs font-bold text-slate-800">
                   Terapkan bobot ini ke kelas lain yang diampu
                 </span>
               </label>
 
-              {applyToMultiple && (
+              {applyToMultiple && !readOnly && (
                 <div className="space-y-2 pt-1 border-t border-slate-200">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] text-slate-500 font-semibold">
@@ -448,9 +656,10 @@ export default function KelolaBobotModal({
           <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => handleApplyPreset(PRESETS[0])}
-              className="text-xs text-slate-500 hover:text-slate-800 font-bold flex items-center gap-1"
-              title="Reset ke Standar 50/25/25%"
+              disabled={readOnly}
+              onClick={() => handleApplyFixedPreset(FIXED_PRESETS[0])}
+              className="text-xs text-slate-500 hover:text-slate-800 font-bold flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Reset ke Standar RDM 50/25/25%"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Standar</span>
@@ -462,16 +671,18 @@ export default function KelolaBobotModal({
                 onClick={onClose}
                 className="btn-secondary px-4 py-2 text-xs font-semibold"
               >
-                Batal
+                {readOnly ? "Tutup" : "Batal"}
               </button>
-              <button
-                type="submit"
-                disabled={!isValid}
-                className="btn-primary px-5 py-2 text-xs font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Simpan Bobot</span>
-              </button>
+              {!readOnly && (
+                <button
+                  type="submit"
+                  disabled={!isValid}
+                  className="btn-primary px-5 py-2 text-xs font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Simpan Bobot</span>
+                </button>
+              )}
             </div>
           </div>
         </form>

@@ -10,6 +10,7 @@ import {
   NilaiMapelItem,
   NilaiEkskulItem,
   KKTPConfig,
+  KelasMapelProgressItem,
 } from "@/types";
 import {
   getBobotNilai,
@@ -31,8 +32,15 @@ import {
   getStandardKKM,
   isUploadLocked,
   setUploadLocked,
+  getGuruKelasMapelProgress,
 } from "@/lib/storage";
-import { isSameKelas } from "@/lib/grading";
+import {
+  isSameKelas,
+  normalizeKelasKey,
+  validateAndNormalizeBobot,
+  generateCapaianKompetensi,
+  isLanguageDevMapel,
+} from "@/lib/grading";
 import {
   SEED_MAPEL_MTS,
   SEED_MAPEL_MA,
@@ -73,8 +81,14 @@ import {
   Clock,
   History,
   Target,
-  Layers,
   LogOut,
+  Sparkles,
+  RotateCcw,
+  Save,
+  Search,
+  Printer,
+  ClipboardList,
+  FileText,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import HelpTooltip from "@/components/ui/HelpTooltip";
@@ -122,6 +136,52 @@ interface Props {
   onOpenMobileSidebar?: () => void;
 }
 
+function formatWeightPct(val: number | undefined): string {
+  const n = Number(val ?? 0);
+  if (!Number.isFinite(n)) return "0";
+  return Number.isInteger(n) ? String(n) : Number(n.toFixed(2)).toString();
+}
+
+function extractClassMateris(rows: NilaiMapelItem[]): string[] {
+  const findFirst = (getter: (r: NilaiMapelItem) => string | undefined): string => {
+    for (const r of rows) {
+      const val = getter(r)?.trim();
+      if (val) return val;
+    }
+    return "";
+  };
+  return [
+    findFirst((r) => r.materi_1),
+    findFirst((r) => r.materi_2),
+    findFirst((r) => r.materi_3),
+    findFirst((r) => r.materi_4),
+    findFirst((r) => r.materi_5),
+    findFirst((r) => r.materi_6),
+  ];
+}
+
+function hasStudentScore(item: NilaiMapelItem): boolean {
+  const hasSub = Boolean(
+    item.sub_skills &&
+      (Number(item.sub_skills.reading) > 0 ||
+        Number(item.sub_skills.speaking) > 0 ||
+        Number(item.sub_skills.listening) > 0 ||
+        Number(item.sub_skills.writing) > 0)
+  );
+  return (
+    Number(item.nilai_harian_1) > 0 ||
+    Number(item.nilai_harian_2) > 0 ||
+    Number(item.nilai_harian_3) > 0 ||
+    Number(item.nilai_harian_4) > 0 ||
+    Number(item.nilai_harian_5) > 0 ||
+    Number(item.nilai_harian_6) > 0 ||
+    Number(item.nilai_uts) > 0 ||
+    Number(item.nilai_uas) > 0 ||
+    Number(item.nilai_akhir) > 0 ||
+    hasSub
+  );
+}
+
 export default function GuruDashboard({
   madrasahId,
   currentUser,
@@ -145,60 +205,6 @@ export default function GuruDashboard({
   const [isKKTPModalOpen, setIsKKTPModalOpen] = useState(false);
   const [kktpConfig, setKktpConfig] = useState<KKTPConfig | null>(null);
 
-  const handleOpenKKTPModal = () => {
-    if (!selectedKodeMapel || !selectedKelas) return;
-    const cfg = getKKTPConfig(
-      madrasahId,
-      selectedKodeMapel,
-      selectedKelas,
-      tahun,
-      semester,
-      activeMapelObj?.nama
-    );
-    setKktpConfig(cfg);
-    setIsKKTPModalOpen(true);
-  };
-
-  const handleSaveKKTP = (cfg: KKTPConfig) => {
-    if (statusKirim.is_sent || isUploadLockedState) {
-      setNotification({
-        type: "error",
-        message: "Pengaturan KKTP tidak dapat diubah saat nilai dalam status terkunci.",
-      });
-      setIsKKTPModalOpen(false);
-      return;
-    }
-    saveKKTPConfig(madrasahId, cfg);
-    setKktpConfig(cfg);
-    setIsKKTPModalOpen(false);
-    setNotification({ type: "success", message: "Kriteria KKTP & Tujuan Pembelajaran berhasil disimpan!" });
-  };
-
-  const handleResetDefaultKKTP = () => {
-    if (statusKirim.is_sent || isUploadLockedState) return;
-    const def = getDefaultKKTPConfig(
-      madrasahId,
-      selectedKodeMapel,
-      selectedKelas,
-      tahun,
-      semester,
-      activeMapelObj?.nama
-    );
-    saveKKTPConfig(madrasahId, def);
-    setKktpConfig(def);
-  };
-
-  // Buka Welcome Screen otomatis saat guru login pertama kali (HANYA bila parent tidak menyediakan onOpenWelcome)
-  useEffect(() => {
-    if (onOpenWelcome) return;
-    if (typeof window !== "undefined" && currentUser?.id) {
-      const dismissed = localStorage.getItem(`rapor_nusa_welcome_dismissed_${currentUser.id}`);
-      if (dismissed !== "true") {
-        setIsWelcomeOpen(true);
-      }
-    }
-  }, [currentUser?.id, onOpenWelcome]);
-
   const tahun = propTahun || "2026/2027";
   const semester = propSemester || "1";
 
@@ -212,21 +218,26 @@ export default function GuruDashboard({
   const mapelList = useMemo(() => {
     if (allMapel.length > 0) return allMapel;
     const def = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-    return def.map(m => ({ kode: m.kode_mapel, nama: m.nama_mapel, kelompok: m.kelompok, kkm: m.kkm }));
+    return def.map((m) => ({
+      kode: m.kode_mapel,
+      nama: m.nama_mapel,
+      kelompok: m.kelompok,
+      kkm: m.kkm,
+    }));
   }, [allMapel, madrasahId]);
 
   // Fallback ekskul jika allEkskul kosong
   const ekskulList = useMemo(() => {
     if (allEkskul.length > 0) return allEkskul;
     const def = madrasahId === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
-    return def.map(e => e.nama_ekskul);
+    return def.map((e) => e.nama_ekskul);
   }, [allEkskul, madrasahId]);
 
   // Plotting penugasan mengajar resmi dari Admin (TeacherAssignment)
   const myAssignments = useMemo(() => {
     if (currentUser.role === "admin" || currentUser.is_super_admin) return [];
     const all = getTeacherAssignments(madrasahId);
-    return all.filter(a => a.guru_id === currentUser.id);
+    return all.filter((a) => a.guru_id === currentUser.id);
   }, [madrasahId, currentUser.id, currentUser.role, currentUser.is_super_admin]);
 
   const hasOfficialAssignments = myAssignments.length > 0;
@@ -234,8 +245,8 @@ export default function GuruDashboard({
   // Kelas yang tersedia untuk penilaian mapel (terfilter bila guru sudah diplot Admin)
   const availableMapelKelas = useMemo(() => {
     if (!hasOfficialAssignments) return sortedKelas;
-    const assigned = sortedKelas.filter(k =>
-      myAssignments.some(a => isSameKelas(a.kelas, k))
+    const assigned = sortedKelas.filter((k) =>
+      myAssignments.some((a) => isSameKelas(a.kelas, k))
     );
     return assigned.length > 0 ? assigned : sortedKelas;
   }, [hasOfficialAssignments, sortedKelas, myAssignments]);
@@ -246,15 +257,24 @@ export default function GuruDashboard({
   const [selectedNamaEkskul, setSelectedNamaEkskul] = useState<string>("");
   const [isTableDirty, setIsTableDirty] = useState(false);
 
+  // Filter pencarian di Langkah 1 & Langkah 4
+  const [kelasSearchQuery, setKelasSearchQuery] = useState("");
+  const [capaianSearchQuery, setCapaianSearchQuery] = useState("");
+  const [capaianDraft, setCapaianDraft] = useState<NilaiMapelItem[]>([]);
+  const [isCapaianDirty, setIsCapaianDirty] = useState(false);
+
+  // Counter untuk memicu perhitungan ulang indikator progres secara real-time tanpa reload
+  const [progressVersion, setProgressVersion] = useState(0);
+
   // Mapel yang tersedia pada kelas terpilih (terfilter bila guru sudah diplot Admin)
   const availableMapel = useMemo(() => {
     if (!hasOfficialAssignments || !selectedKelas) return mapelList;
     const assignedCodes = new Set(
       myAssignments
-        .filter(a => isSameKelas(a.kelas, selectedKelas))
-        .map(a => a.kode_mapel.toLowerCase())
+        .filter((a) => isSameKelas(a.kelas, selectedKelas))
+        .map((a) => a.kode_mapel.toLowerCase())
     );
-    const filtered = mapelList.filter(m => assignedCodes.has(m.kode.toLowerCase()));
+    const filtered = mapelList.filter((m) => assignedCodes.has(m.kode.toLowerCase()));
     return filtered.length > 0 ? filtered : mapelList;
   }, [hasOfficialAssignments, selectedKelas, myAssignments, mapelList]);
 
@@ -263,9 +283,33 @@ export default function GuruDashboard({
   const [isSessionModalOpen, setIsSessionModalOpen] = useState<boolean>(false);
   const [isUploadLockedState, setIsUploadLockedState] = useState<boolean>(false);
 
-  // Stepper state: 1 (Unduh Template), 2 (Olah Nilai), 3 (Upload Nilai Lokal), 4 (Finalisasi / Simpan)
-  const [activeStep, setActiveStep] = useState<number>(2);
+  // Stepper 5 Langkah:
+  // 1: Pilih Kelas & Mata Pelajaran
+  // 2: Atur Bobot Penilaian
+  // 3: Input Nilai (PH1-PH6, PTS, PAS)
+  // 4: Tinjau Capaian Kompetensi Otomatis
+  // 5: Finalisasi / Kirim & Cetak Rapor
+  const [activeStep, setActiveStep] = useState<number>(3);
   const kelasSelectRef = useRef<HTMLSelectElement>(null);
+
+  // Buka Welcome Screen otomatis saat guru login pertama kali (HANYA bila parent tidak menyediakan onOpenWelcome)
+  useEffect(() => {
+    if (onOpenWelcome) return;
+    if (typeof window !== "undefined" && currentUser?.id) {
+      const dismissed = localStorage.getItem(`rapor_nusa_welcome_dismissed_${currentUser.id}`);
+      if (dismissed !== "true") {
+        setIsWelcomeOpen(true);
+      }
+    }
+  }, [currentUser?.id, onOpenWelcome]);
+
+  // Konfirmasi bila ada perubahan yang belum sempat tersimpan sebelum ganti kelas/mapel/tab
+  const confirmIfDirty = useCallback((): boolean => {
+    if (!isTableDirty && !isCapaianDirty) return true;
+    return window.confirm(
+      "Masih ada perubahan nilai atau deskripsi yang belum disimpan. Lanjutkan berpindah? (Sebaiknya klik Simpan terlebih dahulu.)"
+    );
+  }, [isTableDirty, isCapaianDirty]);
 
   // Inisialisasi Sesi Terkunci dari localStorage
   useEffect(() => {
@@ -276,7 +320,9 @@ export default function GuruDashboard({
         try {
           const parsed = JSON.parse(savedLock);
           if (parsed.kodeMapel && parsed.kelas) {
-            const matchedKelas = availableMapelKelas.find(k => isSameKelas(k, parsed.kelas));
+            const matchedKelas = availableMapelKelas.find((k) =>
+              isSameKelas(k, parsed.kelas)
+            );
             if (matchedKelas) {
               setSelectedKodeMapel(parsed.kodeMapel);
               setSelectedKelas(matchedKelas);
@@ -286,7 +332,6 @@ export default function GuruDashboard({
           }
         } catch {}
       }
-      // Jika belum ada sesi terkunci yang valid, munculkan modal kunci sesi
       setIsSessionModalOpen(true);
     }
   }, [currentUser.id, madrasahId, availableMapelKelas]);
@@ -306,74 +351,33 @@ export default function GuruDashboard({
   // Cek Status Kunci Upload (Upload Lock — terisolasi per tahun & semester)
   useEffect(() => {
     if (selectedKodeMapel && selectedKelas) {
-      setIsUploadLockedState(isUploadLocked(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester));
+      setIsUploadLockedState(
+        isUploadLocked(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester)
+      );
     }
   }, [madrasahId, selectedKodeMapel, selectedKelas, tahun, semester]);
 
-  const handleToggleUploadLock = () => {
-    if (!selectedKodeMapel || !selectedKelas) return;
-    const next = !isUploadLockedState;
-    setUploadLocked(madrasahId, selectedKodeMapel, selectedKelas, next, tahun, semester);
-    setIsUploadLockedState(next);
-    setNotification({
-      type: "success",
-      message: next
-        ? `Upload Template & Pengisian nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIKUNCI!`
-        : `Kunci upload nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIBUKA!`,
-    });
-  };
-
-  // Unduh Template Terintegrasi (Single All-In-One File dari data terbaru storage)
-  const handleDownloadTerintegrasi = async (includeExistingScores: boolean) => {
-    if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
-    try {
-      const freshData = getNilaiByKelasMapel(
-        madrasahId,
-        tahun,
-        semester,
-        selectedKelas,
-        selectedKodeMapel
-      );
-      await downloadTemplateTerintegrasi(
-        selectedKelas,
-        selectedKodeMapel,
-        activeMapelObj.nama,
-        freshData.length > 0 ? freshData : dataNilai,
-        { includeExistingScores }
-      );
-      setNotification({
-        type: "success",
-        message: `Template Terintegrasi ${activeMapelObj.nama} (Kelas ${selectedKelas}) berhasil diunduh!`,
-      });
-    } catch (err: any) {
-      setNotification({
-        type: "error",
-        message: "Gagal mengunduh template terintegrasi: " + err.message,
-      });
-    }
-  };
-
-  // Inisialisasi activeStep dari localStorage
+  // Inisialisasi activeStep dari localStorage (rentang 1..5)
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedStep = localStorage.getItem("rapor_guru_active_step");
+      const savedStep = localStorage.getItem("rapor_guru_active_step_v2");
       if (savedStep) {
         const stepNum = parseInt(savedStep, 10);
-        if (stepNum >= 1 && stepNum <= 4) {
+        if (stepNum >= 1 && stepNum <= 5) {
           setActiveStep(stepNum);
         }
       }
     }
   }, []);
 
-  // Set / reset default pilihan kelas saat daftar berubah (termasuk ganti madrasah / plotting)
+  // Set / reset default pilihan kelas saat daftar berubah
   useEffect(() => {
     const activeList = tipePenilaian === "mapel" ? availableMapelKelas : sortedKelas;
     if (activeList.length === 0) return;
 
     if (!selectedKelas || !activeList.includes(selectedKelas)) {
       const waliMatch = currentUser.kelas_diampu
-        ? activeList.find(k => isSameKelas(k, currentUser.kelas_diampu))
+        ? activeList.find((k) => isSameKelas(k, currentUser.kelas_diampu))
         : undefined;
       setSelectedKelas(waliMatch || activeList[0]);
     }
@@ -381,7 +385,7 @@ export default function GuruDashboard({
 
   useEffect(() => {
     if (availableMapel.length === 0) return;
-    if (!selectedKodeMapel || !availableMapel.some(m => m.kode === selectedKodeMapel)) {
+    if (!selectedKodeMapel || !availableMapel.some((m) => m.kode === selectedKodeMapel)) {
       setSelectedKodeMapel(availableMapel[0].kode);
     }
   }, [availableMapel, selectedKodeMapel]);
@@ -393,7 +397,10 @@ export default function GuruDashboard({
     }
   }, [ekskulList, selectedNamaEkskul]);
 
-  const activeMapelObj = availableMapel.find(m => m.kode === selectedKodeMapel) || availableMapel[0] || mapelList[0];
+  const activeMapelObj =
+    availableMapel.find((m) => m.kode === selectedKodeMapel) ||
+    availableMapel[0] ||
+    mapelList[0];
 
   // Bobot State (via KelolaBobotModal)
   const [isBobotOpen, setIsBobotOpen] = useState(false);
@@ -427,7 +434,10 @@ export default function GuruDashboard({
   const [dataNilai, setDataNilai] = useState<NilaiMapelItem[]>([]);
   const [dataNilaiEkskul, setDataNilaiEkskul] = useState<NilaiEkskulItem[]>([]);
   const [isSaving, setIsSaving] = useState(false);
-  const [notification, setNotification] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [notification, setNotification] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   // Dropdown Menu Impor & Ekspor Excel
   const [isExcelDropdownOpen, setIsExcelDropdownOpen] = useState(false);
@@ -437,23 +447,18 @@ export default function GuruDashboard({
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
 
-  const handleSetStep = (step: number) => {
-    if (activeStep === 2 && step !== 2 && !confirmIfDirty()) {
-      return;
-    }
-    setActiveStep(step);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("rapor_guru_active_step", String(step));
-    }
-  };
-
-  // Konfirmasi bila ada perubahan yang belum sempat tersimpan sebelum ganti kelas/mapel/tab
-  const confirmIfDirty = (): boolean => {
-    if (!isTableDirty) return true;
-    return window.confirm(
-      "Masih ada perubahan nilai yang sedang menunggu disimpan. Lanjutkan berpindah? (Sebaiknya tunggu 1 detik atau klik Simpan Draf dahulu.)"
-    );
-  };
+  const handleSetStep = useCallback(
+    (step: number) => {
+      if ((activeStep === 3 || activeStep === 4) && step !== activeStep && !confirmIfDirty()) {
+        return;
+      }
+      setActiveStep(step);
+      if (typeof window !== "undefined") {
+        localStorage.setItem("rapor_guru_active_step_v2", String(step));
+      }
+    },
+    [activeStep, confirmIfDirty]
+  );
 
   // Tutup dropdown Excel saat klik di luar
   useEffect(() => {
@@ -476,39 +481,227 @@ export default function GuruDashboard({
   const allSiswaList = useMemo(() => getAllSiswa(madrasahId), [madrasahId]);
   const allSiswaMap = useMemo(() => {
     const map: Record<string, string> = {};
-    allSiswaList.forEach(s => {
+    allSiswaList.forEach((s) => {
       if (s.nis) map[s.nis] = s.nisn || "";
     });
     return map;
   }, [allSiswaList]);
 
-  // Load Data Nilai Mapel, Bobot, and Status Kirim (terisolasi per tahun & semester)
+  // Load Data Nilai Mapel, Bobot, KKTP, dan Status Kirim (terisolasi per tahun & semester)
   useEffect(() => {
     if (!selectedKelas || !selectedKodeMapel) return;
 
-    // 1. Get Bobot (per periode)
-    const b = getBobotNilai(madrasahId, currentUser.id, selectedKodeMapel, selectedKelas, tahun, semester);
+    const b = getBobotNilai(
+      madrasahId,
+      currentUser.id,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester
+    );
     setBobot(b);
     setIsBobotOpen(false);
 
-    // 2. Get Status Kirim (per periode)
     const sk = getStatusKirimNilai(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester);
     setStatusKirim(sk);
 
-    // 3. Get Student Grades
-    const list = getNilaiByKelasMapel(madrasahId, tahun, semester, selectedKelas, selectedKodeMapel);
+    const kktp = getKKTPConfig(
+      madrasahId,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester,
+      activeMapelObj?.nama
+    );
+    setKktpConfig(kktp);
+
+    const list = getNilaiByKelasMapel(
+      madrasahId,
+      tahun,
+      semester,
+      selectedKelas,
+      selectedKodeMapel
+    );
     setDataNilai(list);
+    setCapaianDraft(list);
     setIsTableDirty(false);
-  }, [madrasahId, currentUser.id, selectedKelas, selectedKodeMapel, tahun, semester]);
+    setIsCapaianDirty(false);
+  }, [madrasahId, currentUser.id, selectedKelas, selectedKodeMapel, tahun, semester, activeMapelObj?.nama]);
+
+  // Sinkronkan capaianDraft saat dataNilai berubah dari penyimpanan / impor / undo
+  useEffect(() => {
+    setCapaianDraft(dataNilai);
+    setIsCapaianDirty(false);
+  }, [dataNilai]);
 
   // Load Data Nilai Ekskul
   useEffect(() => {
     if (!selectedKelas || !selectedNamaEkskul) return;
-    const listEks = getNilaiEkskulByKelas(madrasahId, tahun, semester, selectedKelas, selectedNamaEkskul);
+    const listEks = getNilaiEkskulByKelas(
+      madrasahId,
+      tahun,
+      semester,
+      selectedKelas,
+      selectedNamaEkskul
+    );
     setDataNilaiEkskul(listEks);
   }, [madrasahId, selectedKelas, selectedNamaEkskul, tahun, semester]);
 
-  // Simpan Bobot via Modal Dialog Interaktif (Termasuk Opsi Multi-Kelas & Guard Terkunci)
+  // =====================================================================
+  // INDIKATOR PROGRES REAL-TIME SEMUA KOMBINASI KELAS & MAPEL GURU
+  // =====================================================================
+  const allProgressRaw = useMemo<KelasMapelProgressItem[]>(() => {
+    if (availableMapelKelas.length === 0 || mapelList.length === 0) return [];
+    const uniqueMapels = mapelList.map((m) => ({ kode: m.kode, nama: m.nama }));
+    return getGuruKelasMapelProgress(
+      madrasahId,
+      tahun,
+      semester,
+      availableMapelKelas,
+      uniqueMapels
+    );
+    // progressVersion, dataNilai, statusKirim memastikan re-compute instan pasca simpan/kirim
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, tahun, semester, availableMapelKelas, mapelList, dataNilai, statusKirim, progressVersion]);
+
+  const progressByCell = useMemo(() => {
+    const map = new Map<string, KelasMapelProgressItem>();
+    for (const item of allProgressRaw) {
+      map.set(`${normalizeKelasKey(item.kelas)}::${item.kodeMapel.toLowerCase()}`, item);
+    }
+    return map;
+  }, [allProgressRaw]);
+
+  // Daftar kombinasi yang menjadi cakupan ringkasan progres keseluruhan guru:
+  // Jika punya plotting resmi Admin -> semua pasangan (kelas, mapel) tugas resmi.
+  // Jika belum diplot / Admin -> semua kelas untuk mapel aktif saat ini agar angka ringkas & bermakna.
+  const overallScopeProgress = useMemo<KelasMapelProgressItem[]>(() => {
+    if (hasOfficialAssignments) {
+      const assignedKeys = new Set(
+        myAssignments.map(
+          (a) => `${normalizeKelasKey(a.kelas)}::${a.kode_mapel.toLowerCase()}`
+        )
+      );
+      return allProgressRaw.filter((p) =>
+        assignedKeys.has(`${normalizeKelasKey(p.kelas)}::${p.kodeMapel.toLowerCase()}`)
+      );
+    }
+    if (!selectedKodeMapel) return allProgressRaw;
+    return allProgressRaw.filter(
+      (p) => p.kodeMapel.toLowerCase() === selectedKodeMapel.toLowerCase()
+    );
+  }, [hasOfficialAssignments, myAssignments, allProgressRaw, selectedKodeMapel]);
+
+  const overallSummary = useMemo(() => {
+    const total = overallScopeProgress.length;
+    const lengkap = overallScopeProgress.filter((p) => p.status === "lengkap").length;
+    const terkirim = overallScopeProgress.filter((p) => p.isSent).length;
+    const sebagian = overallScopeProgress.filter((p) => p.status === "sebagian").length;
+    const belum = overallScopeProgress.filter((p) => p.status === "belum").length;
+    const percent = total > 0 ? Math.round((lengkap / total) * 100) : 0;
+    return { total, lengkap, terkirim, sebagian, belum, percent };
+  }, [overallScopeProgress]);
+
+  const activeCellProgress = useMemo(() => {
+    if (!selectedKelas || !selectedKodeMapel) return undefined;
+    return progressByCell.get(
+      `${normalizeKelasKey(selectedKelas)}::${selectedKodeMapel.toLowerCase()}`
+    );
+  }, [progressByCell, selectedKelas, selectedKodeMapel]);
+
+  // =====================================================================
+  // HANDLERS: KKTP, UPLOAD LOCK, BOBOT, NILAI, CAPAIAN, KIRIM, EXCEL
+  // =====================================================================
+  const handleOpenKKTPModal = useCallback(() => {
+    if (!selectedKodeMapel || !selectedKelas) return;
+    const cfg = getKKTPConfig(
+      madrasahId,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester,
+      activeMapelObj?.nama
+    );
+    setKktpConfig(cfg);
+    setIsKKTPModalOpen(true);
+  }, [madrasahId, selectedKodeMapel, selectedKelas, tahun, semester, activeMapelObj?.nama]);
+
+  const handleSaveKKTP = (cfg: KKTPConfig) => {
+    if (statusKirim.is_sent || isUploadLockedState) {
+      setNotification({
+        type: "error",
+        message: "Pengaturan KKTP tidak dapat diubah saat nilai dalam status terkunci.",
+      });
+      setIsKKTPModalOpen(false);
+      return;
+    }
+    saveKKTPConfig(madrasahId, cfg);
+    setKktpConfig(cfg);
+    setIsKKTPModalOpen(false);
+    setNotification({
+      type: "success",
+      message: "Kriteria KKTP & Tujuan Pembelajaran berhasil disimpan!",
+    });
+  };
+
+  const handleResetDefaultKKTP = () => {
+    if (statusKirim.is_sent || isUploadLockedState) return;
+    const def = getDefaultKKTPConfig(
+      madrasahId,
+      selectedKodeMapel,
+      selectedKelas,
+      tahun,
+      semester,
+      activeMapelObj?.nama
+    );
+    saveKKTPConfig(madrasahId, def);
+    setKktpConfig(def);
+  };
+
+  const handleToggleUploadLock = () => {
+    if (!selectedKodeMapel || !selectedKelas) return;
+    const next = !isUploadLockedState;
+    setUploadLocked(madrasahId, selectedKodeMapel, selectedKelas, next, tahun, semester);
+    setIsUploadLockedState(next);
+    setProgressVersion((v) => v + 1);
+    setNotification({
+      type: "success",
+      message: next
+        ? `Upload Template & Pengisian nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIKUNCI!`
+        : `Kunci upload nilai ${activeMapelObj?.nama} (Kelas ${selectedKelas}) berhasil DIBUKA!`,
+    });
+  };
+
+  const handleDownloadTerintegrasi = async (includeExistingScores: boolean) => {
+    if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
+    try {
+      const freshData = getNilaiByKelasMapel(
+        madrasahId,
+        tahun,
+        semester,
+        selectedKelas,
+        selectedKodeMapel
+      );
+      await downloadTemplateTerintegrasi(
+        selectedKelas,
+        selectedKodeMapel,
+        activeMapelObj.nama,
+        freshData.length > 0 ? freshData : dataNilai,
+        { includeExistingScores }
+      );
+      setNotification({
+        type: "success",
+        message: `Template Terintegrasi PH1–PH6 ${activeMapelObj.nama} (Kelas ${selectedKelas}) berhasil diunduh!`,
+      });
+    } catch (err: any) {
+      setNotification({
+        type: "error",
+        message: "Gagal mengunduh template terintegrasi: " + err.message,
+      });
+    }
+  };
+
+  // Simpan Bobot via Modal Dialog Interaktif (mendukung bobot desimal Proporsional Berimbang!)
   const handleSaveBobotModal = (
     updatedBobot: BobotNilai,
     applyToAllClasses: boolean,
@@ -519,21 +712,23 @@ export default function GuruDashboard({
     if (isEffectiveLocked) {
       setNotification({
         type: "error",
-        message: "Nilai kelas ini sedang terkunci/terkirim. Buka kunci terlebih dahulu untuk mengubah bobot.",
+        message:
+          "Nilai kelas ini sedang terkunci/terkirim. Buka kunci terlebih dahulu untuk mengubah bobot.",
       });
       setIsBobotOpen(false);
       return;
     }
 
-    const total =
-      Number(updatedBobot.bobot_formatif) +
-      Number(updatedBobot.bobot_sts) +
-      Number(updatedBobot.bobot_sas);
+    const validation = validateAndNormalizeBobot(
+      Number(updatedBobot.bobot_formatif),
+      Number(updatedBobot.bobot_sts),
+      Number(updatedBobot.bobot_sas)
+    );
 
-    if (total !== 100) {
+    if (!validation.valid) {
       setNotification({
         type: "error",
-        message: `Total bobot harus tepat 100%! Saat ini total: ${total}%.`,
+        message: `Total bobot harus tepat 100%! Saat ini total: ${formatWeightPct(validation.total)}%.`,
       });
       return;
     }
@@ -546,9 +741,9 @@ export default function GuruDashboard({
       kelas: selectedKelas,
       tahun_ajaran: tahun,
       semester,
-      bobot_formatif: Number(updatedBobot.bobot_formatif),
-      bobot_sts: Number(updatedBobot.bobot_sts),
-      bobot_sas: Number(updatedBobot.bobot_sas),
+      bobot_formatif: validation.bobot_formatif,
+      bobot_sts: validation.bobot_sts,
+      bobot_sas: validation.bobot_sas,
     };
 
     if (applyToAllClasses && selectedClasses.length > 0) {
@@ -566,7 +761,7 @@ export default function GuruDashboard({
       setBobot(normalizedBobot);
       setIsBobotOpen(false);
 
-      if (selectedClasses.some(k => isSameKelas(k, selectedKelas))) {
+      if (selectedClasses.some((k) => isSameKelas(k, selectedKelas))) {
         const reloaded = getNilaiByKelasMapel(
           madrasahId,
           tahun,
@@ -576,11 +771,8 @@ export default function GuruDashboard({
         );
         setDataNilai(reloaded);
       }
-
-      setNotification({
-        type: "success",
-        message: multiRes.message,
-      });
+      setProgressVersion((v) => v + 1);
+      setNotification({ type: "success", message: multiRes.message });
     } else {
       const saveRes = saveBobotNilai(madrasahId, normalizedBobot, tahun, semester);
       if (!saveRes.success) {
@@ -591,7 +783,6 @@ export default function GuruDashboard({
       setBobot(normalizedBobot);
       setIsBobotOpen(false);
 
-      // Re-simpan nilai terbaru dari storage dengan bobot baru untuk mengupdate NA
       const latestFromStorage = getNilaiByKelasMapel(
         madrasahId,
         tahun,
@@ -618,57 +809,64 @@ export default function GuruDashboard({
         setDataNilai(reloaded);
       }
 
+      setProgressVersion((v) => v + 1);
       setNotification({
         type: "success",
-        message: `Bobot penilaian kelas ${selectedKelas} berhasil diperbarui: Formatif ${normalizedBobot.bobot_formatif}%, STS ${normalizedBobot.bobot_sts}%, SAS ${normalizedBobot.bobot_sas}%! Nilai Akhir (NA) telah dihitung ulang.`,
+        message: `Bobot penilaian kelas ${selectedKelas} berhasil diperbarui: Formatif ${formatWeightPct(normalizedBobot.bobot_formatif)}%, STS ${formatWeightPct(normalizedBobot.bobot_sts)}%, SAS ${formatWeightPct(normalizedBobot.bobot_sas)}%! Nilai Akhir (NA) telah dihitung ulang.`,
       });
     }
   };
 
   // Simpan Nilai Mapel (mendukung mode silent untuk auto-save & guard status terkunci)
-  const handleSaveNilai = useCallback((
-    items: NilaiMapelItem[],
-    options?: { silent?: boolean }
-  ): boolean => {
-    if (!selectedKelas || !selectedKodeMapel) return false;
+  const handleSaveNilai = useCallback(
+    (items: NilaiMapelItem[], options?: { silent?: boolean }): boolean => {
+      if (!selectedKelas || !selectedKodeMapel) return false;
 
-    if (isEffectiveLocked) {
-      setNotification({
-        type: "error",
-        message: "Gagal menyimpan: Nilai kelas ini sedang terkunci/terkirim ke Wali Kelas.",
-      });
-      return false;
-    }
-
-    setIsSaving(true);
-    const res = simpanNilaiBatch(
-      madrasahId,
-      tahun,
-      semester,
-      selectedKodeMapel,
-      items,
-      bobot
-    );
-    setIsSaving(false);
-
-    if (res.success) {
-      if (!options?.silent) {
-        const reloaded = getNilaiByKelasMapel(
-          madrasahId,
-          tahun,
-          semester,
-          selectedKelas,
-          selectedKodeMapel
-        );
-        setDataNilai(reloaded);
-        setNotification({ type: "success", message: "Nilai berhasil disimpan sebagai draf aman." });
+      if (isEffectiveLocked) {
+        setNotification({
+          type: "error",
+          message: "Gagal menyimpan: Nilai kelas ini sedang terkunci/terkirim ke Wali Kelas.",
+        });
+        return false;
       }
-      return true;
-    } else {
-      setNotification({ type: "error", message: res.message });
-      return false;
-    }
-  }, [selectedKelas, selectedKodeMapel, isEffectiveLocked, madrasahId, tahun, semester, bobot]);
+
+      setIsSaving(true);
+      const res = simpanNilaiBatch(
+        madrasahId,
+        tahun,
+        semester,
+        selectedKodeMapel,
+        items,
+        bobot
+      );
+      setIsSaving(false);
+
+      if (res.success) {
+        setProgressVersion((v) => v + 1);
+        if (!options?.silent) {
+          const reloaded = getNilaiByKelasMapel(
+            madrasahId,
+            tahun,
+            semester,
+            selectedKelas,
+            selectedKodeMapel
+          );
+          setDataNilai(reloaded);
+          setIsTableDirty(false);
+          setIsCapaianDirty(false);
+          setNotification({
+            type: "success",
+            message: "Nilai & Capaian Kompetensi berhasil disimpan sebagai draf aman.",
+          });
+        }
+        return true;
+      } else {
+        setNotification({ type: "error", message: res.message });
+        return false;
+      }
+    },
+    [selectedKelas, selectedKodeMapel, isEffectiveLocked, madrasahId, tahun, semester, bobot]
+  );
 
   // Simpan Nilai Ekskul (pertahankan seluruh roster kelas di UI & hapus siswa unchecked di storage)
   const handleSaveNilaiEkskul = (items: NilaiEkskulItem[]) => {
@@ -696,9 +894,13 @@ export default function GuruDashboard({
   const handleKirimNilai = (latestData?: NilaiMapelItem[]) => {
     if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
 
-    const toPersist = latestData && latestData.length > 0 ? latestData : dataNilai;
+    const toPersist =
+      latestData && latestData.length > 0
+        ? latestData
+        : isCapaianDirty
+          ? capaianDraft
+          : dataNilai;
 
-    // 1. Pastikan nilai terbaru tersimpan terlebih dahulu
     const saveRes = simpanNilaiBatch(
       madrasahId,
       tahun,
@@ -720,8 +922,9 @@ export default function GuruDashboard({
       selectedKodeMapel
     );
     setDataNilai(reloaded);
+    setIsTableDirty(false);
+    setIsCapaianDirty(false);
 
-    // 2. Tandai terkirim & kunci per periode
     const res = kirimNilaiKeWali(
       madrasahId,
       selectedKodeMapel,
@@ -741,11 +944,12 @@ export default function GuruDashboard({
       );
       setStatusKirim(freshStatus);
       setIsBobotOpen(false);
+      setProgressVersion((v) => v + 1);
       setNotification({
         type: "success",
         message: `Nilai ${activeMapelObj.nama} (Kelas ${selectedKelas}) berhasil dikirim ke Wali Kelas!`,
       });
-      setActiveStep(4);
+      setActiveStep(5);
     }
   };
 
@@ -775,6 +979,7 @@ export default function GuruDashboard({
         semester
       );
       setStatusKirim(freshStatus);
+      setProgressVersion((v) => v + 1);
       setNotification({
         type: "success",
         message: `Kunci nilai dibuka. Anda bebas mengedit kembali nilai siswa kelas ${selectedKelas}.`,
@@ -782,7 +987,7 @@ export default function GuruDashboard({
     }
   };
 
-  // Unduh Excel Format Standar (Kosong atau Berisi Nilai terbaru dari storage)
+  // Unduh Excel Format Standar
   const handleDownloadExcel = (includeScores: boolean = false) => {
     if (!activeMapelObj || !selectedKelas) return;
     const freshData = getNilaiByKelasMapel(
@@ -813,10 +1018,7 @@ export default function GuruDashboard({
     }
     const ok = handleSaveNilai(merged, { silent: false });
     if (!ok) return false;
-    setNotification({
-      type: "success",
-      message,
-    });
+    setNotification({ type: "success", message });
     return true;
   };
 
@@ -825,25 +1027,23 @@ export default function GuruDashboard({
     if (isEffectiveLocked) {
       setNotification({
         type: "error",
-        message: "Gagal mengurungkan impor: Nilai kelas ini sedang terkunci/terkirim ke Wali Kelas.",
+        message:
+          "Gagal mengurungkan impor: Nilai kelas ini sedang terkunci/terkirim ke Wali Kelas.",
       });
       return false;
     }
     const ok = handleSaveNilai(restored, { silent: false });
     if (!ok) return false;
-    setNotification({
-      type: "success",
-      message,
-    });
+    setNotification({ type: "success", message });
     return true;
   };
 
-  // Unduh Template Standar RDM Kemenag RI (menggunakan ambang KKTP aktif)
+  // Unduh Template Standar RDM Kemenag RI
   const handleDownloadRdm = (type: "ph" | "sum" | "pas" | "pts") => {
     if (!activeMapelObj || !selectedKelas) return;
     const nm = activeMapelObj.nama;
-    const kktpCfg = getKKTPConfig(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester, nm);
-    const km = kktpCfg.nilai_tuntas_minimal ?? activeMapelObj.kkm ?? 75;
+    const cfg = getKKTPConfig(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester, nm);
+    const km = cfg.nilai_tuntas_minimal ?? activeMapelObj.kkm ?? 75;
     const freshData = getNilaiByKelasMapel(
       madrasahId,
       tahun,
@@ -863,169 +1063,413 @@ export default function GuruDashboard({
       allSiswaMap,
     };
 
-    if (type === "ph") {
-      downloadTemplateRdmHarian(opts);
-    } else if (type === "sum") {
-      downloadTemplateRdmSumatif(opts);
-    } else if (type === "pas") {
-      downloadTemplateRdmPAS(opts);
-    } else if (type === "pts") {
-      downloadTemplateRdmPTS(opts);
-    }
+    if (type === "ph") downloadTemplateRdmHarian(opts);
+    else if (type === "sum") downloadTemplateRdmSumatif(opts);
+    else if (type === "pas") downloadTemplateRdmPAS(opts);
+    else if (type === "pts") downloadTemplateRdmPTS(opts);
     setIsExcelDropdownOpen(false);
   };
 
+  // =====================================================================
+  // LANGKAH 4: HANDLER TINJAU & GENERATE ULANG CAPAIAN KOMPETENSI OTOMATIS
+  // =====================================================================
+  const activeKkm = useMemo(() => {
+    return (
+      kktpConfig?.nilai_tuntas_minimal ??
+      activeMapelObj?.kkm ??
+      getStandardKKM(selectedKodeMapel, activeMapelObj?.nama)
+    );
+  }, [kktpConfig?.nilai_tuntas_minimal, activeMapelObj, selectedKodeMapel]);
 
+  const classMateris = useMemo(() => extractClassMateris(capaianDraft), [capaianDraft]);
 
-  // Status kelengkapan per langkah
-  const stepStatus = useMemo(() => {
-    const isStep1Complete = Boolean(selectedKelas && selectedKodeMapel);
-    const isStep2Complete = bobot.bobot_formatif + bobot.bobot_sts + bobot.bobot_sas === 100;
-    const isStep3Complete = dataNilai.length > 0 && dataNilai.some(s => (s.nilai_akhir || 0) > 0);
-    const isStep4Complete = statusKirim.is_sent;
+  const handleCapaianTextChange = (nis: string, text: string) => {
+    if (isEffectiveLocked) return;
+    setCapaianDraft((prev) =>
+      prev.map((row) =>
+        row.nis === nis
+          ? { ...row, catatan_mapel: text, is_manual_catatan: true }
+          : row
+      )
+    );
+    setIsCapaianDirty(true);
+  };
+
+  const handleRegenerateSingleCapaian = (nis: string) => {
+    if (isEffectiveLocked) return;
+    const isLdp = isLanguageDevMapel(selectedKodeMapel, activeMapelObj?.nama);
+    setCapaianDraft((prev) =>
+      prev.map((row) => {
+        if (row.nis !== nis) return row;
+        const generated = generateCapaianKompetensi(row, {
+          kkm: activeKkm,
+          namaMapel: activeMapelObj?.nama || selectedKodeMapel,
+          isLanguageDev: isLdp,
+          materis: classMateris,
+        });
+        return {
+          ...row,
+          catatan_mapel: generated,
+          is_manual_catatan: false,
+        };
+      })
+    );
+    setIsCapaianDirty(true);
+  };
+
+  const handleRegenerateAllCapaian = () => {
+    if (isEffectiveLocked) {
+      setNotification({
+        type: "error",
+        message: "Deskripsi terkunci karena nilai kelas ini sedang dikunci/terkirim.",
+      });
+      return;
+    }
+    const isLdp = isLanguageDevMapel(selectedKodeMapel, activeMapelObj?.nama);
+    const regenerated = capaianDraft.map((row) => {
+      const generated = generateCapaianKompetensi(row, {
+        kkm: activeKkm,
+        namaMapel: activeMapelObj?.nama || selectedKodeMapel,
+        isLanguageDev: isLdp,
+        materis: classMateris,
+      });
+      return {
+        ...row,
+        catatan_mapel: generated,
+        is_manual_catatan: false,
+      };
+    });
+
+    setCapaianDraft(regenerated);
+    const ok = handleSaveNilai(regenerated, { silent: false });
+    if (ok) {
+      setNotification({
+        type: "success",
+        message: `Deskripsi Capaian Kompetensi otomatis berhasil diperbarui dan disimpan untuk ${regenerated.filter((r) => Boolean(r.catatan_mapel?.trim())).length} siswa!`,
+      });
+    }
+  };
+
+  const handleSaveCapaianDraft = () => {
+    if (isEffectiveLocked) return;
+    handleSaveNilai(capaianDraft, { silent: false });
+  };
+
+  // =====================================================================
+  // STATISTIK KELAS AKTIF & KELENGKAPAN 5 LANGKAH
+  // =====================================================================
+  const classStats = useMemo(() => {
+    const total = dataNilai.length;
+    const graded = dataNilai.filter(hasStudentScore).length;
+    const capaianFilled = capaianDraft.filter((r) => Boolean(r.catatan_mapel?.trim())).length;
+    const capaianManual = capaianDraft.filter(
+      (r) => Boolean(r.catatan_mapel?.trim()) && r.is_manual_catatan
+    ).length;
+    const capaianAuto = Math.max(0, capaianFilled - capaianManual);
+
+    const olahanList = dataNilai.map((d) => Number(d.nilai_akhir) || 0).filter((v) => v > 0);
+    const murniList = dataNilai.map((d) => Number(d.nilai_akhir_murni) || 0).filter((v) => v > 0);
+    const avgOlahan =
+      olahanList.length > 0
+        ? Math.round(olahanList.reduce((a, b) => a + b, 0) / olahanList.length)
+        : 0;
+    const avgMurni =
+      murniList.length > 0
+        ? Math.round(murniList.reduce((a, b) => a + b, 0) / murniList.length)
+        : 0;
 
     return {
-      step1: isStep1Complete,
-      step2: isStep2Complete,
-      step3: isStep3Complete,
-      step4: isStep4Complete,
+      total,
+      graded,
+      capaianFilled,
+      capaianManual,
+      capaianAuto,
+      avgOlahan,
+      avgMurni,
     };
-  }, [selectedKelas, selectedKodeMapel, bobot, dataNilai, statusKirim]);
+  }, [dataNilai, capaianDraft]);
 
-  // Grouping Hierarki Sidebar Ruang Guru
-  const guruSidebarGroups: SidebarGroup[] = useMemo(() => [
-    {
-      title: "Penilaian Siswa",
-      items: [
-        {
-          id: "mapel",
-          label: "Nilai Mata Pelajaran",
-          icon: BookOpen,
-          badge: selectedKodeMapel ? `${selectedKodeMapel} (${selectedKelas})` : undefined,
-          badgeColor: "bg-emerald-100 text-emerald-800",
-          isActive: tipePenilaian === "mapel",
-          onClick: () => {
-            if (tipePenilaian !== "mapel" && confirmIfDirty()) setTipePenilaian("mapel");
-          },
-        },
-        {
-          id: "ekskul",
-          label: "Nilai Ekstrakurikuler",
-          icon: Trophy,
-          badge: selectedNamaEkskul ? `${selectedNamaEkskul}` : undefined,
-          badgeColor: "bg-teal-100 text-teal-800",
-          isActive: tipePenilaian === "ekskul",
-          onClick: () => {
-            if (tipePenilaian !== "ekskul" && confirmIfDirty()) setTipePenilaian("ekskul");
-          },
-        },
-      ],
-    },
-    {
-      title: "Target & Kriteria",
-      items: [
-        {
-          id: "kktp",
-          label: isEffectiveLocked ? "Lihat KKTP & TP (Terkunci)" : "Kriteria KKTP & TP",
-          icon: Target,
-          badge: "KMA 1503",
-          badgeColor: "bg-amber-100 text-amber-800",
-          onClick: handleOpenKKTPModal,
-        },
-        {
-          id: "bobot",
-          label: isEffectiveLocked ? "Bobot Penilaian (Terkunci)" : "Atur Bobot Penilaian",
-          icon: Sliders,
-          badge: `${bobot.bobot_formatif}/${bobot.bobot_sts}/${bobot.bobot_sas}%`,
-          onClick: () => {
-            if (isEffectiveLocked) {
-              setNotification({
-                type: "error",
-                message: "Bobot terkunci karena nilai sedang dikunci/terkirim ke Wali Kelas.",
-              });
-              return;
-            }
-            setIsBobotOpen(true);
-          },
-        },
-      ],
-    },
-    {
-      title: "Berkas & Impor",
-      items: [
-        {
-          id: "import_excel",
-          label: isEffectiveLocked ? "Impor Excel (Terkunci)" : "Impor Nilai Excel / RDM",
-          icon: Upload,
-          badge: isEffectiveLocked ? "Terkunci" : "Otomatis",
-          badgeColor: isEffectiveLocked ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800",
-          onClick: () => {
-            if (isEffectiveLocked) {
-              setNotification({
-                type: "error",
-                message: "Impor dinonaktifkan saat nilai dalam status terkunci/terkirim.",
-              });
-              return;
-            }
-            setIsImportModalOpen(true);
-          },
-        },
-        {
-          id: "history_import",
-          label: "Riwayat & Urungkan Impor",
-          icon: History,
-          onClick: () => setIsHistoryModalOpen(true),
-        },
-        {
-          id: "template_rdm",
-          label: "Unduh Template Excel / RDM",
-          icon: FileSpreadsheet,
-          onClick: () => {
-            if (confirmIfDirty()) {
-              setTipePenilaian("mapel");
-              setActiveStep(1);
-            }
-          },
-        },
-      ],
-    },
-    {
-      title: "Profil & Bantuan",
-      items: [
-        {
-          id: "profil_guru",
-          label: "Profil & Kata Sandi",
-          icon: UserCog,
-          onClick: () => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true)),
-        },
-        {
-          id: "panduan_guru",
-          label: "Panduan Pengisian Rapor",
-          icon: HelpCircle,
-          onClick: () => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true)),
-        },
-      ],
-    },
-  ], [selectedKodeMapel, selectedKelas, tipePenilaian, selectedNamaEkskul, bobot, isEffectiveLocked, onOpenProfile, onOpenWelcome]);
+  const bobotTotal = useMemo(() => {
+    return Number(
+      (
+        (Number(bobot.bobot_formatif) || 0) +
+        (Number(bobot.bobot_sts) || 0) +
+        (Number(bobot.bobot_sas) || 0)
+      ).toFixed(2)
+    );
+  }, [bobot]);
 
-  const guruFooterActions = useMemo(() => [
-    ...(onSwitchToWali
-      ? [
+  const isProportionalBobot = useMemo(() => {
+    const vals = [
+      Number(bobot.bobot_formatif) || 0,
+      Number(bobot.bobot_sts) || 0,
+      Number(bobot.bobot_sas) || 0,
+    ].filter((v) => v > 0);
+    if (vals.length === 0) return false;
+    const expected = 100 / vals.length;
+    return vals.every((v) => Math.abs(v - expected) <= 0.05);
+  }, [bobot]);
+
+  const stepStatus = useMemo(() => {
+    return {
+      step1: Boolean(selectedKelas && selectedKodeMapel),
+      step2: Math.abs(bobotTotal - 100) <= 0.05,
+      step3: classStats.total > 0 && classStats.graded >= classStats.total,
+      step3Partial: classStats.graded > 0 && classStats.graded < classStats.total,
+      step4: classStats.graded > 0 && classStats.capaianFilled >= classStats.graded,
+      step5: statusKirim.is_sent,
+    };
+  }, [selectedKelas, selectedKodeMapel, bobotTotal, classStats, statusKirim.is_sent]);
+
+  const filteredCapaianRows = useMemo(() => {
+    const q = capaianSearchQuery.trim().toLowerCase();
+    if (!q) return capaianDraft;
+    return capaianDraft.filter(
+      (r) =>
+        r.nama_siswa.toLowerCase().includes(q) ||
+        r.nis.toLowerCase().includes(q) ||
+        (r.catatan_mapel || "").toLowerCase().includes(q)
+    );
+  }, [capaianDraft, capaianSearchQuery]);
+
+  const filteredKelasCards = useMemo(() => {
+    const q = kelasSearchQuery.trim().toLowerCase();
+    if (!q) return availableMapelKelas;
+    return availableMapelKelas.filter((k) => k.toLowerCase().includes(q));
+  }, [availableMapelKelas, kelasSearchQuery]);
+
+  // Helper format label opsi dropdown dengan indikator status progres
+  const formatKelasOptionLabel = (k: string): string => {
+    const prog = selectedKodeMapel
+      ? progressByCell.get(`${normalizeKelasKey(k)}::${selectedKodeMapel.toLowerCase()}`)
+      : undefined;
+    if (!prog) return `Kelas ${k}`;
+    if (prog.isSent) return `Kelas ${k} — ✓ Terkirim`;
+    if (prog.status === "lengkap") return `Kelas ${k} — ✓ Lengkap (${prog.siswaTernilai}/${prog.totalSiswa})`;
+    if (prog.status === "sebagian") return `Kelas ${k} — ◐ Sebagian (${prog.siswaTernilai}/${prog.totalSiswa})`;
+    return `Kelas ${k} — ○ Belum Diisi`;
+  };
+
+  const formatMapelOptionLabel = (m: { kode: string; nama: string; kelompok?: string }): string => {
+    const prog = selectedKelas
+      ? progressByCell.get(`${normalizeKelasKey(selectedKelas)}::${m.kode.toLowerCase()}`)
+      : undefined;
+    const base = `${m.nama} (${m.kode})`;
+    if (!prog) return base;
+    if (prog.isSent) return `${base} — ✓ Terkirim`;
+    if (prog.status === "lengkap") return `${base} — ✓ Lengkap`;
+    if (prog.status === "sebagian") return `${base} — ◐ ${prog.siswaTernilai}/${prog.totalSiswa}`;
+    return `${base} — ○ Belum`;
+  };
+
+  // Grouping Hierarki Sidebar Ruang Guru (100% selaras dengan 5 Langkah)
+  const guruSidebarGroups: SidebarGroup[] = useMemo(
+    () => [
+      {
+        title: "Alur Penilaian (5 Langkah)",
+        items: [
           {
-            label: "Pindah ke Ruang Wali Kelas",
-            icon: UserCheck,
-            onClick: onSwitchToWali,
-            variant: "brand" as const,
+            id: "step_1",
+            label: "1. Pilih Kelas & Mapel",
+            icon: ClipboardList,
+            badge: selectedKelas || undefined,
+            badgeColor: "bg-emerald-100 text-emerald-800",
+            isActive: tipePenilaian === "mapel" && activeStep === 1,
+            onClick: () => {
+              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
+              setTipePenilaian("mapel");
+              handleSetStep(1);
+            },
           },
-        ]
-      : []),
-    {
-      label: "Keluar / Logout",
-      icon: LogOut,
-      onClick: onLogout,
-      variant: "danger" as const,
-    },
-  ], [onSwitchToWali, onLogout]);
+          {
+            id: "step_2",
+            label: "2. Atur Bobot Penilaian",
+            icon: Sliders,
+            badge: `${formatWeightPct(bobot.bobot_formatif)}/${formatWeightPct(bobot.bobot_sts)}/${formatWeightPct(bobot.bobot_sas)}%`,
+            isActive: tipePenilaian === "mapel" && activeStep === 2,
+            onClick: () => {
+              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
+              setTipePenilaian("mapel");
+              handleSetStep(2);
+            },
+          },
+          {
+            id: "step_3",
+            label: "3. Input Nilai (PH1–PH6)",
+            icon: BookOpen,
+            badge: `${classStats.graded}/${classStats.total}`,
+            badgeColor:
+              stepStatus.step3
+                ? "bg-emerald-100 text-emerald-800"
+                : stepStatus.step3Partial
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-slate-100 text-slate-600",
+            isActive: tipePenilaian === "mapel" && activeStep === 3,
+            onClick: () => {
+              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
+              setTipePenilaian("mapel");
+              handleSetStep(3);
+            },
+          },
+          {
+            id: "step_4",
+            label: "4. Capaian Kompetensi",
+            icon: Sparkles,
+            badge: `${classStats.capaianFilled}/${classStats.total}`,
+            badgeColor:
+              stepStatus.step4
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-slate-100 text-slate-600",
+            isActive: tipePenilaian === "mapel" && activeStep === 4,
+            onClick: () => {
+              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
+              setTipePenilaian("mapel");
+              handleSetStep(4);
+            },
+          },
+          {
+            id: "step_5",
+            label: "5. Finalisasi & Kirim",
+            icon: Send,
+            badge: statusKirim.is_sent ? "Terkirim" : "Draf",
+            badgeColor: statusKirim.is_sent
+              ? "bg-emerald-100 text-emerald-800"
+              : "bg-amber-100 text-amber-800",
+            isActive: tipePenilaian === "mapel" && activeStep === 5,
+            onClick: () => {
+              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
+              setTipePenilaian("mapel");
+              handleSetStep(5);
+            },
+          },
+        ],
+      },
+      {
+        title: "Ekstrakurikuler",
+        items: [
+          {
+            id: "ekskul",
+            label: "Nilai Ekstrakurikuler",
+            icon: Trophy,
+            badge: selectedNamaEkskul || undefined,
+            badgeColor: "bg-teal-100 text-teal-800",
+            isActive: tipePenilaian === "ekskul",
+            onClick: () => {
+              if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
+                setTipePenilaian("ekskul");
+              }
+            },
+          },
+        ],
+      },
+      {
+        title: "Target & Berkas Excel",
+        items: [
+          {
+            id: "kktp",
+            label: isEffectiveLocked ? "Lihat KKTP & TP (Terkunci)" : "Kriteria KKTP & TP",
+            icon: Target,
+            badge: `KKM ${activeKkm}`,
+            badgeColor: "bg-amber-100 text-amber-800",
+            onClick: handleOpenKKTPModal,
+          },
+          {
+            id: "import_excel",
+            label: isEffectiveLocked ? "Impor Excel (Terkunci)" : "Impor Nilai Excel / RDM",
+            icon: Upload,
+            badge: isEffectiveLocked ? "Terkunci" : "PH1–PH6",
+            badgeColor: isEffectiveLocked
+              ? "bg-amber-100 text-amber-800"
+              : "bg-emerald-100 text-emerald-800",
+            onClick: () => {
+              if (isEffectiveLocked) {
+                setNotification({
+                  type: "error",
+                  message: "Impor dinonaktifkan saat nilai dalam status terkunci/terkirim.",
+                });
+                return;
+              }
+              setIsImportModalOpen(true);
+            },
+          },
+          {
+            id: "history_import",
+            label: "Riwayat & Urungkan Impor",
+            icon: History,
+            onClick: () => setIsHistoryModalOpen(true),
+          },
+        ],
+      },
+      {
+        title: "Profil & Bantuan",
+        items: [
+          {
+            id: "profil_guru",
+            label: "Profil & Kata Sandi",
+            icon: UserCog,
+            onClick: () => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true)),
+          },
+          {
+            id: "panduan_guru",
+            label: "Panduan Pengisian Rapor",
+            icon: HelpCircle,
+            onClick: () => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true)),
+          },
+        ],
+      },
+    ],
+    [
+      selectedKelas,
+      tipePenilaian,
+      activeStep,
+      bobot,
+      classStats.graded,
+      classStats.total,
+      classStats.capaianFilled,
+      stepStatus.step3,
+      stepStatus.step3Partial,
+      stepStatus.step4,
+      statusKirim.is_sent,
+      selectedNamaEkskul,
+      isEffectiveLocked,
+      activeKkm,
+      confirmIfDirty,
+      handleSetStep,
+      handleOpenKKTPModal,
+      onOpenProfile,
+      onOpenWelcome,
+    ]
+  );
+
+  const guruFooterActions = useMemo(
+    () => [
+      ...(onSwitchToWali
+        ? [
+            {
+              label: "Pindah ke Ruang Wali Kelas",
+              icon: UserCheck,
+              onClick: onSwitchToWali,
+              variant: "brand" as const,
+            },
+          ]
+        : []),
+      {
+        label: "Keluar / Logout",
+        icon: LogOut,
+        onClick: onLogout,
+        variant: "danger" as const,
+      },
+    ],
+    [onSwitchToWali, onLogout]
+  );
+
+  const STEPS_META = [
+    { num: 1, title: "Pilih Kelas & Mapel", done: stepStatus.step1 },
+    { num: 2, title: "Atur Bobot", done: stepStatus.step2 },
+    { num: 3, title: "Input Nilai (PH1–PH6)", done: stepStatus.step3 },
+    { num: 4, title: "Capaian Kompetensi", done: stepStatus.step4 },
+    { num: 5, title: "Finalisasi & Kirim", done: stepStatus.step5 },
+  ];
 
   return (
     <div className="flex w-full min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-4.5rem)]">
@@ -1043,1129 +1487,1660 @@ export default function GuruDashboard({
 
       {/* WORKSPACE AREA GURU */}
       <div className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 space-y-5 overflow-x-hidden">
-        {/* Top Banner Info Guru — Modern Clean Style */}
-      <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center space-x-3.5">
-          <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
-            <img
-              src={config.id === "mts" ? "/logo-mts.png" : "/logo-ma.png"}
-              alt={config.id === "mts" ? "Logo MTs" : "Logo MA"}
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                Pendidik &bull; {config.jenjang}
-              </span>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-700 text-white shadow-2xs">
-                <Lock className="w-3.5 h-3.5" />
-                <span>Sesi: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSessionModalOpen(true)}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
-                title="Ganti Mapel atau Kelas untuk mengunci sesi lain"
-              >
-                Ganti Mapel / Kelas
-              </button>
+        {/* Top Banner Info Guru */}
+        <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center space-x-3.5">
+            <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={config.logo_url || (config.id === "mts" ? "/logo-mts.png" : "/logo-ma.png")}
+                alt={config.id === "mts" ? "Logo MTs" : "Logo MA"}
+                className="w-full h-full object-contain"
+              />
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
-              {currentUser.nama_user}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              {config.nama_madrasah} &bull; Sesi: {activeMapelObj?.nama} (Kelas {selectedKelas}) &bull;{" "}
-              {hasOfficialAssignments
-                ? `Tugas Resmi (${availableMapelKelas.length} Rombel)`
-                : "Akses Seluruh Rombel"}
-            </p>
-          </div>
-        </div>
-
-        {/* Action: Panduan, Profil & Switch to Wali */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
-            className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200"
-            title="Panduan Petunjuk Penggunaan Aplikasi Step-by-Step"
-          >
-            <HelpCircle className="w-4 h-4 text-amber-700" />
-            <span>Panduan Penggunaan</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
-            className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-            title="Ubah Biodata & Kata Sandi Guru"
-          >
-            <UserCog className="w-4 h-4 text-slate-600" />
-            <span>Profil &amp; Sandi</span>
-          </button>
-
-          {onSwitchToWali && (
-            <button
-              onClick={onSwitchToWali}
-              className="btn-secondary px-3.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
-              title="Pindah ke Halaman Pengelolaan Wali Kelas"
-            >
-              <UserCheck className="w-4 h-4 text-teal-700" />
-              <span>Buka Ruang Wali Kelas</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Banner Pemberitahuan Kelengkapan Email & Nomor WhatsApp Guru */}
-      {(!currentUser.email?.trim() || !currentUser.no_wa?.trim()) && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-xs font-bold text-amber-950 uppercase">
-                Pemberitahuan: Lengkapi Alamat Email & Nomor WhatsApp Anda
-              </h4>
-              <p className="text-xs text-amber-900 font-normal leading-relaxed mt-0.5">
-                Bapak/Ibu belum melengkapi {!currentUser.email?.trim() ? <strong>Email</strong> : ""}{!currentUser.email?.trim() && !currentUser.no_wa?.trim() ? " dan " : ""}{!currentUser.no_wa?.trim() ? <strong>Nomor WhatsApp</strong> : ""}. Lengkapi data ini agar Anda dapat login memakai Email atau WhatsApp.
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                  Pendidik &bull; {config.jenjang}
+                </span>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-700 text-white shadow-2xs">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>
+                    Sesi: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSessionModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
+                  title="Ganti Mapel atau Kelas untuk mengunci sesi lain"
+                >
+                  Ganti Sesi
+                </button>
+              </div>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
+                {currentUser.nama_user}
+              </h2>
+              <p className="text-xs text-slate-500 font-medium">
+                {config.nama_madrasah} &bull;{" "}
+                {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`} &bull;{" "}
+                {hasOfficialAssignments
+                  ? `Tugas Resmi (${availableMapelKelas.length} Rombel)`
+                  : `Akses ${availableMapelKelas.length} Rombel`}
               </p>
             </div>
           </div>
+
+          {/* Action: Panduan, Profil & Switch to Wali */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
+              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200"
+              title="Panduan Petunjuk Penggunaan Aplikasi Step-by-Step"
+            >
+              <HelpCircle className="w-4 h-4 text-amber-700" />
+              <span>Panduan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
+              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              title="Ubah Biodata & Kata Sandi Guru"
+            >
+              <UserCog className="w-4 h-4 text-slate-600" />
+              <span>Profil &amp; Sandi</span>
+            </button>
+
+            {onSwitchToWali && (
+              <button
+                type="button"
+                onClick={onSwitchToWali}
+                className="btn-secondary px-3.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
+                title="Pindah ke Halaman Pengelolaan Wali Kelas"
+              >
+                <UserCheck className="w-4 h-4 text-teal-700" />
+                <span>Buka Ruang Wali Kelas</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Banner Pemberitahuan Kelengkapan Email & Nomor WhatsApp Guru */}
+        {(!currentUser.email?.trim() || !currentUser.no_wa?.trim()) && (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="text-xs font-bold text-amber-950 uppercase">
+                  Pemberitahuan: Lengkapi Alamat Email &amp; Nomor WhatsApp Anda
+                </h4>
+                <p className="text-xs text-amber-900 font-normal leading-relaxed mt-0.5">
+                  Bapak/Ibu belum melengkapi{" "}
+                  {!currentUser.email?.trim() ? <strong>Email</strong> : ""}
+                  {!currentUser.email?.trim() && !currentUser.no_wa?.trim() ? " dan " : ""}
+                  {!currentUser.no_wa?.trim() ? <strong>Nomor WhatsApp</strong> : ""}. Lengkapi
+                  data ini agar Anda dapat login memakai Email atau WhatsApp.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
+              className="btn-secondary bg-white hover:bg-amber-100 text-amber-950 px-3.5 py-1.5 text-xs font-semibold shrink-0 border-amber-300 shadow-sm"
+            >
+              Isi Sekarang &rarr;
+            </button>
+          </div>
+        )}
+
+        {/* Nav Tabs Mode Penilaian (Intrakurikuler vs Ekstrakurikuler) */}
+        <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
           <button
             type="button"
-            onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
-            className="btn-secondary bg-white hover:bg-amber-100 text-amber-950 px-3.5 py-1.5 text-xs font-semibold shrink-0 border-amber-300 shadow-sm"
+            onClick={() => {
+              if (tipePenilaian !== "mapel" && confirmIfDirty()) {
+                setTipePenilaian("mapel");
+              }
+            }}
+            className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
+              tipePenilaian === "mapel"
+                ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
           >
-            Isi Sekarang &rarr;
+            <BookOpen className="w-4 h-4" />
+            <span>1. Nilai Mata Pelajaran (Intrakurikuler)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
+                setTipePenilaian("ekskul");
+              }
+            }}
+            className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
+              tipePenilaian === "ekskul"
+                ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Trophy className="w-4 h-4" />
+            <span>2. Nilai Ekstrakurikuler (Bakat &amp; Minat)</span>
           </button>
         </div>
-      )}
 
-      {/* Nav Tabs Alur Pengisian Nilai (Mata Pelajaran vs Ekstrakurikuler) */}
-      <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
-        <button
-          onClick={() => {
-            if (tipePenilaian !== "mapel" && confirmIfDirty()) {
-              setTipePenilaian("mapel");
-            }
-          }}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
-            tipePenilaian === "mapel"
-              ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          <span>1. Nilai Mata Pelajaran (Intrakurikuler)</span>
-        </button>
-
-        <button
-          onClick={() => {
-            if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
-              setTipePenilaian("ekskul");
-            }
-          }}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
-            tipePenilaian === "ekskul"
-              ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <Trophy className="w-4 h-4" />
-          <span>2. Nilai Ekstrakurikuler (Bakat &amp; Minat)</span>
-        </button>
-      </div>
-
-      {/* ================= SECTION 1: NILAI MATA PELAJARAN ================= */}
-      {tipePenilaian === "mapel" && (
-        <div className="space-y-4">
-          {/* STEPPER HORIZONTAL ALUR KERJA BERPANDU (4 LANGKAH INTUITIF) */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm sticky top-16 z-20">
-            <div className="flex items-center justify-between gap-1 sm:gap-2 overflow-x-auto">
-              {/* Step 1: Unduh Template */}
-              <button
-                type="button"
-                onClick={() => handleSetStep(1)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
-                  activeStep === 1
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-sm"
-                    : "text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  activeStep === 1 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
-                }`}>
-                  1
-                </span>
-                <span>1. Unduh Template</span>
-              </button>
-
-              <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-
-              {/* Step 2: Olah Nilai */}
-              <button
-                type="button"
-                onClick={() => handleSetStep(2)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
-                  activeStep === 2
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-sm"
-                    : "text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  activeStep === 2 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
-                }`}>
-                  2
-                </span>
-                <span>2. Olah Nilai</span>
-              </button>
-
-              <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-
-              {/* Step 3: Upload Nilai Lokal */}
-              <button
-                type="button"
-                onClick={() => handleSetStep(3)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
-                  activeStep === 3
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-sm"
-                    : "text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  activeStep === 3 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
-                }`}>
-                  3
-                </span>
-                <span>3. Upload Nilai Lokal</span>
-              </button>
-
-              <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-
-              {/* Step 4: Finalisasi / Simpan */}
-              <button
-                type="button"
-                onClick={() => handleSetStep(4)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
-                  activeStep === 4
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-sm"
-                    : "text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                  activeStep === 4 ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"
-                }`}>
-                  4
-                </span>
-                <span>4. Finalisasi &amp; Simpan</span>
-              </button>
-            </div>
-
-            {/* Kalimat Petunjuk Kontekstual Sesuai Step */}
-            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 px-1">
-              <div className="flex items-center gap-1.5">
-                <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>
-                  {activeStep === 1 && "Langkah 1 dari 4 — Unduh berkas template nilai Excel (Template Terintegrasi Satu Berkas atau Bertahap RDM Kemenag)."}
-                  {activeStep === 2 && "Langkah 2 dari 4 — Olah nilai siswa secara langsung (Dual-grade Murni & Olahan, input Self Report, Simpan Bertahap)."}
-                  {activeStep === 3 && "Langkah 3 dari 4 — Upload nilai lokal dari berkas Excel dengan pengecekan diff dan perlindungan Kunci Upload."}
-                  {activeStep === 4 && "Langkah 4 dari 4 — Periksa ringkasan capaian kelas, atur Kunci Upload Template, dan kirim nilai ke Wali Kelas."}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                {activeStep > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => handleSetStep(activeStep - 1)}
-                    className="text-slate-500 hover:text-slate-800 font-semibold inline-flex items-center gap-1"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Kembali</span>
-                  </button>
-                )}
-                {activeStep < 4 && (
-                  <button
-                    type="button"
-                    onClick={() => handleSetStep(activeStep + 1)}
-                    className="text-emerald-700 hover:text-emerald-900 font-semibold inline-flex items-center gap-1"
-                  >
-                    <span>Lanjut</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* PANEL KONTROL KELAS, MAPEL, BOBOT & EXCEL */}
-          <div id="panel-pilih-kelas" className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {/* Selector Rombongan Belajar (Kelas) */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    1. Rombel (Kelas):
-                  </label>
-                  <HelpTooltip
-                    title="Rombongan Belajar"
-                    content="Pilih kelas peserta didik yang nilainya akan Anda input atau perbarui."
-                  />
-                </div>
-                <select
-                  ref={kelasSelectRef}
-                  value={selectedKelas}
-                  onChange={e => {
-                    if (confirmIfDirty()) setSelectedKelas(e.target.value);
-                  }}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-sm focus:border-emerald-500 focus:bg-white focus:outline-none transition"
-                >
-                  {availableMapelKelas.map(k => (
-                    <option key={k} value={k}>
-                      Kelas {k}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Selector Mata Pelajaran (KMA 1503) */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    2. Mata Pelajaran:
-                  </label>
-                  <HelpTooltip
-                    title="Mata Pelajaran KMA 1503"
-                    content="Mata pelajaran resmi berdasarkan kurikulum madrasah Kemenag RI."
-                  />
-                </div>
-                <select
-                  value={selectedKodeMapel}
-                  onChange={e => {
-                    if (confirmIfDirty()) setSelectedKodeMapel(e.target.value);
-                  }}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none transition"
-                >
-                  {availableMapel.map(m => (
-                    <option key={m.kode} value={m.kode}>
-                      {m.nama} ({m.kode}) {m.kelompok ? `- Kel. ${m.kelompok}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Semester & Tahun Ajaran */}
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Semester &amp; Tahun:
-                </label>
-                <div className="flex items-center text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 shadow-sm">
-                  <Calendar className="w-4 h-4 mr-1.5 text-emerald-600 shrink-0" />
-                  <span className="truncate">
-                    {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
-                  </span>
-                </div>
-              </div>
-
-              {/* Tombol Atur Bobot Penilaian (dinonaktifkan saat nilai terkunci) */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    Bobot Penilaian:
-                  </label>
-                  <HelpTooltip
-                    title="Bobot Penilaian RDM"
-                    content="Kombinasi persentase Formatif, Sumatif Tengah Semester (STS), dan Sumatif Akhir Semester (SAS). Wajib 100% (boleh 0% untuk komponen yang tidak digunakan)."
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={isEffectiveLocked}
-                  onClick={() => {
-                    if (!isEffectiveLocked) setIsBobotOpen(true);
-                  }}
-                  className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-semibold flex items-center justify-between shadow-sm transition group disabled:opacity-60 disabled:cursor-not-allowed"
-                  title={
-                    isEffectiveLocked
-                      ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
-                      : "Klik untuk membuka dialog pengaturan bobot penilaian formatif, STS, dan SAS"
-                  }
-                >
-                  <div className="flex items-center gap-1.5 truncate">
-                    {isEffectiveLocked ? (
-                      <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    ) : (
-                      <Sliders className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    )}
-                    <span className="truncate">F:{bobot.bobot_formatif}% STS:{bobot.bobot_sts}% SAS:{bobot.bobot_sas}%</span>
-                  </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                    isEffectiveLocked
-                      ? "text-amber-900 bg-amber-100"
-                      : "text-emerald-800 bg-emerald-100 group-hover:bg-emerald-200"
-                  }`}>
-                    {isEffectiveLocked ? "Terkunci" : "Atur"}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Toolbar Terpadu: Status Nilai & Dropdown Menu Impor/Ekspor Excel */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-              {/* Sisi Kiri: Status Kirim Nilai */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {statusKirim.is_sent ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-semibold border border-emerald-200">
-                      <Check className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Nilai Terkirim ke Wali Kelas ({statusKirim.tanggal_kirim || "Terkonfirmasi"})</span>
+        {/* ================= SECTION 1: NILAI MATA PELAJARAN (ALUR 5 LANGKAH) ================= */}
+        {tipePenilaian === "mapel" && (
+          <div className="space-y-4">
+            {/* RINGKASAN PROGRES KESELURUHAN KELAS & MAPEL REAL-TIME */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
+                    <ClipboardList className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      Ringkasan Progres Penilaian Real-Time{" "}
+                      {hasOfficialAssignments
+                        ? "(Tugas Resmi Anda)"
+                        : `(Mapel ${activeMapelObj?.nama || selectedKodeMapel})`}
                     </span>
-                    <button
-                      onClick={handleBatalKirim}
-                      className="btn-secondary px-3 py-1 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
-                      title="Batalkan kirim untuk membuka edit nilai"
-                    >
-                      <Unlock className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Buka Kunci Nilai</span>
-                    </button>
-                  </div>
-                ) : (
-                  <span className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Status Nilai: Masih berupa draf lokal (Belum dikirim ke Wali Kelas)</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Status diperbarui otomatis setiap kali nilai disimpan, diimpor, atau dikirim ke
+                    Wali Kelas.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Selesai: {overallSummary.lengkap}</span>
                   </span>
-                )}
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Sebagian: {overallSummary.sebagian}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                    <span>Belum Diisi: {overallSummary.belum}</span>
+                  </span>
+                </div>
               </div>
 
-              {/* Sisi Kanan: Menu Tunggal "Impor & Ekspor Excel" */}
-              <div ref={excelDropdownRef} className="relative inline-block text-left">
-                <button
-                  type="button"
-                  onClick={() => setIsExcelDropdownOpen(prev => !prev)}
-                  className="btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                  <span>Impor &amp; Ekspor Excel</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-                </button>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="text-slate-600">
+                    Progres Keseluruhan:{" "}
+                    <strong className="text-slate-900">
+                      {overallSummary.lengkap} dari {overallSummary.total}
+                    </strong>{" "}
+                    {hasOfficialAssignments ? "kombinasi kelas–mapel" : "rombongan belajar"} selesai
+                    {overallSummary.terkirim > 0
+                      ? ` (${overallSummary.terkirim} sudah terkirim ke Wali Kelas)`
+                      : ""}
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700">
+                    {overallSummary.percent}%
+                  </span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+                  <div
+                    className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                    style={{ width: `${overallSummary.percent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
 
-                {isExcelDropdownOpen && (
-                  <div className="origin-top-right absolute right-0 mt-2 w-72 rounded-xl shadow-lg bg-white border border-slate-200 divide-y divide-slate-100 z-50 animate-in fade-in zoom-in-95">
-                    <div className="p-2">
-                      <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Unduh Template RDM Kemenag
-                      </span>
+            {/* STEPPER HORIZONTAL 5 LANGKAH BERURUTAN & INTUITIF */}
+            <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm sticky top-16 z-20">
+              <div className="flex items-center justify-between gap-1 overflow-x-auto pb-0.5">
+                {STEPS_META.map((st, idx) => {
+                  const isActive = activeStep === st.num;
+                  return (
+                    <React.Fragment key={st.num}>
                       <button
                         type="button"
-                        onClick={() => handleDownloadRdm("ph")}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Template Nilai Harian (PH)</div>
-                          <div className="text-[10px] text-slate-500">15 Sheet standar formatif RDM</div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadRdm("sum")}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Template Nilai Sumatif (LM)</div>
-                          <div className="text-[10px] text-slate-500">9 Sheet sumatif KMA 1503</div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadRdm("pts")}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Template Tes Tengah Semester (PTS)</div>
-                          <div className="text-[10px] text-slate-500">Sheet STS terisi otomatis</div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadRdm("pas")}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Template Tes Akhir Semester (PAS)</div>
-                          <div className="text-[10px] text-slate-500">Sheet SAS terisi otomatis</div>
-                        </div>
-                      </button>
-                    </div>
-
-                    <div className="p-2">
-                      <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Template Excel Rapor Madrasah
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadExcel(true)}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Unduh Template Berisi Nilai Saat Ini</div>
-                          <div className="text-[10px] text-slate-500">Nilai yang ada terisi, siap lanjutkan materi berikutnya</div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadExcel(false)}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                      >
-                        <Download className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Unduh Template Kosong</div>
-                          <div className="text-[10px] text-slate-500">Kolom nilai kosong, nama &amp; NIS siap pakai</div>
-                        </div>
-                      </button>
-                    </div>
-
-                    <div className="p-2">
-                      <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Impor Nilai Inkremental &amp; Riwayat
-                      </span>
-                      <button
-                        type="button"
-                        disabled={isEffectiveLocked}
-                        onClick={() => {
-                          if (isEffectiveLocked) return;
-                          setIsExcelDropdownOpen(false);
-                          setIsImportModalOpen(true);
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg flex items-start gap-2 ${
-                          isEffectiveLocked
-                            ? "opacity-50 cursor-not-allowed bg-slate-50 text-slate-400"
-                            : "hover:bg-emerald-50 text-emerald-800"
+                        onClick={() => handleSetStep(st.num)}
+                        className={`flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
+                          isActive
+                            ? "bg-emerald-50 text-emerald-900 border border-emerald-300 shadow-xs"
+                            : "text-slate-600 hover:bg-slate-50 border border-transparent"
                         }`}
                       >
-                        <Upload className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold">Impor Nilai dari Excel (.xlsx)</div>
-                          <div className="text-[10px] text-slate-500">
-                            {isEffectiveLocked
-                              ? "Terkunci: Nilai sedang dikunci/terkirim ke wali kelas"
-                              : "Penggabungan cerdas per-sel, pratinjau & bebas cemas"}
-                          </div>
-                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                            isActive
+                              ? "bg-emerald-600 text-white"
+                              : st.done
+                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                : "bg-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {st.done && !isActive ? <Check className="w-3 h-3" /> : st.num}
+                        </span>
+                        <span className="whitespace-nowrap">
+                          {st.num}. {st.title}
+                        </span>
                       </button>
+                      {idx < STEPS_META.length - 1 && (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {/* Petunjuk Kontekstual + Navigasi Kembali/Lanjut */}
+              <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
+                <div className="flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    {activeStep === 1 &&
+                      "Langkah 1 dari 5 — Pilih Kelas dan Mata Pelajaran yang akan dinilai berdasarkan indikator progres real-time."}
+                    {activeStep === 2 &&
+                      "Langkah 2 dari 5 — Atur bobot Formatif (PH1–PH6), STS, dan SAS (mendukung preset Proporsional Berimbang 33.33% / 33.33% / 33.34%)."}
+                    {activeStep === 3 &&
+                      "Langkah 3 dari 5 — Input nilai harian (PH1–PH6), STS, dan SAS secara langsung atau impor lewat berkas Excel."}
+                    {activeStep === 4 &&
+                      "Langkah 4 dari 5 — Tinjau narasi Capaian Kompetensi otomatis untuk rapor, sunting manual bila perlu, atau generate ulang."}
+                    {activeStep === 5 &&
+                      "Langkah 5 dari 5 — Periksa kesiapan akhir kelas, amankan Kunci Upload, dan kirim nilai resmi ke Wali Kelas."}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeStep > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(activeStep - 1)}
+                      className="text-slate-500 hover:text-slate-800 font-semibold inline-flex items-center gap-1"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Kembali</span>
+                    </button>
+                  )}
+                  {activeStep < 5 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(activeStep + 1)}
+                      className="text-emerald-700 hover:text-emerald-900 font-semibold inline-flex items-center gap-1"
+                    >
+                      <span>Lanjut</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* BAR KONTROL CEPAT (KELAS, MAPEL, BOBOT & EXCEL) */}
+            <div
+              id="panel-pilih-kelas"
+              className="card-retro p-4 bg-white border border-slate-200 rounded-xl space-y-3 shadow-sm"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Quick Selector Rombel */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Rombel (Kelas):
+                    </label>
+                    <HelpTooltip
+                      title="Rombongan Belajar"
+                      content="Indikator status tampil langsung pada setiap kelas (✓ Terkirim/Lengkap, ◐ Sebagian, ○ Belum)."
+                    />
+                  </div>
+                  <select
+                    ref={kelasSelectRef}
+                    value={selectedKelas}
+                    onChange={(e) => {
+                      if (confirmIfDirty()) setSelectedKelas(e.target.value);
+                    }}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-sm focus:border-emerald-500 focus:bg-white focus:outline-none transition"
+                  >
+                    {availableMapelKelas.map((k) => (
+                      <option key={k} value={k}>
+                        {formatKelasOptionLabel(k)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Quick Selector Mata Pelajaran */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Mata Pelajaran:
+                    </label>
+                    <HelpTooltip
+                      title="Mata Pelajaran KMA 1503"
+                      content="Status kelengkapan per mapel untuk kelas aktif tampil langsung di daftar."
+                    />
+                  </div>
+                  <select
+                    value={selectedKodeMapel}
+                    onChange={(e) => {
+                      if (confirmIfDirty()) setSelectedKodeMapel(e.target.value);
+                    }}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none transition"
+                  >
+                    {availableMapel.map((m) => (
+                      <option key={m.kode} value={m.kode}>
+                        {formatMapelOptionLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Periode Aktif */}
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Semester &amp; Tahun:
+                  </label>
+                  <div className="flex items-center text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 shadow-sm">
+                    <Calendar className="w-4 h-4 mr-1.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Tombol Cepat Atur Bobot */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Bobot Aktif:
+                    </label>
+                    <HelpTooltip
+                      title="Bobot Penilaian"
+                      content="Mendukung bobot proporsional desimal (mis. 33.33% / 33.33% / 33.34%) maupun kustom total 100%."
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isEffectiveLocked}
+                    onClick={() => {
+                      if (!isEffectiveLocked) setIsBobotOpen(true);
+                    }}
+                    className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-semibold flex items-center justify-between shadow-sm transition group disabled:opacity-60 disabled:cursor-not-allowed"
+                    title={
+                      isEffectiveLocked
+                        ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
+                        : "Klik untuk mengatur bobot Formatif, STS, dan SAS"
+                    }
+                  >
+                    <div className="flex items-center gap-1.5 truncate">
+                      {isEffectiveLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <Sliders className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      )}
+                      <span className="truncate font-mono">
+                        {formatWeightPct(bobot.bobot_formatif)}/{formatWeightPct(bobot.bobot_sts)}/
+                        {formatWeightPct(bobot.bobot_sas)}%
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                        isEffectiveLocked
+                          ? "text-amber-900 bg-amber-100"
+                          : "text-emerald-800 bg-emerald-100 group-hover:bg-emerald-200"
+                      }`}
+                    >
+                      {isEffectiveLocked ? "Terkunci" : "Atur"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Bar Status Aktif & Dropdown Excel */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  {statusKirim.is_sent ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-semibold border border-emerald-200">
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>
+                          Terkirim ke Wali Kelas ({statusKirim.tanggal_kirim || "Terkonfirmasi"})
+                        </span>
+                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setIsExcelDropdownOpen(false);
-                          setIsHistoryModalOpen(true);
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        onClick={handleBatalKirim}
+                        className="btn-secondary px-2.5 py-1 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
                       >
-                        <History className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-semibold text-slate-900">Riwayat Impor &amp; Urungkan (Undo)</div>
-                          <div className="text-[10px] text-slate-500">Lihat sesi impor lalu atau urungkan perubahan</div>
-                        </div>
+                        <Unlock className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Buka Kunci</span>
                       </button>
+                    </>
+                  ) : activeCellProgress?.status === "lengkap" ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-semibold border border-emerald-200">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        Selesai / Lengkap ({activeCellProgress.siswaTernilai}/
+                        {activeCellProgress.totalSiswa} siswa) — Siap dikirim di Langkah 5
+                      </span>
+                    </span>
+                  ) : activeCellProgress?.status === "sebagian" ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold border border-amber-200">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>
+                        Sebagian Terisi ({activeCellProgress.siswaTernilai}/
+                        {activeCellProgress.totalSiswa} siswa)
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200">
+                      <span>Belum Diisi (0/{classStats.total} siswa)</span>
+                    </span>
+                  )}
+
+                  {isUploadLockedState && !statusKirim.is_sent && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold border border-amber-300">
+                      <Lock className="w-3 h-3" />
+                      <span>Upload Dikunci</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Menu Tunggal Impor & Ekspor Excel */}
+                <div ref={excelDropdownRef} className="relative inline-block text-left">
+                  <button
+                    type="button"
+                    onClick={() => setIsExcelDropdownOpen((prev) => !prev)}
+                    className="btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                    <span>Impor &amp; Ekspor Excel</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                  </button>
+
+                  {isExcelDropdownOpen && (
+                    <div className="origin-top-right absolute right-0 mt-2 w-72 rounded-xl shadow-lg bg-white border border-slate-200 divide-y divide-slate-100 z-50 animate-in fade-in zoom-in-95">
+                      <div className="p-2">
+                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Template Terintegrasi (PH1–PH6)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExcelDropdownOpen(false);
+                            handleDownloadTerintegrasi(true);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-emerald-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Terintegrasi (Berisi Nilai)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              PH 1–6 + Self Report + STS + SAS + Catatan
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExcelDropdownOpen(false);
+                            handleDownloadTerintegrasi(false);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Terintegrasi (Kosong)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Format baru PH 1–6 siap isi dari nol
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+
+                      <div className="p-2">
+                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Template Modular RDM Kemenag
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("ph")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Nilai Harian (PH)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              15 Sheet standar formatif RDM
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("sum")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Nilai Sumatif (LM)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              9 Sheet sumatif KMA 1503
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("pts")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Tengah Semester (PTS)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Sheet STS terisi otomatis
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("pas")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Akhir Semester (PAS)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Sheet SAS terisi otomatis
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadExcel(true)}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Ringkas Standar (PH1–PH6)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Tanpa kolom Self Report, berisi nilai saat ini
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+
+                      <div className="p-2">
+                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Impor Nilai Inkremental &amp; Riwayat
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isEffectiveLocked}
+                          onClick={() => {
+                            if (isEffectiveLocked) return;
+                            setIsExcelDropdownOpen(false);
+                            setIsImportModalOpen(true);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg flex items-start gap-2 ${
+                            isEffectiveLocked
+                              ? "opacity-50 cursor-not-allowed bg-slate-50 text-slate-400"
+                              : "hover:bg-emerald-50 text-emerald-800"
+                          }`}
+                        >
+                          <Upload className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold">Impor Nilai dari Excel (.xlsx)</div>
+                            <div className="text-[10px] text-slate-500">
+                              {isEffectiveLocked
+                                ? "Terkunci: Nilai sedang dikunci/terkirim"
+                                : "Pratinjau diff per-sel & dukungan PH1–PH6"}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExcelDropdownOpen(false);
+                            setIsHistoryModalOpen(true);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <History className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Riwayat Impor &amp; Urungkan (Undo)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Lihat sesi impor lalu atau urungkan perubahan
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Toast Notification */}
+            {notification && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs font-semibold shadow-sm flex items-center justify-between ${
+                  notification.type === "success"
+                    ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+                    : "bg-red-50 text-red-900 border-red-200"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {notification.type === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  )}
+                  <span>{notification.message}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotification(null)}
+                  className="text-slate-400 hover:text-slate-700 font-bold ml-2"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {/* ================================================================= */}
+            {/* LANGKAH 1: PILIH KELAS & MATA PELAJARAN (INDIKATOR PROGRES)       */}
+            {/* ================================================================= */}
+            {activeStep === 1 && (
+              <div className="space-y-4">
+                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl shadow-sm space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black text-slate-900">
+                        Langkah 1: Pilih Kelas &amp; Mata Pelajaran
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Klik kartu mata pelajaran atau rombongan belajar di bawah untuk memantau
+                        status pengisian dan langsung memulai penilaian.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(2)}
+                      className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <span>Lanjut ke Atur Bobot</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Bagian 1A: Kartu Mata Pelajaran pada Kelas Terpilih */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        A. Mata Pelajaran (Status pada Kelas {selectedKelas})
+                      </h4>
+                      <span className="text-[11px] text-slate-500">
+                        {availableMapel.length} mata pelajaran tersedia
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {availableMapel.map((m) => {
+                        const isSelected = m.kode === selectedKodeMapel;
+                        const prog = selectedKelas
+                          ? progressByCell.get(
+                              `${normalizeKelasKey(selectedKelas)}::${m.kode.toLowerCase()}`
+                            )
+                          : undefined;
+                        const pct = prog?.percent ?? 0;
+
+                        return (
+                          <button
+                            key={m.kode}
+                            type="button"
+                            onClick={() => {
+                              if (!isSelected && confirmIfDirty()) {
+                                setSelectedKodeMapel(m.kode);
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-2 ${
+                              isSelected
+                                ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20 shadow-xs"
+                                : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50/70"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2 w-full">
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 truncate">
+                                  {m.nama}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-500">
+                                  {m.kode} {m.kelompok ? `• Kel. ${m.kelompok}` : ""}
+                                </div>
+                              </div>
+                              {prog?.isSent ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                  Terkirim
+                                </span>
+                              ) : prog?.status === "lengkap" ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                  Selesai
+                                </span>
+                              ) : prog?.status === "sebagian" ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                                  {prog.siswaTernilai}/{prog.totalSiswa}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
+                                  Belum Diisi
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="w-full space-y-1">
+                              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    prog?.isSent || prog?.status === "lengkap"
+                                      ? "bg-emerald-500"
+                                      : prog?.status === "sebagian"
+                                        ? "bg-amber-500"
+                                        : "bg-slate-300"
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                )}
-              </div>
-            </div>
-          </div>
 
-          {/* Toast Notification */}
-          {notification && (
-            <div
-              className={`p-3.5 rounded-xl border text-xs font-semibold shadow-sm flex items-center justify-between ${
-                notification.type === "success"
-                  ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-                  : "bg-red-50 text-red-900 border-red-200"
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {notification.type === "success" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                )}
-                <span>{notification.message}</span>
-              </div>
-              <button
-                onClick={() => setNotification(null)}
-                className="text-slate-400 hover:text-slate-700 font-bold ml-2"
-              >
-                ✕
-              </button>
-            </div>
-          )}
+                  {/* Bagian 1B: Grid Rombongan Belajar dengan Status Real-Time untuk Mapel Aktif */}
+                  <div className="space-y-2.5 pt-3 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        B. Rombongan Belajar (Progres Mapel {activeMapelObj?.nama || selectedKodeMapel})
+                      </h4>
+                      {availableMapelKelas.length > 8 && (
+                        <div className="relative w-48">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                          <input
+                            type="text"
+                            value={kelasSearchQuery}
+                            onChange={(e) => setKelasSearchQuery(e.target.value)}
+                            placeholder="Cari kelas..."
+                            className="w-full pl-8 pr-2.5 py-1 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                      )}
+                    </div>
 
-          {/* STEP 1: UNDUH TEMPLATE */}
-          {activeStep === 1 && (
-            <div className="space-y-4">
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black">
-                    1
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                      {filteredKelasCards.map((k) => {
+                        const isSelected = isSameKelas(k, selectedKelas);
+                        const prog = selectedKodeMapel
+                          ? progressByCell.get(
+                              `${normalizeKelasKey(k)}::${selectedKodeMapel.toLowerCase()}`
+                            )
+                          : undefined;
+                        const pct = prog?.percent ?? 0;
+
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => {
+                              if (!isSelected && confirmIfDirty()) {
+                                setSelectedKelas(k);
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-2 ${
+                              isSelected
+                                ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20 shadow-xs"
+                                : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50/80"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-black text-slate-900">Kelas {k}</span>
+                              {prog?.isSent ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              ) : prog?.status === "lengkap" ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                              ) : prog?.status === "sebagian" ? (
+                                <Clock className="w-4 h-4 text-amber-500 shrink-0" />
+                              ) : (
+                                <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" />
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="text-[10px] font-bold">
+                                {prog?.isSent ? (
+                                  <span className="text-emerald-700">Terkirim</span>
+                                ) : prog?.status === "lengkap" ? (
+                                  <span className="text-emerald-700">
+                                    Selesai ({prog.siswaTernilai}/{prog.totalSiswa})
+                                  </span>
+                                ) : prog?.status === "sebagian" ? (
+                                  <span className="text-amber-700">
+                                    Sebagian ({prog.siswaTernilai}/{prog.totalSiswa} siswa)
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">Belum Diisi</span>
+                                )}
+                              </div>
+                              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    prog?.isSent || prog?.status === "lengkap"
+                                      ? "bg-emerald-500"
+                                      : prog?.status === "sebagian"
+                                        ? "bg-amber-500"
+                                        : "bg-slate-200"
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* ================================================================= */}
+            {/* LANGKAH 2: ATUR BOBOT PENILAIAN (PROPORSIONAL BERIMBANG & KKTP)   */}
+            {/* ================================================================= */}
+            {activeStep === 2 && (
+              <div className="card-retro p-5 sm:p-6 bg-white border border-slate-200 rounded-xl shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-emerald-950">
-                      Langkah 1: Unduh Berkas Template Penilaian
+                    <h3 className="text-sm sm:text-base font-black text-slate-900">
+                      Langkah 2: Pengaturan Bobot Penilaian &amp; KKTP
                     </h3>
-                    <p className="text-xs text-emerald-800">
-                      Pilih format template yang Anda butuhkan untuk mata pelajaran <strong>{activeMapelObj?.nama}</strong> (Kelas {selectedKelas}).
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Bobot menentukan rumus Nilai Akhir (NA) untuk{" "}
+                      <strong>{activeMapelObj?.nama}</strong> — Kelas{" "}
+                      <strong>{selectedKelas}</strong>.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isProportionalBobot && (
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        ✓ Proporsional Berimbang
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                      Total: {formatWeightPct(bobotTotal)}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3 Kartu Komponen Bobot */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-1">
+                    <span className="text-[11px] font-bold text-emerald-800 uppercase">
+                      Formatif / Harian (PH1–PH6)
+                    </span>
+                    <div className="text-2xl font-black font-mono text-emerald-950">
+                      {formatWeightPct(bobot.bobot_formatif)}%
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      Rerata otomatis seluruh PH1–PH6 yang terisi nilai.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/40 space-y-1">
+                    <span className="text-[11px] font-bold text-teal-800 uppercase">
+                      Sumatif Tengah Semester (STS / PTS)
+                    </span>
+                    <div className="text-2xl font-black font-mono text-teal-950">
+                      {formatWeightPct(bobot.bobot_sts)}%
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {Number(bobot.bobot_sts) === 0
+                        ? "Nonaktif (0%) pada skema bobot ini."
+                        : "Dihitung sesuai porsi persen terhadap NA."}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-1">
+                    <span className="text-[11px] font-bold text-indigo-800 uppercase">
+                      Sumatif Akhir Semester (SAS / PAS)
+                    </span>
+                    <div className="text-2xl font-black font-mono text-indigo-950">
+                      {formatWeightPct(bobot.bobot_sas)}%
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {Number(bobot.bobot_sas) === 0
+                        ? "Nonaktif (0%) pada skema bobot ini."
+                        : "Dihitung sesuai porsi persen terhadap NA."}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleSetStep(2)}
-                  className="btn-primary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0"
-                >
-                  <span>Lanjut ke Olah Nilai &rarr;</span>
-                </button>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Opsi A: Template Terintegrasi (All-in-One) */}
-                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center">
-                        <FileSpreadsheet className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-black text-slate-900">
-                          Template Terintegrasi (All-In-One)
-                        </h4>
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                          Satu Berkas Lengkap
-                        </span>
-                      </div>
-                    </div>
+                {/* Tombol Aksi Bobot & KKTP */}
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-slate-900">
+                      Ubah Skema Bobot atau Kriteria Ketuntasan (KKTP)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Tersedia preset <strong>Proporsional Berimbang</strong> (33.33%/33.33%/33.34%
+                      atau 50%/50% sesuai komponen aktif) serta sinkronisasi multi-kelas.
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Menampung seluruh komponen nilai dalam 1 lembar kerja: <strong>PH 1-4</strong> beserta kolom <strong>Self Report</strong>, <strong>STS (UTS)</strong>, <strong>SAS (UAS)</strong>, dan <strong>Catatan Mapel</strong>.
-                  </p>
-                  <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handleDownloadTerintegrasi(false)}
-                      className="btn-secondary flex-1 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                      onClick={handleOpenKKTPModal}
+                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Unduh Format Kosong</span>
+                      <Target className="w-4 h-4 text-amber-600" />
+                      <span>KKTP &amp; TP (KKM {activeKkm})</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadTerintegrasi(true)}
-                      className="btn-primary flex-1 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                      disabled={isEffectiveLocked}
+                      onClick={() => setIsBobotOpen(true)}
+                      className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Unduh Berisi Nilai</span>
+                      <Sliders className="w-4 h-4" />
+                      <span>{isEffectiveLocked ? "Bobot Terkunci" : "Atur Bobot Penilaian"}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Opsi B: Template Bertahap (Modular RDM Kemenag) */}
-                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-lg bg-teal-100 text-teal-800 flex items-center justify-center">
-                        <Layers className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-black text-slate-900">
-                          Template Bertahap (Modular RDM)
-                        </h4>
-                        <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
-                          Alur Parsial RDM Kemenag
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Unduh file Excel terpisah untuk masing-masing fase penilaian sesuai standar resmi RDM Kemenag RI:
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadRdm("ph")}
-                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
-                    >
-                      <Download className="w-3 h-3 text-emerald-600" />
-                      <span>1. Harian (PH)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadRdm("sum")}
-                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
-                    >
-                      <Download className="w-3 h-3 text-amber-600" />
-                      <span>2. Sumatif (LM)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadRdm("pts")}
-                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
-                    >
-                      <Download className="w-3 h-3 text-blue-600" />
-                      <span>3. Tes STS (PTS)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadRdm("pas")}
-                      className="btn-secondary py-1.5 px-2 text-xs font-semibold flex items-center justify-center gap-1"
-                    >
-                      <Download className="w-3 h-3 text-purple-600" />
-                      <span>4. Tes SAS (PAS)</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 2: OLAH NILAI */}
-          {activeStep === 2 && (
-            <div className="space-y-4">
-              <NilaiMapelTable
-                initialData={dataNilai}
-                onSave={handleSaveNilai}
-                onKirimNilai={handleKirimNilai}
-                onBatalKirim={handleBatalKirim}
-                onDirtyChange={setIsTableDirty}
-                isSaving={isSaving}
-                bobot={bobot}
-                readOnly={isEffectiveLocked}
-                madrasahId={madrasahId}
-                kodeMapel={selectedKodeMapel}
-                namaMapel={activeMapelObj?.nama || selectedKodeMapel}
-                kelas={selectedKelas}
-                tahun={tahun}
-                semester={semester}
-                statusKirim={statusKirim}
-                onOpenBobot={() => {
-                  if (!isEffectiveLocked) setIsBobotOpen(true);
-                }}
-              />
-
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => handleSetStep(1)}
-                  className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>&larr; Langkah 1: Unduh Template</span>
-                </button>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(1)}
+                    className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Langkah 1: Pilih Kelas &amp; Mapel</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleSetStep(3)}
-                    className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <span>Langkah 3: Upload Nilai Lokal</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetStep(4)}
                     className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                   >
-                    <span>Langkah 4: Finalisasi &amp; Simpan &rarr;</span>
+                    <span>Lanjut ke Input Nilai (PH1–PH6)</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* STEP 3: UPLOAD NILAI LOKAL */}
-          {activeStep === 3 && (
-            <div className="card-retro p-6 bg-white border border-slate-200 rounded-xl space-y-5 shadow-sm">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div>
-                  <h3 className="text-base font-black text-slate-900">
-                    Langkah 3: Upload Nilai Lokal dari Berkas Excel
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Unggah template Excel hasil olahan Anda. Sistem mendukung Template Terintegrasi dan Template Bertahap RDM.
-                  </p>
-                </div>
-                {isEffectiveLocked && (
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>{statusKirim.is_sent ? "Nilai Terkirim" : "Upload Dikunci"}</span>
-                  </span>
-                )}
-              </div>
-
-              {isEffectiveLocked ? (
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4 text-amber-700" />
-                    <span>{statusKirim.is_sent ? "Nilai Sudah Terkirim & Terkunci!" : "Upload Template Sedang Terkunci!"}</span>
-                  </p>
-                  <p>
-                    Periode pengisian nilai untuk mapel <strong>{activeMapelObj?.nama}</strong> kelas <strong>{selectedKelas}</strong> sedang dikunci. Buka kunci di <strong>Langkah 4 (Finalisasi)</strong> jika ingin mengunggah perubahan.
-                  </p>
-                </div>
-              ) : (
-                <div className="p-8 border-2 border-dashed border-emerald-300 bg-emerald-50/20 rounded-2xl text-center space-y-3">
-                  <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto shadow-xs">
-                    <Upload className="w-7 h-7" />
+            {/* ================================================================= */}
+            {/* LANGKAH 3: INPUT NILAI (PH1–PH6, PTS, PAS) + EXCEL CEPAT          */}
+            {/* ================================================================= */}
+            {activeStep === 3 && (
+              <div className="space-y-4">
+                {/* Bar Akses Cepat Template & Impor Excel */}
+                <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-emerald-950">
+                        Input Langsung di Tabel atau Impor via Excel (PH1–PH6, STS, SAS)
+                      </p>
+                      <p className="text-[11px] text-emerald-800">
+                        Bobot aktif:{" "}
+                        <strong className="font-mono">
+                          F {formatWeightPct(bobot.bobot_formatif)}% • STS{" "}
+                          {formatWeightPct(bobot.bobot_sts)}% • SAS{" "}
+                          {formatWeightPct(bobot.bobot_sas)}%
+                        </strong>{" "}
+                        | KKM/KKTP: <strong>{activeKkm}</strong>
+                      </p>
+                    </div>
                   </div>
-                  <h4 className="text-sm font-bold text-slate-800">
-                    Mulai Unggah Berkas Excel Penilaian
-                  </h4>
-                  <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                    Klik tombol di bawah ini untuk membuka dialog impor pintar dengan pratinjau perbedaan (diff), perlindungan konflik, dan riwayat snapshot undo.
-                  </p>
-                  <div className="pt-2 flex items-center justify-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadTerintegrasi(true)}
+                      className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-white"
+                      title="Unduh Template Excel Terintegrasi PH1–PH6 berisi nilai saat ini"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Unduh Excel PH1–PH6</span>
+                    </button>
                     <button
                       type="button"
                       disabled={isEffectiveLocked}
                       onClick={() => setIsImportModalOpen(true)}
-                      className="btn-primary px-5 py-2.5 text-xs font-bold flex items-center gap-2 shadow-sm disabled:opacity-50"
+                      className="btn-primary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                     >
-                      <Upload className="w-4 h-4" />
-                      <span>Buka Jendela Upload Excel (.xlsx)</span>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Impor Excel</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setIsHistoryModalOpen(true)}
-                      className="btn-secondary px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5"
+                      className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-white"
                     >
-                      <History className="w-4 h-4 text-slate-600" />
-                      <span>Riwayat &amp; Undo</span>
+                      <History className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Riwayat</span>
                     </button>
                   </div>
                 </div>
-              )}
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => handleSetStep(2)}
-                  className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>&larr; Kembali ke Olah Nilai</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetStep(4)}
-                  className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <span>Lanjut ke Finalisasi &amp; Simpan &rarr;</span>
-                </button>
-              </div>
-            </div>
-          )}
+                {/* Tabel Utama Penilaian PH1–PH6 */}
+                <NilaiMapelTable
+                  initialData={dataNilai}
+                  onSave={handleSaveNilai}
+                  onKirimNilai={handleKirimNilai}
+                  onBatalKirim={handleBatalKirim}
+                  onDirtyChange={setIsTableDirty}
+                  isSaving={isSaving}
+                  bobot={bobot}
+                  readOnly={isEffectiveLocked}
+                  madrasahId={madrasahId}
+                  kodeMapel={selectedKodeMapel}
+                  namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+                  kelas={selectedKelas}
+                  tahun={tahun}
+                  semester={semester}
+                  statusKirim={statusKirim}
+                  onOpenBobot={() => {
+                    if (!isEffectiveLocked) setIsBobotOpen(true);
+                  }}
+                />
 
-          {/* STEP 4: FINALISASI & SIMPAN */}
-          {activeStep === 4 && (
-            <div className="space-y-4">
-              <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-base font-black text-slate-900">
-                      Langkah 4: Finalisasi &amp; Pengesahan Nilai Rapor
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Periksa kelengkapan nilai siswa, amankan data dengan Kunci Upload, dan kirimkan ke Wali Kelas.
-                    </p>
-                  </div>
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                    Standar KKM: {getStandardKKM(selectedKodeMapel, activeMapelObj?.nama)}
-                  </span>
-                </div>
-
-                {/* 4 Kartu Statistik Ringkas */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
-                    <span className="text-[11px] font-semibold text-slate-500 block">Total Siswa</span>
-                    <span className="text-xl font-black text-slate-900">{dataNilai.length}</span>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
-                    <span className="text-[11px] font-semibold text-emerald-800 block">Siswa Terisi</span>
-                    <span className="text-xl font-black text-emerald-950">
-                      {dataNilai.filter(d => (d.nilai_akhir || 0) > 0).length} / {dataNilai.length}
-                    </span>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-center">
-                    <span className="text-[11px] font-semibold text-teal-800 block">Rata-Rata Olahan</span>
-                    <span className="text-xl font-black text-teal-950">
-                      {dataNilai.length > 0
-                        ? Math.round(dataNilai.reduce((a, b) => a + (b.nilai_akhir || 0), 0) / (dataNilai.filter(d => (d.nilai_akhir || 0) > 0).length || 1))
-                        : 0}
-                    </span>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-center">
-                    <span className="text-[11px] font-semibold text-purple-800 block">Rata-Rata Murni</span>
-                    <span className="text-xl font-black text-purple-950">
-                      {dataNilai.length > 0
-                        ? Math.round(dataNilai.reduce((a, b) => a + (b.nilai_akhir_murni || 0), 0) / (dataNilai.filter(d => (d.nilai_akhir_murni || 0) > 0).length || 1))
-                        : 0}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Pengaturan Kunci Upload & Pengiriman ke Wali Kelas */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                  {/* Fitur Kunci Upload */}
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Lock className="w-4 h-4 text-slate-700" />
-                        <h4 className="text-xs font-bold text-slate-900 uppercase">Kunci Upload Template</h4>
-                      </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        isUploadLockedState ? "bg-amber-100 text-amber-800 border border-amber-200" : "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                      }`}>
-                        {isUploadLockedState ? "TERKUNCI" : "TERBUKA"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      Kunci upload template untuk mengamankan data setelah periode pengisian selesai agar tidak terjadi pengunggahan nilai susulan yang tidak disengaja.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleToggleUploadLock}
-                      className={`w-full py-2 px-3 text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 ${
-                        isUploadLockedState
-                          ? "bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300"
-                          : "bg-slate-200 text-slate-800 hover:bg-slate-300 border border-slate-300"
-                      }`}
-                    >
-                      {isUploadLockedState ? (
-                        <>
-                          <Unlock className="w-3.5 h-3.5" />
-                          <span>Buka Kunci Upload Template</span>
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Kunci Upload Template Sekarang</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Pengiriman Nilai ke Wali Kelas */}
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Send className="w-4 h-4 text-emerald-700" />
-                        <h4 className="text-xs font-bold text-slate-900 uppercase">Status Pengesahan Nilai</h4>
-                      </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        statusKirim.is_sent ? "bg-emerald-100 text-emerald-800 border border-emerald-200" : "bg-slate-200 text-slate-700"
-                      }`}>
-                        {statusKirim.is_sent ? "TERKIRIM KE WALI" : "DRAF GURU"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      {statusKirim.is_sent
-                        ? `Nilai telah disahkan dan dikirim ke Wali Kelas pada ${statusKirim.tanggal_kirim || "hari ini"}.`
-                        : "Kirimkan nilai akhir ini ke Wali Kelas agar dapat dimasukkan ke dalam pencetakan buku rapor."}
-                    </p>
-                    {statusKirim.is_sent ? (
-                      <button
-                        type="button"
-                        onClick={handleBatalKirim}
-                        className="w-full py-2 px-3 text-xs font-bold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1.5"
-                      >
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>Batalkan Kirim (Buka Kunci Edit)</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleKirimNilai()}
-                        className="w-full btn-primary py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Kirim Nilai ke Wali Kelas Sekarang</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center justify-between border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                   <button
                     type="button"
                     onClick={() => handleSetStep(2)}
                     className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
                   >
                     <ChevronLeft className="w-4 h-4" />
-                    <span>&larr; Kembali ke Olah Nilai</span>
+                    <span>Langkah 2: Atur Bobot</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(4)}
+                    className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <span>Lanjut ke Langkah 4: Tinjau Capaian Kompetensi</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
 
-      {/* ================= SECTION 2: NILAI EKSTRAKURIKULER ================= */}
-      {tipePenilaian === "ekskul" && (
-        <div className="space-y-4">
-          <div className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Selector Rombongan Belajar (Kelas) */}
-              <div>
-                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
-                  1. Rombel (Kelas):
-                </label>
-                <select
-                  value={selectedKelas}
-                  onChange={e => setSelectedKelas(e.target.value)}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none"
-                >
-                  {sortedKelas.map(k => (
-                    <option key={k} value={k}>
-                      Kelas {k}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {/* ================================================================= */}
+            {/* LANGKAH 4: TINJAU CAPAIAN KOMPETENSI OTOMATIS                     */}
+            {/* ================================================================= */}
+            {activeStep === 4 && (
+              <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl shadow-sm space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-emerald-600" />
+                      <span>Langkah 4: Tinjau Capaian Kompetensi Otomatis</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Deskripsi rapor disusun otomatis dari capaian PH1–PH6, STS, &amp; SAS terhadap
+                      KKM/KKTP <strong>{activeKkm}</strong>. Anda dapat menyunting manual tiap siswa
+                      atau membuat ulang otomatis.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isEffectiveLocked || isSaving}
+                      onClick={handleRegenerateAllCapaian}
+                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Generate Ulang Semua Deskripsi</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isEffectiveLocked || isSaving || !isCapaianDirty}
+                      onClick={handleSaveCapaianDraft}
+                      className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSaving ? "Menyimpan..." : "Simpan Deskripsi"}</span>
+                    </button>
+                  </div>
+                </div>
 
-              {/* Selector Ekstrakurikuler */}
-              <div>
-                <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
-                  2. Jenis Ekstrakurikuler:
-                </label>
-                <select
-                  value={selectedNamaEkskul}
-                  onChange={e => setSelectedNamaEkskul(e.target.value)}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none"
-                >
-                  {ekskulList.map(eks => (
-                    <option key={eks} value={eks}>
-                      {eks}
-                    </option>
-                  ))}
-                </select>
+                {/* Ringkasan Statistik Deskripsi + Pencarian */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                    <span className="px-2.5 py-1 rounded-full bg-white text-slate-700 border border-slate-200">
+                      Total: {classStats.total} Siswa
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Otomatis: {classStats.capaianAuto}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                      Disunting Manual: {classStats.capaianManual}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-slate-200/70 text-slate-600">
+                      Kosong: {Math.max(0, classStats.total - classStats.capaianFilled)}
+                    </span>
+                  </div>
+
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={capaianSearchQuery}
+                      onChange={(e) => setCapaianSearchQuery(e.target.value)}
+                      placeholder="Cari nama siswa / NIS..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Daftar Pratinjau & Sunting Inline Deskripsi Siswa */}
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="bg-slate-50 text-slate-700 font-bold uppercase border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3 text-center w-10">No</th>
+                        <th className="py-2.5 px-3 w-48">Peserta Didik</th>
+                        <th className="py-2.5 px-2 text-center w-20">NA / Pred</th>
+                        <th className="py-2.5 px-2 text-center w-32">Sumber</th>
+                        <th className="py-2.5 px-3">Narasi Capaian Kompetensi (Rapor)</th>
+                        <th className="py-2.5 px-2 text-center w-24">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredCapaianRows.map((row, idx) => {
+                        const scored = hasStudentScore(row);
+                        const hasText = Boolean(row.catatan_mapel?.trim());
+                        const isManual = Boolean(row.is_manual_catatan && hasText);
+                        return (
+                          <tr key={row.nis} className="hover:bg-slate-50/70 align-top">
+                            <td className="py-2.5 px-3 text-center font-mono text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900">{row.nama_siswa}</div>
+                              <div className="text-[10px] font-mono text-slate-500">
+                                NIS: {row.nis}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono">
+                              {scored ? (
+                                <div className="inline-flex flex-col items-center">
+                                  <span className="font-black text-slate-900 text-sm">
+                                    {row.nilai_akhir ?? "-"}
+                                  </span>
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                    {row.predikat || "-"}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-center">
+                              {!scored && !hasText ? (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                                  Belum Bernilai
+                                </span>
+                              ) : isManual ? (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                  Disunting Manual
+                                </span>
+                              ) : (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  Otomatis
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3">
+                              <textarea
+                                rows={2}
+                                disabled={isEffectiveLocked}
+                                value={row.catatan_mapel || ""}
+                                onChange={(e) => handleCapaianTextChange(row.nis, e.target.value)}
+                                placeholder={
+                                  scored
+                                    ? "Klik Generate Ulang untuk menyusun narasi otomatis..."
+                                    : "Belum ada nilai siswa pada kelas ini."
+                                }
+                                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:bg-slate-50 disabled:text-slate-500 resize-y"
+                              />
+                            </td>
+                            <td className="py-2.5 px-2 text-center">
+                              <button
+                                type="button"
+                                disabled={isEffectiveLocked || !scored}
+                                onClick={() => handleRegenerateSingleCapaian(row.nis)}
+                                title="Buat ulang narasi otomatis dari nilai siswa ini"
+                                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-[11px] font-semibold text-slate-700 hover:text-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Auto</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(3)}
+                    className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Langkah 3: Input Nilai</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetStep(5)}
+                    className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <span>Lanjut ke Langkah 5: Finalisasi &amp; Kirim</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+
+            {/* ================================================================= */}
+            {/* LANGKAH 5: FINALISASI / KIRIM & CETAK RAPOR                       */}
+            {/* ================================================================= */}
+            {activeStep === 5 && (
+              <div className="space-y-4">
+                <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black text-slate-900">
+                        Langkah 5: Finalisasi, Kirim Nilai &amp; Persiapan Cetak Rapor
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Periksa kelengkapan nilai dan deskripsi Capaian Kompetensi untuk{" "}
+                        <strong>{activeMapelObj?.nama}</strong> — Kelas{" "}
+                        <strong>{selectedKelas}</strong> sebelum dikirim ke Wali Kelas.
+                      </p>
+                    </div>
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                      KKM / KKTP Aktif: {activeKkm}
+                    </span>
+                  </div>
+
+                  {/* 5 Kartu Statistik Kesiapan Kelas */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                      <span className="text-[11px] font-semibold text-slate-500 block">
+                        Total Siswa
+                      </span>
+                      <span className="text-xl font-black text-slate-900">{classStats.total}</span>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                      <span className="text-[11px] font-semibold text-emerald-800 block">
+                        Nilai Terisi
+                      </span>
+                      <span className="text-xl font-black text-emerald-950">
+                        {classStats.graded} / {classStats.total}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-center">
+                      <span className="text-[11px] font-semibold text-blue-800 block">
+                        Deskripsi Terisi
+                      </span>
+                      <span className="text-xl font-black text-blue-950">
+                        {classStats.capaianFilled} / {classStats.total}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-center">
+                      <span className="text-[11px] font-semibold text-teal-800 block">
+                        Rata-Rata Olahan
+                      </span>
+                      <span className="text-xl font-black text-teal-950">
+                        {classStats.avgOlahan || "-"}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-center">
+                      <span className="text-[11px] font-semibold text-purple-800 block">
+                        Rata-Rata Murni
+                      </span>
+                      <span className="text-xl font-black text-purple-950">
+                        {classStats.avgMurni || "-"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Peringatan bila masih ada siswa belum terisi */}
+                  {classStats.graded < classStats.total && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Masih ada{" "}
+                        <strong>{classStats.total - classStats.graded} siswa</strong> yang belum
+                        memiliki nilai di kelas {selectedKelas}. Anda tetap dapat mengirim nilai
+                        atau kembali ke Langkah 3 untuk melengkapinya terlebih dahulu.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Pengaturan Kunci Upload & Pengiriman ke Wali Kelas */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                    {/* Kunci Upload Template */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Lock className="w-4 h-4 text-slate-700" />
+                          <h4 className="text-xs font-bold text-slate-900 uppercase">
+                            Kunci Upload Template
+                          </h4>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            isUploadLockedState
+                              ? "bg-amber-100 text-amber-800 border border-amber-200"
+                              : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                          }`}
+                        >
+                          {isUploadLockedState ? "TERKUNCI" : "TERBUKA"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        Amankan data setelah pengisian selesai agar tidak tertimpa oleh unggahan
+                        Excel yang tidak disengaja.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleToggleUploadLock}
+                        className={`w-full py-2 px-3 text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                          isUploadLockedState
+                            ? "bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300"
+                            : "bg-slate-200 text-slate-800 hover:bg-slate-300 border border-slate-300"
+                        }`}
+                      >
+                        {isUploadLockedState ? (
+                          <>
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>Buka Kunci Upload Template</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Kunci Upload Template Sekarang</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Pengiriman Nilai ke Wali Kelas */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Send className="w-4 h-4 text-emerald-700" />
+                          <h4 className="text-xs font-bold text-slate-900 uppercase">
+                            Pengesahan &amp; Kirim ke Wali Kelas
+                          </h4>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            statusKirim.is_sent
+                              ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              : "bg-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {statusKirim.is_sent ? "TERKIRIM KE WALI" : "DRAF GURU"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        {statusKirim.is_sent
+                          ? `Nilai & Capaian Kompetensi telah disahkan ke Wali Kelas pada ${statusKirim.tanggal_kirim || "hari ini"}.`
+                          : "Kirim nilai akhir & deskripsi ini ke Wali Kelas agar langsung masuk ke Legger dan Rapor Cetak."}
+                      </p>
+                      {statusKirim.is_sent ? (
+                        <button
+                          type="button"
+                          onClick={handleBatalKirim}
+                          className="w-full py-2 px-3 text-xs font-bold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1.5"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>Batalkan Kirim (Buka Kunci Edit)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleKirimNilai()}
+                          className="w-full btn-primary py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Kirim Nilai ke Wali Kelas Sekarang</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Tautan Cepat Cetak Rapor (Khusus Wali Kelas) / Info Cetak */}
+                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <Printer className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-xs font-bold text-emerald-950 uppercase">
+                          Integrasi Otomatis ke Legger &amp; Cetak Rapor KMA 1503/2025
+                        </h4>
+                        <p className="text-[11px] text-emerald-900 mt-0.5">
+                          {onSwitchToWali
+                            ? "Sebagai Wali Kelas, Anda dapat langsung berpindah ke Ruang Wali Kelas untuk mengecek Legger dan mencetak buku rapor."
+                            : "Setelah status berubah menjadi TERKIRIM, seluruh nilai (LM, STS, SAS, Murni, NA, Predikat) dan narasi Capaian Kompetensi langsung tersedia di Ruang Wali Kelas."}
+                        </p>
+                      </div>
+                    </div>
+                    {onSwitchToWali && (
+                      <button
+                        type="button"
+                        onClick={onSwitchToWali}
+                        className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>Ke Ruang Wali &amp; Cetak Rapor &rarr;</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(4)}
+                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span>Langkah 4: Tinjau Capaian Kompetensi</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(1)}
+                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 text-emerald-800 border-emerald-200 hover:bg-emerald-50"
+                    >
+                      <ClipboardList className="w-4 h-4" />
+                      <span>Pilih Kelas / Mapel Berikutnya</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
+        )}
 
-          {/* Tabel Nilai Ekskul */}
-          <NilaiEkskulTable
-            initialData={dataNilaiEkskul}
-            onSave={handleSaveNilaiEkskul}
-            isSaving={isSaving}
-            kelas={selectedKelas}
-            namaEkskul={selectedNamaEkskul}
+        {/* ================= SECTION 2: NILAI EKSTRAKURIKULER ================= */}
+        {tipePenilaian === "ekskul" && (
+          <div className="space-y-4">
+            <div className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
+                    1. Rombel (Kelas):
+                  </label>
+                  <select
+                    value={selectedKelas}
+                    onChange={(e) => setSelectedKelas(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none"
+                  >
+                    {sortedKelas.map((k) => (
+                      <option key={k} value={k}>
+                        Kelas {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-800 uppercase block mb-1">
+                    2. Jenis Ekstrakurikuler:
+                  </label>
+                  <select
+                    value={selectedNamaEkskul}
+                    onChange={(e) => setSelectedNamaEkskul(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none"
+                  >
+                    {ekskulList.map((eks) => (
+                      <option key={eks} value={eks}>
+                        {eks}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <NilaiEkskulTable
+              initialData={dataNilaiEkskul}
+              onSave={handleSaveNilaiEkskul}
+              isSaving={isSaving}
+              kelas={selectedKelas}
+              namaEkskul={selectedNamaEkskul}
+            />
+          </div>
+        )}
+
+        {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU */}
+        {!onOpenProfile && (
+          <ProfilGuruModal
+            isOpen={isProfileModalOpen}
+            onClose={() => setIsProfileModalOpen(false)}
+            madrasahId={madrasahId}
+            currentUser={currentUser}
+            onUserUpdated={(u) => {
+              if (onUserUpdated) onUserUpdated(u);
+            }}
           />
-        </div>
-      )}
+        )}
 
-      {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU (fallback lokal bila parent tidak menyediakan onOpenProfile) */}
-      {!onOpenProfile && (
-        <ProfilGuruModal
-          isOpen={isProfileModalOpen}
-          onClose={() => setIsProfileModalOpen(false)}
+        {/* MODAL WELCOME SCREEN & PANDUAN */}
+        {!onOpenWelcome && (
+          <WelcomeGuruModal
+            isOpen={isWelcomeOpen}
+            onClose={() => setIsWelcomeOpen(false)}
+            currentUser={currentUser}
+            config={config}
+            onOpenProfile={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
+          />
+        )}
+
+        {/* MODAL IMPOR NILAI INKREMENTAL */}
+        <ImportNilaiModal
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          onSave={handleSaveImportedNilai}
+          existingData={dataNilai}
           madrasahId={madrasahId}
-          currentUser={currentUser}
-          onUserUpdated={u => {
-            if (onUserUpdated) onUserUpdated(u);
-          }}
-        />
-      )}
-
-      {/* MODAL WELCOME SCREEN & PANDUAN PENGGUNAAN APLIKASI STEP BY STEP (fallback lokal bila parent tidak menyediakan onOpenWelcome) */}
-      {!onOpenWelcome && (
-        <WelcomeGuruModal
-          isOpen={isWelcomeOpen}
-          onClose={() => setIsWelcomeOpen(false)}
-          currentUser={currentUser}
-          config={config}
-          onOpenProfile={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
-        />
-      )}
-
-      {/* MODAL IMPOR NILAI INKREMENTAL */}
-      <ImportNilaiModal
-        isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        onSave={handleSaveImportedNilai}
-        existingData={dataNilai}
-        madrasahId={madrasahId}
-        kodeMapel={selectedKodeMapel}
-        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
-        kelas={selectedKelas}
-        tahun={tahun}
-        semester={semester}
-        bobot={bobot}
-        isLocked={isEffectiveLocked}
-        onOpenHistory={() => setIsHistoryModalOpen(true)}
-      />
-
-      {/* MODAL RIWAYAT IMPOR & UNDO (terisolasi per tahun & semester, terproteksi lock) */}
-      <RiwayatImporModal
-        isOpen={isHistoryModalOpen}
-        onClose={() => setIsHistoryModalOpen(false)}
-        onRestore={handleRestoreNilai}
-        madrasahId={madrasahId}
-        kodeMapel={selectedKodeMapel}
-        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
-        kelas={selectedKelas}
-        tahun={tahun}
-        semester={semester}
-        isLocked={isEffectiveLocked}
-      />
-
-      {/* MODAL KELOLA KRITERIA KKTP & TUJUAN PEMBELAJARAN (KMA 1503) */}
-      {isKKTPModalOpen && kktpConfig && (
-        <KelolaKKTPModal
-          isOpen={isKKTPModalOpen}
-          onClose={() => setIsKKTPModalOpen(false)}
-          config={kktpConfig}
-          onSave={handleSaveKKTP}
-          onResetDefault={handleResetDefaultKKTP}
-          madrasahId={madrasahId}
+          kodeMapel={selectedKodeMapel}
           namaMapel={activeMapelObj?.nama || selectedKodeMapel}
           kelas={selectedKelas}
           tahun={tahun}
           semester={semester}
+          bobot={bobot}
+          isLocked={isEffectiveLocked}
+          onOpenHistory={() => setIsHistoryModalOpen(true)}
+        />
+
+        {/* MODAL RIWAYAT IMPOR & UNDO */}
+        <RiwayatImporModal
+          isOpen={isHistoryModalOpen}
+          onClose={() => setIsHistoryModalOpen(false)}
+          onRestore={handleRestoreNilai}
+          madrasahId={madrasahId}
+          kodeMapel={selectedKodeMapel}
+          namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+          kelas={selectedKelas}
+          tahun={tahun}
+          semester={semester}
+          isLocked={isEffectiveLocked}
+        />
+
+        {/* MODAL KELOLA KRITERIA KKTP & TUJUAN PEMBELAJARAN */}
+        {isKKTPModalOpen && kktpConfig && (
+          <KelolaKKTPModal
+            isOpen={isKKTPModalOpen}
+            onClose={() => setIsKKTPModalOpen(false)}
+            config={kktpConfig}
+            onSave={handleSaveKKTP}
+            onResetDefault={handleResetDefaultKKTP}
+            madrasahId={madrasahId}
+            namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+            kelas={selectedKelas}
+            tahun={tahun}
+            semester={semester}
+            readOnly={isEffectiveLocked}
+          />
+        )}
+
+        {/* MODAL KELOLA BOBOT PENILAIAN */}
+        <KelolaBobotModal
+          isOpen={isBobotOpen}
+          onClose={() => setIsBobotOpen(false)}
+          bobot={bobot}
+          onSave={handleSaveBobotModal}
+          madrasahId={madrasahId}
+          kodeMapel={selectedKodeMapel}
+          namaMapel={activeMapelObj?.nama || selectedKodeMapel}
+          currentKelas={selectedKelas}
+          allKelas={availableMapelKelas}
+          tahun={tahun}
+          semester={semester}
           readOnly={isEffectiveLocked}
         />
-      )}
 
-      {/* MODAL KELOLA BOBOT PENILAIAN FORMATIF, STS & SAS */}
-      <KelolaBobotModal
-        isOpen={isBobotOpen}
-        onClose={() => setIsBobotOpen(false)}
-        bobot={bobot}
-        onSave={handleSaveBobotModal}
-        madrasahId={madrasahId}
-        kodeMapel={selectedKodeMapel}
-        namaMapel={activeMapelObj?.nama || selectedKodeMapel}
-        currentKelas={selectedKelas}
-        allKelas={availableMapelKelas}
-        tahun={tahun}
-        semester={semester}
-        readOnly={isEffectiveLocked}
-      />
-
-      {/* MODAL KUNCI SESI MAPEL & KELAS */}
-      <SessionLockModal
-        isOpen={isSessionModalOpen}
-        onClose={() => setIsSessionModalOpen(false)}
-        currentUser={currentUser}
-        allKelas={availableMapelKelas}
-        allMapel={availableMapel}
-        currentKelas={selectedKelas}
-        currentKodeMapel={selectedKodeMapel}
-        onLockSession={handleLockSession}
-        canDismiss={isSessionLocked}
-      />
+        {/* MODAL KUNCI SESI MAPEL & KELAS */}
+        <SessionLockModal
+          isOpen={isSessionModalOpen}
+          onClose={() => setIsSessionModalOpen(false)}
+          currentUser={currentUser}
+          allKelas={availableMapelKelas}
+          allMapel={availableMapel}
+          currentKelas={selectedKelas}
+          currentKodeMapel={selectedKodeMapel}
+          onLockSession={handleLockSession}
+          canDismiss={isSessionLocked}
+        />
       </div>
     </div>
   );

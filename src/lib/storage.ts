@@ -20,6 +20,7 @@ import {
   MatriksMapelItem,
   MatriksKelasProgress,
   MatriksOverviewMadrasah,
+  KelasMapelProgressItem,
   ApiIntegrationConfig,
   SiNusaGradeItem,
   SiNusaStudentPayload,
@@ -51,9 +52,14 @@ import {
   getFaseFromKelas,
   getStandardKKM,
   isLanguageDevMapel,
+  calculateProportionalWeights,
+  validateAndNormalizeBobot,
   calculateNilaiMapel,
   calculatePredikat,
+  generateCapaianKompetensi,
   evaluateKKTPScore,
+  type WeightComponentKey,
+  type GenerateCapaianOptions,
   type StudentKKTPEvaluation,
 } from "./grading";
 
@@ -67,11 +73,19 @@ export {
   getFaseFromKelas,
   getStandardKKM,
   isLanguageDevMapel,
+  calculateProportionalWeights,
+  validateAndNormalizeBobot,
   calculateNilaiMapel,
   calculatePredikat,
+  generateCapaianKompetensi,
   evaluateKKTPScore,
 };
-export type { StudentKKTPEvaluation };
+export type {
+  WeightComponentKey,
+  GenerateCapaianOptions,
+  StudentKKTPEvaluation,
+  KelasMapelProgressItem,
+};
 
 const LEGACY_INTEGRATION_KEY = "rapor_nusa_api_integration_config_v1";
 
@@ -1022,19 +1036,13 @@ export function saveBobotNilai(
   tahun?: string,
   semester?: string
 ): { success: boolean; message: string } {
-  const bF = Number(bobot.bobot_formatif);
-  const bSts = Number(bobot.bobot_sts);
-  const bSas = Number(bobot.bobot_sas);
+  const checked = validateAndNormalizeBobot(
+    Number(bobot.bobot_formatif),
+    Number(bobot.bobot_sts),
+    Number(bobot.bobot_sas)
+  );
 
-  if (
-    !Number.isFinite(bF) ||
-    !Number.isFinite(bSts) ||
-    !Number.isFinite(bSas) ||
-    bF < 0 ||
-    bSts < 0 ||
-    bSas < 0 ||
-    Math.round(bF + bSts + bSas) !== 100
-  ) {
+  if (!checked.valid) {
     return {
       success: false,
       message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100% dan tidak boleh negatif!",
@@ -1053,9 +1061,9 @@ export function saveBobotNilai(
     kelas: normKelas,
     tahun_ajaran: targetTahun,
     semester: targetSem,
-    bobot_formatif: bF,
-    bobot_sts: bSts,
-    bobot_sas: bSas,
+    bobot_formatif: checked.bobot_formatif,
+    bobot_sts: checked.bobot_sts,
+    bobot_sas: checked.bobot_sas,
   };
 
   const keys = getStorageKeys(madrasahId);
@@ -1083,19 +1091,13 @@ export function saveBobotNilaiMultiKelas(
   tahun?: string,
   semester?: string
 ): { success: boolean; message: string; updatedCount: number; skippedLocked: string[] } {
-  const bF = Number(baseBobot.bobot_formatif);
-  const bSts = Number(baseBobot.bobot_sts);
-  const bSas = Number(baseBobot.bobot_sas);
+  const checked = validateAndNormalizeBobot(
+    Number(baseBobot.bobot_formatif),
+    Number(baseBobot.bobot_sts),
+    Number(baseBobot.bobot_sas)
+  );
 
-  if (
-    !Number.isFinite(bF) ||
-    !Number.isFinite(bSts) ||
-    !Number.isFinite(bSas) ||
-    bF < 0 ||
-    bSts < 0 ||
-    bSas < 0 ||
-    Math.round(bF + bSts + bSas) !== 100
-  ) {
+  if (!checked.valid) {
     return {
       success: false,
       message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100%!",
@@ -1128,9 +1130,9 @@ export function saveBobotNilaiMultiKelas(
       kelas: k,
       tahun_ajaran: targetTahun,
       semester: targetSem,
-      bobot_formatif: bF,
-      bobot_sts: bSts,
-      bobot_sas: bSas,
+      bobot_formatif: checked.bobot_formatif,
+      bobot_sts: checked.bobot_sts,
+      bobot_sas: checked.bobot_sas,
     };
 
     const idx = allBobot.findIndex(
@@ -1700,7 +1702,10 @@ export function getNilaiByKelasMapel(
       siswaNisSet.has(n.nis)
     ) {
       nilaiByNis.set(n.nis, n);
-      if (!existingClassMapel && (n.materi_1 || n.materi_2 || n.materi_3 || n.materi_4)) {
+      if (
+        !existingClassMapel &&
+        (n.materi_1 || n.materi_2 || n.materi_3 || n.materi_4 || n.materi_5 || n.materi_6)
+      ) {
         existingClassMapel = n;
       }
     }
@@ -1730,6 +1735,12 @@ export function getNilaiByKelasMapel(
       materi_4: rec?.materi_4 ?? existingClassMapel?.materi_4 ?? "",
       nilai_harian_4: Number(rec?.nilai_harian_4) || 0,
       self_report_4: rec?.self_report_4 || "",
+      materi_5: rec?.materi_5 ?? existingClassMapel?.materi_5 ?? "",
+      nilai_harian_5: rec?.nilai_harian_5 ?? null,
+      self_report_5: rec?.self_report_5 || "",
+      materi_6: rec?.materi_6 ?? existingClassMapel?.materi_6 ?? "",
+      nilai_harian_6: rec?.nilai_harian_6 ?? null,
+      self_report_6: rec?.self_report_6 || "",
       rata_harian_murni: rec?.rata_harian_murni ?? (calc?.rataHarianMurni ?? 0),
       rata_harian_olahan: rec?.rata_harian_olahan ?? (calc?.rataHarianOlahan || undefined),
       nilai_uts: Number(rec?.nilai_uts) || 0,
@@ -1742,6 +1753,7 @@ export function getNilaiByKelasMapel(
       is_manual_na: rec?.is_manual_na,
       predikat: rec?.predikat,
       catatan_mapel: rec?.catatan_mapel || "",
+      is_manual_catatan: rec?.is_manual_catatan,
       sub_skills: isLangDev ? rec?.sub_skills : undefined,
     };
   });
@@ -1772,7 +1784,20 @@ export function simpanNilaiBatch(
     for (const item of dataNilai) {
       const calc = calculateNilaiMapel(item, bobot, { kkm, useOlahan: true });
 
-      const enriched: NilaiMapelItem = {
+      const nh5 =
+        item.nilai_harian_5 === null || item.nilai_harian_5 === undefined
+          ? null
+          : Number.isFinite(Number(item.nilai_harian_5))
+            ? Number(item.nilai_harian_5)
+            : null;
+      const nh6 =
+        item.nilai_harian_6 === null || item.nilai_harian_6 === undefined
+          ? null
+          : Number.isFinite(Number(item.nilai_harian_6))
+            ? Number(item.nilai_harian_6)
+            : null;
+
+      const draftItem: NilaiMapelItem = {
         ...item,
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
@@ -1786,6 +1811,12 @@ export function simpanNilaiBatch(
         self_report_3: item.self_report_3 || "",
         nilai_harian_4: Number(item.nilai_harian_4) || 0,
         self_report_4: item.self_report_4 || "",
+        materi_5: item.materi_5 ?? "",
+        nilai_harian_5: nh5,
+        self_report_5: item.self_report_5 || "",
+        materi_6: item.materi_6 ?? "",
+        nilai_harian_6: nh6,
+        self_report_6: item.self_report_6 || "",
         rata_harian_murni: calc.rataHarianMurni,
         rata_harian_olahan: calc.rataHarianOlahan,
         nilai_uts: Number(item.nilai_uts) || 0,
@@ -1797,7 +1828,23 @@ export function simpanNilaiBatch(
         nilai_olahan: calc.nilaiAkhirOlahan,
         is_manual_na: calc.isManualNa,
         predikat: calc.predikat,
+        is_manual_catatan: Boolean(item.is_manual_catatan),
         sub_skills: isLangDev ? item.sub_skills : undefined,
+      };
+
+      const existingManualCatatan = (item.catatan_mapel || "").trim();
+      const autoCatatan =
+        !draftItem.is_manual_catatan && (calc.hasScore || !existingManualCatatan)
+          ? generateCapaianKompetensi(draftItem, {
+              kkm,
+              namaMapel: mapelObj?.nama_mapel,
+              isLanguageDev: isLangDev,
+            })
+          : existingManualCatatan;
+
+      const enriched: NilaiMapelItem = {
+        ...draftItem,
+        catatan_mapel: autoCatatan,
       };
 
       const lookupKey = `${tahun}::${semester}::${item.nis}::${kodeLower}`;
@@ -2186,6 +2233,8 @@ export function getLeggerDataByKelas(
         if (rec?.materi_2) mat.push(rec.materi_2);
         if (rec?.materi_3) mat.push(rec.materi_3);
         if (rec?.materi_4) mat.push(rec.materi_4);
+        if (rec?.materi_5) mat.push(rec.materi_5);
+        if (rec?.materi_6) mat.push(rec.materi_6);
 
         const calc = rec ? calculateNilaiMapel(rec, undefined, { kkm: kkmEfektif, useOlahan: true }) : null;
         const na = rec && rec.nilai_akhir !== undefined && rec.nilai_akhir > 0
@@ -2197,6 +2246,15 @@ export function getLeggerDataByKelas(
             : calc?.nilaiAkhirMurni ?? 0;
         const hasScore = Boolean(calc?.hasScore || na > 0);
         const predikat = hasScore ? (rec?.predikat || calculatePredikat(na)) : undefined;
+        const resolvedCatatan =
+          (rec?.catatan_mapel || "").trim() ||
+          (rec && hasScore
+            ? generateCapaianKompetensi(rec, {
+                kkm: kkmEfektif,
+                namaMapel: m.nama_mapel,
+                isLanguageDev: isLdp,
+              })
+            : "");
 
         mapelDetails[m.kode_mapel] = {
           lm: calc?.rataHarianMurni ?? 0,
@@ -2204,7 +2262,7 @@ export function getLeggerDataByKelas(
           sas: Number(rec?.nilai_uas) || 0,
           na_murni: naMurni,
           lingkup_materi: mat.join("; ") || "-",
-          catatan_mapel: rec?.catatan_mapel || "",
+          catatan_mapel: resolvedCatatan,
           kkm_efektif: kkmEfektif,
           nilai_akhir: na,
           predikat,
@@ -2543,6 +2601,8 @@ export function getMatriksNilaiMadrasah(
         Number(n.nilai_harian_2) > 0 ||
         Number(n.nilai_harian_3) > 0 ||
         Number(n.nilai_harian_4) > 0 ||
+        Number(n.nilai_harian_5) > 0 ||
+        Number(n.nilai_harian_6) > 0 ||
         Number(n.nilai_uts) > 0 ||
         Number(n.nilai_uas) > 0 ||
         Number(n.nilai_akhir) > 0 ||
@@ -2651,6 +2711,123 @@ export function getMatriksNilaiMadrasah(
       list_kelas: listKelas,
     };
   });
+}
+
+/**
+ * Helper cepat O(N) untuk indikator progres pengisian nilai per kombinasi (kelas, kodeMapel)
+ * bagi GuruDashboard (dropdown kelas/mapel, panel ringkasan, dan badge status).
+ */
+export function getGuruKelasMapelProgress(
+  madrasahId: MadrasahId,
+  tahun: string,
+  semester: string,
+  kelasList: string[],
+  mapelList: Array<{ kode: string; nama: string }>
+): KelasMapelProgressItem[] {
+  const keys = getStorageKeys(madrasahId);
+  const curPeriod = getActivePeriod(madrasahId);
+  const activeTahun = tahun || curPeriod.tahun;
+  const activeSem = semester || curPeriod.semester;
+  const isTargetActive = activeTahun === curPeriod.tahun && activeSem === curPeriod.semester;
+
+  const siswaList = getAllSiswa(madrasahId);
+  const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+
+  // Indeks jumlah siswa per kelasKey & NIS -> kelasKey
+  const totalSiswaByKelasKey = new Map<string, number>();
+  const nisToKelasKey = new Map<string, string>();
+  for (const s of siswaList) {
+    const kKey = normalizeKelasKey(s.kelas);
+    totalSiswaByKelasKey.set(kKey, (totalSiswaByKelasKey.get(kKey) ?? 0) + 1);
+    nisToKelasKey.set(s.nis, kKey);
+  }
+
+  // Indeks status kirim untuk periode target
+  const statusByCell = new Map<string, boolean>();
+  for (const st of allStatus) {
+    const cellKey = `${normalizeKelasKey(st.kelas)}::${st.kode_mapel.toLowerCase()}`;
+    if (st.tahun_ajaran === activeTahun && st.semester === activeSem) {
+      statusByCell.set(cellKey, Boolean(st.is_sent));
+    } else if (isTargetActive && !st.tahun_ajaran && !st.semester && !statusByCell.has(cellKey)) {
+      statusByCell.set(cellKey, Boolean(st.is_sent));
+    }
+  }
+
+  // Indeks siswa ternilai per (kelasKey, kodeMapel) dalam 1 pass O(N)
+  const gradedByCell = new Map<string, Set<string>>();
+  for (const n of allNilai) {
+    if (n.tahun_ajaran !== activeTahun || n.semester !== activeSem) continue;
+    const kKey = nisToKelasKey.get(n.nis);
+    if (!kKey) continue;
+
+    const hasSubSkills = Boolean(
+      n.sub_skills &&
+        (Number(n.sub_skills.reading) > 0 ||
+          Number(n.sub_skills.speaking) > 0 ||
+          Number(n.sub_skills.listening) > 0 ||
+          Number(n.sub_skills.writing) > 0)
+    );
+    const hasAnyGrade =
+      Number(n.nilai_harian_1) > 0 ||
+      Number(n.nilai_harian_2) > 0 ||
+      Number(n.nilai_harian_3) > 0 ||
+      Number(n.nilai_harian_4) > 0 ||
+      Number(n.nilai_harian_5) > 0 ||
+      Number(n.nilai_harian_6) > 0 ||
+      Number(n.nilai_uts) > 0 ||
+      Number(n.nilai_uas) > 0 ||
+      Number(n.nilai_akhir) > 0 ||
+      hasSubSkills;
+
+    if (hasAnyGrade) {
+      const cellKey = `${kKey}::${n.kode_mapel.toLowerCase()}`;
+      let set = gradedByCell.get(cellKey);
+      if (!set) {
+        set = new Set<string>();
+        gradedByCell.set(cellKey, set);
+      }
+      set.add(n.nis);
+    }
+  }
+
+  const results: KelasMapelProgressItem[] = [];
+  for (const rawKelas of kelasList) {
+    const kelas = normalizeKelas(rawKelas);
+    const kKey = normalizeKelasKey(kelas);
+    const totalSiswa = totalSiswaByKelasKey.get(kKey) ?? 0;
+
+    for (const m of mapelList) {
+      const cellKey = `${kKey}::${m.kode.toLowerCase()}`;
+      const isSent = Boolean(statusByCell.get(cellKey));
+      const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
+      const percent = isSent
+        ? 100
+        : totalSiswa > 0
+          ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+          : 0;
+
+      const status: KelasMapelProgressItem["status"] =
+        isSent || (totalSiswa > 0 && siswaTernilai >= totalSiswa)
+          ? "lengkap"
+          : siswaTernilai > 0
+            ? "sebagian"
+            : "belum";
+
+      results.push({
+        kelas,
+        kodeMapel: m.kode,
+        namaMapel: m.nama,
+        totalSiswa,
+        siswaTernilai,
+        percent,
+        isSent,
+        status,
+      });
+    }
+  }
+
+  return results;
 }
 
 // =====================================================================
@@ -2838,7 +3015,14 @@ export function buildSiNusaPayloads(
       const scoreSkill = calc.sas > 0 ? Math.round(calc.sas) : na;
       const pred = rec.predikat || calc.predikat || calculatePredikat(na);
 
-      const deskripsiList = [rec.materi_1, rec.materi_2, rec.materi_3, rec.materi_4]
+      const deskripsiList = [
+        rec.materi_1,
+        rec.materi_2,
+        rec.materi_3,
+        rec.materi_4,
+        rec.materi_5,
+        rec.materi_6,
+      ]
         .filter(Boolean)
         .join("; ");
       const description =
