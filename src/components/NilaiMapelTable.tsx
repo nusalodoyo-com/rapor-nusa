@@ -8,6 +8,7 @@ import {
   Lock,
   Save,
   Target,
+  Sliders,
   SlidersHorizontal,
   CheckCircle2,
   AlertTriangle,
@@ -27,7 +28,7 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
-import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel } from "@/lib/grading";
+import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM } from "@/lib/grading";
 import HelpTooltip from "@/components/ui/HelpTooltip";
 
 // Lazy loading modal KKTP untuk meringankan bundle utama
@@ -253,6 +254,7 @@ interface Props {
   tahun?: string;
   semester?: string;
   statusKirim?: StatusKirimNilai;
+  onOpenBobot?: () => void;
 }
 
 export default function NilaiMapelTable({
@@ -271,6 +273,7 @@ export default function NilaiMapelTable({
   tahun = "2026/2027",
   semester = "1",
   statusKirim,
+  onOpenBobot,
 }: Props) {
   const [data, setData] = useState<NilaiMapelItem[]>([]);
   const [materi1, setMateri1] = useState("");
@@ -280,6 +283,8 @@ export default function NilaiMapelTable({
 
   // Mode Tampilan: 'lengkap' (Semua H1-H4, STS, SAS, NA, KKTP) vs 'ringkas' (NIS, Nama, NA, Pred, Capaian)
   const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
+  // Toggle Kolom Isian Self Report Harian (agar tabel tetap ramping saat entri angka)
+  const [showSelfReport, setShowSelfReport] = useState(false);
 
   // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "unsaved" | "error">("idle");
@@ -402,9 +407,14 @@ export default function NilaiMapelTable({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isDirty]);
 
+  const activeKkm = useMemo(
+    () => kktpConfig.nilai_tuntas_minimal ?? getStandardKKM(kodeMapel, namaMapel),
+    [kktpConfig.nilai_tuntas_minimal, kodeMapel, namaMapel]
+  );
+
   const buildPayload = useCallback((): NilaiMapelItem[] => {
     return data.map(item => {
-      const calc = calculateNilaiMapel(item, bobot);
+      const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
       const h1 = Number(item.nilai_harian_1) || 0;
       const h2 = Number(item.nilai_harian_2) || 0;
       const h3 = Number(item.nilai_harian_3) || 0;
@@ -416,7 +426,13 @@ export default function NilaiMapelTable({
         materi_2: materi2,
         materi_3: materi3,
         materi_4: materi4,
-        nilai_akhir: calc.nilaiAkhir,
+        rata_harian_murni: calc.rataHarianMurni,
+        rata_harian_olahan: calc.rataHarianOlahan,
+        nilai_uts_olahan: calc.stsOlahan,
+        nilai_uas_olahan: calc.sasOlahan,
+        nilai_akhir_murni: calc.nilaiAkhirMurni,
+        nilai_akhir: calc.nilaiAkhirOlahan,
+        nilai_olahan: calc.nilaiAkhirOlahan,
         is_manual_na: calc.isManualNa,
         predikat: calc.predikat,
         sub_skills: isLanguageDevProgram
@@ -429,7 +445,7 @@ export default function NilaiMapelTable({
           : undefined,
       };
     });
-  }, [data, materi1, materi2, materi3, materi4, bobot, isLanguageDevProgram]);
+  }, [data, materi1, materi2, materi3, materi4, bobot, activeKkm, isLanguageDevProgram]);
 
   const formatNowTime = () => {
     const now = new Date();
@@ -496,21 +512,21 @@ export default function NilaiMapelTable({
     return { total, filled, percent, firstUnfilledNis };
   }, [data, viewMode]);
 
-  // Hitung statistik KKTP (hanya evaluasi siswa yang sudah memiliki nilai)
+  // Hitung statistik KKTP (hanya evaluasi siswa yang sudah memiliki nilai — berbasis nilai murni)
   const kktpStats = useMemo(() => {
     let tuntas = 0;
     let remedial = 0;
     data.forEach(s => {
-      const calc = calculateNilaiMapel(s, bobot);
+      const calc = calculateNilaiMapel(s, bobot, { kkm: activeKkm, useOlahan: true });
       if (!calc.hasScore) return;
-      if (evaluateStudentKKTP(calc.nilaiAkhir, kktpConfig).isTuntas) {
+      if (evaluateStudentKKTP(calc.nilaiAkhirMurni, kktpConfig).isTuntas) {
         tuntas++;
       } else {
         remedial++;
       }
     });
     return { tuntas, remedial };
-  }, [data, bobot, kktpConfig]);
+  }, [data, bobot, activeKkm, kktpConfig]);
 
   // Tombol Lompat ke Siswa yang Belum Terisi
   const handleJumpToUnfilled = () => {
@@ -558,10 +574,16 @@ export default function NilaiMapelTable({
       prev.map(row => {
         if (row.nis !== nis) return row;
 
-        if (field === "catatan_mapel") {
+        if (
+          field === "catatan_mapel" ||
+          field === "self_report_1" ||
+          field === "self_report_2" ||
+          field === "self_report_3" ||
+          field === "self_report_4"
+        ) {
           return {
             ...row,
-            catatan_mapel: String(val),
+            [field]: String(val),
           };
         }
 
@@ -570,8 +592,10 @@ export default function NilaiMapelTable({
           return {
             ...row,
             nilai_akhir: manualNa,
+            nilai_olahan: manualNa,
+            nilai_akhir_murni: manualNa,
             is_manual_na: manualNa > 0,
-            predikat: manualNa > 0 ? calculatePredikat(manualNa) : undefined,
+            predikat: manualNa > 0 ? calculatePredikat(manualNa, activeKkm) : undefined,
           };
         }
 
@@ -581,7 +605,7 @@ export default function NilaiMapelTable({
           is_manual_na: false,
         };
 
-        const calc = calculateNilaiMapel(updated, bobot);
+        const calc = calculateNilaiMapel(updated, bobot, { kkm: activeKkm, useOlahan: true });
         const h1 = Number(updated.nilai_harian_1) || 0;
         const h2 = Number(updated.nilai_harian_2) || 0;
         const h3 = Number(updated.nilai_harian_3) || 0;
@@ -589,7 +613,13 @@ export default function NilaiMapelTable({
 
         return {
           ...updated,
-          nilai_akhir: calc.nilaiAkhir,
+          rata_harian_murni: calc.rataHarianMurni,
+          rata_harian_olahan: calc.rataHarianOlahan,
+          nilai_uts_olahan: calc.stsOlahan,
+          nilai_uas_olahan: calc.sasOlahan,
+          nilai_akhir_murni: calc.nilaiAkhirMurni,
+          nilai_akhir: calc.nilaiAkhirOlahan,
+          nilai_olahan: calc.nilaiAkhirOlahan,
           is_manual_na: calc.isManualNa,
           predikat: calc.predikat,
           sub_skills: isLanguageDevProgram
@@ -950,6 +980,56 @@ export default function NilaiMapelTable({
               Mode Ringkas (Nilai Akhir)
             </button>
           </div>
+
+          {/* Tombol Cepat Atur Bobot Penilaian */}
+          {onOpenBobot && (
+            <button
+              type="button"
+              disabled={readOnly}
+              onClick={() => {
+                if (!readOnly) onOpenBobot();
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-800 transition flex items-center gap-1.5 shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
+              title={
+                readOnly
+                  ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
+                  : "Atur Bobot Penilaian (Formatif, STS, SAS) untuk kelas ini atau semua kelas"
+              }
+            >
+              {readOnly ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Sliders className="w-3.5 h-3.5 text-emerald-600" />
+              )}
+              <span className="hidden sm:inline">Bobot:</span>
+              <span>F {bobot?.bobot_formatif ?? 50}% &bull; STS {bobot?.bobot_sts ?? 25}% &bull; SAS {bobot?.bobot_sas ?? 25}%</span>
+              <span className={`px-1.5 py-0.2 rounded text-[10px] font-black border ${
+                readOnly
+                  ? "bg-amber-100 text-amber-900 border-amber-200"
+                  : "bg-emerald-100 text-emerald-800 border-emerald-200"
+              }`}>
+                {readOnly ? "Terkunci" : "Ubah"}
+              </span>
+            </button>
+          )}
+
+          {/* Sakelar Tampilan Kolom Self Report */}
+          {viewMode === "lengkap" && (
+            <button
+              type="button"
+              onClick={() => setShowSelfReport(prev => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs ${
+                showSelfReport
+                  ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+              title="Tampilkan atau sembunyikan kolom catatan mandiri (Self Report) pada nilai harian"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="hidden sm:inline">Self Report:</span>
+              <span>{showSelfReport ? "Tampil" : "Ringkas"}</span>
+            </button>
+          )}
         </div>
 
         {/* Sisi Tengah/Kanan: Progres Pengisian & Lompat ke Siswa Belum Diisi */}
@@ -981,7 +1061,7 @@ export default function NilaiMapelTable({
           )}
 
           {/* Indikator Status Simpan Permanen di Pojok Atas */}
-          <div className="pl-3 border-l border-slate-200 flex items-center gap-1.5 text-xs">
+          <div className="pl-3 border-l border-slate-200 flex items-center gap-2 text-xs">
             {(saveStatus === "saving" || isSaving) && (
               <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
@@ -1012,6 +1092,18 @@ export default function NilaiMapelTable({
                 <span>Gagal menyimpan</span>
               </span>
             )}
+
+            {/* Tombol Simpan Bertahap (Draft) */}
+            <button
+              type="button"
+              onClick={handleSaveAll}
+              disabled={readOnly || isSaving}
+              className="btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition"
+              title="Simpan Progres Penilaian Ini Secara Bertahap (Draf Lokal)"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Simpan Bertahap</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1160,10 +1252,11 @@ export default function NilaiMapelTable({
           {/* Body Tabel Siswa dengan Zebra Rows Halus & Highlight Hover */}
           <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
             {data.map((item, idx) => {
-              const calc = calculateNilaiMapel(item, bobot);
-              const na = calc.nilaiAkhir;
+              const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
+              const na = calc.nilaiAkhirOlahan;
+              const naMurni = calc.nilaiAkhirMurni;
               const pred = calc.predikat;
-              const kktpEval = calc.hasScore ? evaluateStudentKKTP(na, kktpConfig) : null;
+              const kktpEval = calc.hasScore ? evaluateStudentKKTP(naMurni, kktpConfig) : null;
 
               return (
                 <tr
@@ -1194,6 +1287,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h1", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h1", "up")}
                         />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_1 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_1", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 1"
+                          />
+                        ) : item.self_report_1 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_1}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_1}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Speaking / H2 */}
@@ -1207,6 +1319,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h2", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h2", "up")}
                         />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_2 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_2", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 2"
+                          />
+                        ) : item.self_report_2 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_2}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_2}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Listening / H3 */}
@@ -1220,6 +1351,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h3", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h3", "up")}
                         />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_3 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_3", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 3"
+                          />
+                        ) : item.self_report_3 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_3}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_3}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* Writing / H4 */}
@@ -1233,6 +1383,25 @@ export default function NilaiMapelTable({
                           onNavigateDown={() => navigateVertical(idx, "h4", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h4", "up")}
                         />
+                        {showSelfReport ? (
+                          <input
+                            type="text"
+                            disabled={readOnly}
+                            placeholder="Catatan tugas..."
+                            value={item.self_report_4 || ""}
+                            onChange={e => handleRowChange(item.nis, "self_report_4", e.target.value)}
+                            className="w-full mt-1 px-1 py-0.5 text-[9px] rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-emerald-500 placeholder:text-slate-300"
+                            title="Catatan mandiri tugas harian 4"
+                          />
+                        ) : item.self_report_4 ? (
+                          <span
+                            className="block text-[8px] text-emerald-800 font-medium truncate max-w-[56px] mx-auto mt-0.5 cursor-pointer bg-emerald-100/60 rounded px-1"
+                            title={`Catatan: ${item.self_report_4}`}
+                            onClick={() => setShowSelfReport(true)}
+                          >
+                            {item.self_report_4}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* STS */}
@@ -1266,7 +1435,7 @@ export default function NilaiMapelTable({
                   )}
 
                   {/* Nilai Akhir NA */}
-                  <td className="py-2 px-1 text-center font-bold">
+                  <td className="py-2 px-2 text-center font-bold bg-emerald-50/40 border-l border-r border-emerald-100">
                     {viewMode === "ringkas" ? (
                       <DebouncedScoreInput
                         inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}
@@ -1279,9 +1448,16 @@ export default function NilaiMapelTable({
                         onNavigateUp={() => navigateVertical(idx, "na", "up")}
                       />
                     ) : (
-                      <span className="inline-block px-2.5 py-1 rounded-md bg-slate-100 text-slate-900 font-bold font-mono text-xs border border-slate-200">
-                        {na}
-                      </span>
+                      <div className="flex flex-col items-center">
+                        <span className="text-xs font-black text-slate-900" title={`Nilai Olahan (Rapor): ${na}`}>
+                          {na}
+                        </span>
+                        {calc.hasScore && naMurni !== na && (
+                          <span className="text-[10px] font-semibold text-slate-400" title={`Nilai Murni Asli: ${naMurni}`}>
+                            Murni: {naMurni}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </td>
 

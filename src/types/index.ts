@@ -121,18 +121,37 @@ export interface NilaiMapelItem {
   nisn?: string;
   nama_siswa: string;
   kode_mapel: string;
+
+  // Nilai Harian (PH) Murni & Self Report Catatan Proses
   materi_1?: string;
   nilai_harian_1: number;
+  self_report_1?: string;
   materi_2?: string;
   nilai_harian_2: number;
+  self_report_2?: string;
   materi_3?: string;
   nilai_harian_3: number;
+  self_report_3?: string;
   materi_4?: string;
   nilai_harian_4: number;
-  nilai_uts: number; // STS
-  nilai_uas: number; // SAS
-  nilai_akhir?: number; // NA
+  self_report_4?: string;
+
+  // Agregat Harian
+  rata_harian_murni?: number;
+  rata_harian_olahan?: number;
+
+  // STS & SAS
+  nilai_uts: number; // STS (Murni)
+  nilai_uts_olahan?: number;
+  nilai_uas: number; // SAS (Murni)
+  nilai_uas_olahan?: number;
+
+  // Nilai Akhir
+  nilai_akhir_murni?: number;
+  nilai_akhir?: number; // Nilai Akhir Olahan (standarnya >= KKM)
+  nilai_olahan?: number; // Alias eksplisit
   is_manual_na?: boolean; // True jika diisi manual via Mode Ringkas
+
   predikat?: 'A' | 'B' | 'C' | 'D';
   catatan_mapel?: string;
   sub_skills?: SubSkillsLanguage;
@@ -186,6 +205,7 @@ export interface MapelDetail {
   lingkup_materi: string;
   catatan_mapel?: string;
   kkm_efektif?: number;
+  na_murni?: number;
   nilai_akhir: number;
   predikat?: string;
   sub_skills?: SubSkillsLanguage;

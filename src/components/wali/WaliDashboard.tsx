@@ -33,12 +33,14 @@ import {
   FileText,
   Printer,
   BarChart3,
+  Calendar,
   Check,
   ChevronRight,
   Save,
   FileSpreadsheet,
   Upload,
   Info,
+  GraduationCap,
 } from "lucide-react";
 
 interface Props {
@@ -118,28 +120,25 @@ export default function WaliDashboard({
 }: Props) {
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
-  // Resolusi daftar kelas binaan wali terhadap rombel resmi yang tersedia
-  const availableWaliClasses = useMemo(() => {
+  // Resolusi kelas binaan utama (termasuk dukungan X-A..X-D dan fallback normalisasi)
+  const preferredKelas = useMemo(() => {
     const raw = (currentUser.kelas_diampu || "").trim();
-    if (!raw || raw === "-") {
-      return sortedKelas;
+    if (raw && raw !== "-" && raw.toLowerCase() !== "semua") {
+      const first = raw.split(",")[0].trim();
+      const matched = sortedKelas.find((k) => isSameKelas(k, first));
+      if (matched) return matched;
+      if (first) return first;
     }
-    if (raw.toLowerCase() === "semua") {
-      return sortedKelas;
-    }
-    const parts = raw
-      .split(",")
-      .map((c) => c.trim())
-      .filter(Boolean);
-    const resolved = parts
-      .map((p) => sortedKelas.find((k) => isSameKelas(k, p)) || p)
-      .filter((v, i, arr) => arr.indexOf(v) === i);
-    return resolved.length > 0 ? resolved : sortedKelas;
+    return sortedKelas[0] || "";
   }, [currentUser.kelas_diampu, sortedKelas]);
 
-  const defaultKelas = availableWaliClasses[0] || sortedKelas[0] || "";
+  // Daftar kelas yang bisa dipilih di Ruang Wali Kelas (mendukung akses fleksibel + kelas binaan)
+  const selectableClasses = useMemo(() => {
+    if (sortedKelas.length > 0) return sortedKelas;
+    return preferredKelas ? [preferredKelas] : [];
+  }, [sortedKelas, preferredKelas]);
 
-  const [activeKelas, setActiveKelas] = useState(defaultKelas);
+  const [activeKelas, setActiveKelas] = useState(preferredKelas);
   const [activeTab, setActiveTab] = useState<
     "monitoring" | "presensi" | "catatan" | "p5ra" | "ekskul"
   >("monitoring");
@@ -170,15 +169,15 @@ export default function WaliDashboard({
     message: string;
   } | null>(null);
 
-  // Sinkronkan activeKelas saat madrasahId / currentUser / allKelas berubah
+  // Sinkronkan activeKelas saat madrasahId / currentUser / daftar kelas berubah
   useEffect(() => {
     setActiveKelas((prev) => {
-      if (prev && availableWaliClasses.some((k) => isSameKelas(k, prev))) {
-        return availableWaliClasses.find((k) => isSameKelas(k, prev)) || prev;
+      if (prev && selectableClasses.some((k) => isSameKelas(k, prev))) {
+        return selectableClasses.find((k) => isSameKelas(k, prev)) || prev;
       }
-      return availableWaliClasses[0] || sortedKelas[0] || "";
+      return preferredKelas || selectableClasses[0] || "";
     });
-  }, [madrasahId, currentUser.id, availableWaliClasses, sortedKelas]);
+  }, [madrasahId, currentUser.id, preferredKelas, selectableClasses]);
 
   // Sinkronkan selectedEkskul saat daftar ekskul berubah
   useEffect(() => {
@@ -425,7 +424,7 @@ export default function WaliDashboard({
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Top Banner Wali Kelas */}
+      {/* Top Banner Wali Kelas — Modern Clean Style + Class Selector */}
       <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
           <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
@@ -440,33 +439,37 @@ export default function WaliDashboard({
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">
                 Wali Kelas &bull; {config.jenjang}
               </span>
-              {availableWaliClasses.length > 1 ? (
+              <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-600">Pilih Kelas:</span>
                 <select
                   value={activeKelas}
                   onChange={(e) => setActiveKelas(e.target.value)}
-                  className="text-xs font-bold text-slate-800 bg-slate-100 border border-slate-300 rounded-full px-2.5 py-0.5 cursor-pointer focus:outline-none focus:border-emerald-600"
-                  title="Pilih Kelas Binaan"
+                  className="text-xs font-bold text-teal-900 bg-white border border-slate-200 rounded px-1.5 py-0.5 outline-none cursor-pointer shadow-2xs focus:border-emerald-600"
+                  title="Pilih Kelas yang Ingin Dikelola"
                 >
-                  {availableWaliClasses.map((k) => (
+                  {selectableClasses.map((k) => (
                     <option key={k} value={k}>
                       Kelas {k}
+                      {preferredKelas && isSameKelas(k, preferredKelas) && currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && currentUser.kelas_diampu !== "Semua"
+                        ? " (Binaan)"
+                        : ""}
                     </option>
                   ))}
                 </select>
-              ) : (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-                  Kelas {activeKelas || "-"}
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
+                <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                <span>
+                  {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
                 </span>
-              )}
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
-                📅 {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
               {currentUser.nama_user}
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              {config.nama_madrasah} &bull; Membina {dataWali.length} Peserta Didik
+              {config.nama_madrasah} &bull; Membina {dataWali.length} Peserta Didik (Kelas{" "}
+              {activeKelas || "-"})
             </p>
           </div>
         </div>
@@ -477,9 +480,11 @@ export default function WaliDashboard({
             <button
               type="button"
               onClick={onSwitchToGuru}
-              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 shadow-2xs transition"
+              title="Kembali ke Ruang Guru Mapel"
             >
-              <span>👨‍🏫 Ke Guru Mapel</span>
+              <GraduationCap className="w-4 h-4 text-emerald-700" />
+              <span>Buka Ruang Guru</span>
             </button>
           )}
 

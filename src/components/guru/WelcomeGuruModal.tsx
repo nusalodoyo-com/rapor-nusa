@@ -215,7 +215,7 @@ export default function WelcomeGuruModal({
               <span className="badge-retro bg-brand-500 text-white text-[10px]">Pilihan 1</span>
               <h5 className="text-xs font-black text-retro-black uppercase">Pilih Rombongan Belajar (Kelas)</h5>
               <p className="text-[11px] text-slate-600">
-                Gunakan dropdown pemilih rombel untuk memilih kelas yang dituju (misal: VII A s/d IX di MTs, atau 10A s/d 12 di MA).
+                Gunakan dropdown pemilih rombel untuk memilih kelas yang dituju (misal: VII A s/d IX di MTs, atau X-A s/d XII di MA).
               </p>
             </div>
 

@@ -6,24 +6,36 @@ import type {
 } from "@/types";
 
 // =====================================================================
-// SINGLE SOURCE OF TRUTH: NORMALISASI KELAS, TINGKAT, FASE, NILAI & KKTP
+// SINGLE SOURCE OF TRUTH: NORMALISASI KELAS, TINGKAT, FASE, KKM, NILAI & KKTP
 // Pure module — aman diimpor oleh Browser maupun Node.js (tanpa DOM/localStorage)
 // =====================================================================
 
 /**
- * Menormalisasi nama kelas/rombel untuk konsistensi tampilan & perbandingan.
- * Contoh: " vii-a " -> "VII-A", "10a" -> "10A".
+ * Standarisasi nama kelas MA angka (10A/11A/12A) ke Romawi (X-A/XI-A/XII-A)
+ * sekaligus trim & uppercase konsisten untuk MTs & MA.
  */
-export function normalizeKelas(kelas: string): string {
-  return (kelas || "").trim().replace(/\s+/g, " ").toUpperCase();
+export function normalizeKelasName(kelas: string): string {
+  let clean = (kelas || "").trim().replace(/\s+/g, " ").toUpperCase();
+  clean = clean.replace(/^10[.\-_\s]?([A-Z0-9]+)$/, "X-$1");
+  clean = clean.replace(/^11[.\-_\s]?([A-Z0-9]+)$/, "XI-$1");
+  clean = clean.replace(/^12[.\-_\s]?([A-Z0-9]+)$/, "XII-$1");
+  return clean;
 }
 
 /**
- * Kunci perbandingan longgar kelas (mengabaikan perbedaan spasi/strip/titik)
- * sehingga "VII-A" dan "VII A" tetap dikenali sebagai kelas yang sama.
+ * Alias utama normalisasi nama kelas/rombel.
+ * Contoh: " vii-a " -> "VII-A", "10a" -> "X-A".
+ */
+export function normalizeKelas(kelas: string): string {
+  return normalizeKelasName(kelas);
+}
+
+/**
+ * Kunci perbandingan longgar kelas (mengabaikan perbedaan spasi/strip/titik & 10A vs X-A)
+ * sehingga "VII-A" == "VII A" dan "10A" == "X-A".
  */
 export function normalizeKelasKey(kelas: string): string {
-  return normalizeKelas(kelas).replace(/[\s\-_.]+/g, "");
+  return normalizeKelasName(kelas).replace(/[\s\-_.]+/g, "");
 }
 
 export function isSameKelas(a?: string, b?: string): boolean {
@@ -36,7 +48,7 @@ export function isSameKelas(a?: string, b?: string): boolean {
  * Membedakan persis VII vs VIII vs IX, serta X vs XI vs XII (termasuk "VII-I" vs "VIII-I").
  */
 export function getTingkatFromKelas(kelas: string): number | null {
-  const clean = normalizeKelas(kelas);
+  const clean = normalizeKelasName(kelas);
   if (!clean) return null;
 
   // Urutan dari pola terpanjang agar VIII tidak tertukar VII, XII/XI tidak tertukar X
@@ -76,12 +88,55 @@ export function getFaseFromKelas(
 }
 
 /**
- * Memeriksa apakah kode mapel adalah program pengembangan bahasa (EDP / ADP)
- * yang menggunakan sub_skills (reading, speaking, listening, writing).
+ * Standar KKM resmi KMA 1503 / 2025 Rapor Nusa:
+ * - KKM = 75 untuk Matematika, IPA (termasuk Biologi/Fisika/Kimia), Bahasa Indonesia, Bahasa Inggris
+ * - KKM = 80 untuk seluruh mata pelajaran lainnya
  */
-export function isLanguageDevMapel(kodeMapel?: string): boolean {
+export function getStandardKKM(kodeMapel: string, namaMapel: string = ""): number {
   const code = (kodeMapel || "").trim().toUpperCase();
-  return code === "EDP" || code === "ADP";
+  const name = (namaMapel || "").trim().toUpperCase();
+
+  const isMtk = code === "MTK" || code === "MAT" || name.includes("MATEMATIKA");
+  const isIpa =
+    code === "IPA" ||
+    code === "BIO" ||
+    code === "FIS" ||
+    code === "KIM" ||
+    name.includes("ILMU PENGETAHUAN ALAM") ||
+    name.includes("BIOLOGI") ||
+    name.includes("FISIKA") ||
+    name.includes("KIMIA");
+  const isBIndo =
+    code === "BIN" ||
+    code === "BINDO" ||
+    code === "BIND" ||
+    name.includes("BAHASA INDONESIA");
+  const isBIng =
+    code === "BIG" ||
+    code === "BING" ||
+    code === "BINGG" ||
+    name.includes("BAHASA INGGRIS");
+
+  if (isMtk || isIpa || isBIndo || isBIng) {
+    return 75;
+  }
+  return 80;
+}
+
+/**
+ * Memeriksa apakah mapel adalah program pengembangan bahasa (EDP / ADP)
+ * yang menggunakan sub_skills (reading, speaking, listening, writing)
+ * dan dikecualikan dari rata-rata/peringkat Leger utama.
+ */
+export function isLanguageDevMapel(kodeMapel?: string, namaMapel?: string): boolean {
+  const code = (kodeMapel || "").trim().toUpperCase();
+  const name = (namaMapel || "").trim().toUpperCase();
+  return (
+    code === "EDP" ||
+    code === "ADP" ||
+    name.includes("ENGLISH DEVELOPMENT") ||
+    name.includes("ARABIC DEVELOPMENT")
+  );
 }
 
 export function clampScore(val: number): number {
@@ -110,6 +165,7 @@ export interface NilaiCalculationInput {
   nilai_uts?: number | null;
   nilai_uas?: number | null;
   nilai_akhir?: number | null;
+  nilai_akhir_murni?: number | null;
   is_manual_na?: boolean;
   materi_1?: string;
   materi_2?: string;
@@ -119,18 +175,26 @@ export interface NilaiCalculationInput {
 }
 
 export interface NilaiCalculationOptions {
-  /** Ambang tuntas KKM/KKTP untuk menentukan predikat C/D (opsional, default 70 sesuai skala standar Rapor Nusa) */
+  /** Ambang tuntas KKM/KKTP untuk nilai olahan & predikat (default 75) */
   kkm?: number;
   /** Jika true, nilai numerik eksplisit 0 dianggap terisi (membedakan null/undefined vs 0). */
   allowZeroAsFilled?: boolean;
+  /** Jika true, `nilaiAkhir` mengembalikan nilai olahan (>= KKM untuk siswa bernilai), default false (murni). */
+  useOlahan?: boolean;
 }
 
 export interface NilaiCalculationResult {
   avgFormatif: number;
   avgFormatifRounded: number;
   filledFormatifCount: number;
+  rataHarianMurni: number;
+  rataHarianOlahan: number;
   sts: number;
+  stsOlahan: number;
   sas: number;
+  sasOlahan: number;
+  nilaiAkhirMurni: number;
+  nilaiAkhirOlahan: number;
   nilaiAkhir: number;
   predikat?: "A" | "B" | "C" | "D";
   hasScore: boolean;
@@ -139,7 +203,7 @@ export interface NilaiCalculationResult {
 
 /**
  * Menghitung predikat (A/B/C/D) dari Nilai Akhir.
- * Rentang standar: A (>=90), B (>=80), C (>= minC, default 70 atau kkm jika diset secara eksplisit), D (< minC).
+ * Rentang standar: A (>=90), B (>=80), C (>= minC, default 70 atau kkm jika < 80), D (< minC).
  */
 export function calculatePredikat(
   na: number,
@@ -154,12 +218,13 @@ export function calculatePredikat(
 }
 
 /**
- * Single Source of Truth perhitungan Nilai Akhir (NA), Rata-Rata Formatif, & Predikat.
+ * Single Source of Truth perhitungan Nilai Akhir (Murni & Olahan), Rata-Rata Formatif, & Predikat.
  * - Menggunakan `??` untuk bobot sehingga bobot 0% (mis. STS=0%, Formatif=60%, SAS=40%) sah.
  * - Rata-rata formatif HANYA membagi slot H1..H4 yang benar-benar terisi nilai
  *   (TIDAK terpengaruh oleh string `materi_1..4` yang terisi tanpa skor).
  * - Mempertahankan `nilai_akhir` manual Mode Ringkas (`is_manual_na === true` atau
  *   semua komponen H1..H4/STS/SAS kosong/0 sementara `nilai_akhir > 0`).
+ * - Mendukung dual-grading (murni vs olahan >= KKM).
  */
 export function calculateNilaiMapel(
   item: NilaiCalculationInput,
@@ -167,6 +232,8 @@ export function calculateNilaiMapel(
   options?: NilaiCalculationOptions
 ): NilaiCalculationResult {
   const allowZero = Boolean(options?.allowZeroAsFilled);
+  const effectiveKkm = isFiniteNumber(options?.kkm) && options.kkm > 0 ? clampScore(options.kkm) : 75;
+  const useOlahan = Boolean(options?.useOlahan);
 
   const wFormatif = (bobot?.bobot_formatif ?? 50) / 100;
   const wSts = (bobot?.bobot_sts ?? 25) / 100;
@@ -190,6 +257,8 @@ export function calculateNilaiMapel(
 
   const avgFormatif = filledFormatifCount > 0 ? totFormatif / filledFormatifCount : 0;
   const avgFormatifRounded = filledFormatifCount > 0 ? Math.round(avgFormatif) : 0;
+  const rataHarianMurni = avgFormatifRounded;
+  const rataHarianOlahan = rataHarianMurni > 0 ? Math.max(effectiveKkm, rataHarianMurni) : 0;
 
   const parsedSts = parseOptionalScore(item.nilai_uts);
   const parsedSas = parseOptionalScore(item.nilai_uas);
@@ -197,6 +266,8 @@ export function calculateNilaiMapel(
   const hasSas = parsedSas !== null && (allowZero || parsedSas > 0);
   const sts = parsedSts ?? 0;
   const sas = parsedSas ?? 0;
+  const stsOlahan = sts > 0 ? Math.max(effectiveKkm, Math.round(sts)) : 0;
+  const sasOlahan = sas > 0 ? Math.max(effectiveKkm, Math.round(sas)) : 0;
 
   const hasComponentScore = filledFormatifCount > 0 || hasSts || hasSas;
   const parsedManualNa = parseOptionalScore(item.nilai_akhir);
@@ -205,14 +276,21 @@ export function calculateNilaiMapel(
   // Mode Ringkas: pertahankan nilai_akhir manual jika ditandai eksplisit atau tidak ada komponen detail
   if (item.is_manual_na === true && !hasComponentScore) {
     const hasScore = allowZero ? parsedManualNa !== null : manualNa > 0;
+    const naVal = hasScore ? manualNa : 0;
     return {
       avgFormatif: 0,
       avgFormatifRounded: 0,
       filledFormatifCount: 0,
+      rataHarianMurni: 0,
+      rataHarianOlahan: 0,
       sts: 0,
+      stsOlahan: 0,
       sas: 0,
-      nilaiAkhir: hasScore ? manualNa : 0,
-      predikat: hasScore ? calculatePredikat(manualNa, options?.kkm) : undefined,
+      sasOlahan: 0,
+      nilaiAkhirMurni: naVal,
+      nilaiAkhirOlahan: naVal,
+      nilaiAkhir: naVal,
+      predikat: hasScore ? calculatePredikat(naVal, options?.kkm) : undefined,
       hasScore,
       isManualNa: true,
     };
@@ -223,8 +301,14 @@ export function calculateNilaiMapel(
       avgFormatif: 0,
       avgFormatifRounded: 0,
       filledFormatifCount: 0,
+      rataHarianMurni: 0,
+      rataHarianOlahan: 0,
       sts: 0,
+      stsOlahan: 0,
       sas: 0,
+      sasOlahan: 0,
+      nilaiAkhirMurni: manualNa,
+      nilaiAkhirOlahan: manualNa,
       nilaiAkhir: manualNa,
       predikat: calculatePredikat(manualNa, options?.kkm),
       hasScore: true,
@@ -233,14 +317,22 @@ export function calculateNilaiMapel(
   }
 
   if (hasComponentScore) {
-    const rawNa = avgFormatif * wFormatif + sts * wSts + sas * wSas;
-    const nilaiAkhir = Math.round(clampScore(rawNa));
+    const rawNaMurni = avgFormatif * wFormatif + sts * wSts + sas * wSas;
+    const nilaiAkhirMurni = Math.round(clampScore(rawNaMurni));
+    const nilaiAkhirOlahan = nilaiAkhirMurni > 0 ? Math.max(effectiveKkm, nilaiAkhirMurni) : nilaiAkhirMurni;
+    const nilaiAkhir = useOlahan ? nilaiAkhirOlahan : nilaiAkhirMurni;
     return {
       avgFormatif,
       avgFormatifRounded,
       filledFormatifCount,
+      rataHarianMurni,
+      rataHarianOlahan,
       sts,
+      stsOlahan,
       sas,
+      sasOlahan,
+      nilaiAkhirMurni,
+      nilaiAkhirOlahan,
       nilaiAkhir,
       predikat: calculatePredikat(nilaiAkhir, options?.kkm),
       hasScore: true,
@@ -253,8 +345,14 @@ export function calculateNilaiMapel(
     avgFormatif: 0,
     avgFormatifRounded: 0,
     filledFormatifCount: 0,
+    rataHarianMurni: 0,
+    rataHarianOlahan: 0,
     sts: 0,
+    stsOlahan: 0,
     sas: 0,
+    sasOlahan: 0,
+    nilaiAkhirMurni: 0,
+    nilaiAkhirOlahan: 0,
     nilaiAkhir: 0,
     predikat: undefined,
     hasScore: false,
@@ -338,7 +436,6 @@ export function evaluateKKTPScore(
 
     let matched = intervals.find((it) => numScore >= it.min && numScore <= it.max);
     if (!matched) {
-      // Fallback bila ada celah rentang kustom guru: pilih interval dengan min <= numScore tertinggi, atau paling awal
       const lower = intervals.filter((it) => numScore >= it.min);
       matched = lower.length > 0 ? lower[lower.length - 1] : intervals[0];
     }
@@ -359,7 +456,6 @@ export function evaluateKKTPScore(
     const minLevel = config.rubrik_level_min || "Cakap";
     const minLevelIdx = Math.max(0, RUBRIK_LEVELS.indexOf(minLevel));
 
-    // Pemetaan ambang skor tiap level rubrik berdasarkan minTuntas & minLevel
     const pengayaanCut = Math.min(100, Math.max(88, minTuntas + 12));
     const cakapCut = minLevel === "Cakap" ? minTuntas : Math.min(pengayaanCut - 1, Math.max(70, minTuntas));
     const layakCut = minLevel === "Layak" ? minTuntas : Math.max(45, cakapCut - 15);

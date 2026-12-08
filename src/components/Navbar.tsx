@@ -9,6 +9,9 @@ import {
   Printer,
   Search,
   Calendar,
+  Menu,
+  GraduationCap,
+  Users,
 } from "lucide-react";
 
 interface Props {
@@ -27,6 +30,7 @@ interface Props {
   dualRoleMode?: "guru" | "wali";
   onToggleDualRole?: (mode: "guru" | "wali") => void;
   kelasDiampu?: string;
+  onToggleMobileMenu?: () => void;
 }
 
 export default function Navbar({
@@ -45,6 +49,7 @@ export default function Navbar({
   dualRoleMode,
   onToggleDualRole,
   kelasDiampu,
+  onToggleMobileMenu,
 }: Props) {
   const isMts = currentConfig.id === "mts";
   const logoSrc = isMts ? "/logo-mts.png" : "/logo-ma.png";
@@ -65,7 +70,19 @@ export default function Navbar({
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print shadow-xs">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2">
         {/* Brand & Madrasah Badge */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+        <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+          {/* Hamburger Menu Toggle on Mobile */}
+          {currentUser && onToggleMobileMenu && (
+            <button
+              type="button"
+              onClick={onToggleMobileMenu}
+              className="md:hidden p-1.5 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 shadow-2xs shrink-0"
+              title="Buka Menu Navigasi"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-50 p-1 border border-slate-200 shadow-xs flex items-center justify-center overflow-hidden shrink-0">
             <img src={logoSrc} alt={isMts ? "Logo MTs" : "Logo MA"} className="w-full h-full object-contain" />
           </div>
@@ -84,32 +101,62 @@ export default function Navbar({
           </div>
         </div>
 
-        {/* Center: Segmented Switcher Ruang Guru vs Ruang Wali Kelas (Tampil jika Peran Ganda) */}
+        {/* Center: Segmented Switcher Ruang Guru vs Ruang Wali Kelas */}
         {currentUser && onToggleDualRole && (
-          <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">
-            <button
-              type="button"
-              onClick={() => onToggleDualRole("guru")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                dualRoleMode === "guru"
-                  ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <span>👨‍🏫 Ruang Guru (Nilai Mapel)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleDualRole("wali")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                dualRoleMode === "wali"
-                  ? "bg-white text-teal-800 shadow-sm border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <span>📋 Ruang Wali ({kelasDiampu || "Binaan"})</span>
-            </button>
-          </div>
+          <>
+            <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">
+              <button
+                type="button"
+                onClick={() => onToggleDualRole("guru")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                  dualRoleMode === "guru"
+                    ? "bg-white text-emerald-800 shadow-xs border border-slate-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <GraduationCap className="w-4 h-4 text-emerald-700" />
+                <span>Nilai Mapel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleDualRole("wali")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                  dualRoleMode === "wali"
+                    ? "bg-white text-teal-800 shadow-xs border border-slate-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Users className="w-4 h-4 text-teal-700" />
+                <span>Kelas Binaan {kelasDiampu ? `(${kelasDiampu})` : ""}</span>
+              </button>
+            </div>
+
+            {/* Mobile Switcher */}
+            <div className="flex md:hidden items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => onToggleDualRole(dualRoleMode === "guru" ? "wali" : "guru")}
+                className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1.5 transition ${
+                  dualRoleMode === "wali"
+                    ? "bg-teal-700 text-white shadow-2xs"
+                    : "bg-emerald-700 text-white shadow-2xs"
+                }`}
+                title="Ganti antara Nilai Mapel dan Kelas Binaan"
+              >
+                {dualRoleMode === "guru" ? (
+                  <>
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>Nilai Mapel</span>
+                  </>
+                ) : (
+                  <>
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Kelas Binaan</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
         )}
 
         {/* Right side controls */}
