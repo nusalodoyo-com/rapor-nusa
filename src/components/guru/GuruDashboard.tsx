@@ -24,7 +24,8 @@ import {
   simpanNilaiEkskulBatch,
   sortRombelList,
   getAllSiswa,
-  getTeacherAssignments,
+  getGuruAssignmentsByGuru,
+  saveGuruSelfAssignments,
   getKKTPConfig,
   saveKKTPConfig,
   getDefaultKKTPConfig,
@@ -33,6 +34,7 @@ import {
   isUploadLocked,
   setUploadLocked,
   getGuruKelasMapelProgress,
+  getGuruAssignedPairsProgress,
 } from "@/lib/storage";
 import {
   isSameKelas,
@@ -89,6 +91,7 @@ import {
   Printer,
   ClipboardList,
   FileText,
+  Layers,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import HelpTooltip from "@/components/ui/HelpTooltip";
@@ -130,6 +133,7 @@ interface Props {
   onUserUpdated?: (updatedUser: User) => void;
   onOpenProfile?: () => void;
   onOpenWelcome?: () => void;
+  isWelcomeOpen?: boolean;
   onLogout: () => void;
   isMobileSidebarOpen?: boolean;
   onCloseMobileSidebar?: () => void;
@@ -196,6 +200,7 @@ export default function GuruDashboard({
   onUserUpdated,
   onOpenProfile,
   onOpenWelcome,
+  isWelcomeOpen: propIsWelcomeOpen,
   onLogout,
   isMobileSidebarOpen,
   onCloseMobileSidebar,
@@ -204,6 +209,7 @@ export default function GuruDashboard({
   const [isWelcomeOpen, setIsWelcomeOpen] = useState(false);
   const [isKKTPModalOpen, setIsKKTPModalOpen] = useState(false);
   const [kktpConfig, setKktpConfig] = useState<KKTPConfig | null>(null);
+  const effectiveWelcomeOpen = Boolean(propIsWelcomeOpen || isWelcomeOpen);
 
   const tahun = propTahun || "2026/2027";
   const semester = propSemester || "1";
@@ -233,16 +239,48 @@ export default function GuruDashboard({
     return def.map((e) => e.nama_ekskul);
   }, [allEkskul, madrasahId]);
 
-  // Plotting penugasan mengajar resmi dari Admin (TeacherAssignment)
+  // Counter pembaruan penugasan mengajar guru (Admin plotting atau self-config guru)
+  const [assignmentsVersion, setAssignmentsVersion] = useState(0);
+
+  // Penugasan mengajar resmi / pilihan guru (TeacherAssignment)
   const myAssignments = useMemo(() => {
     if (currentUser.role === "admin" || currentUser.is_super_admin) return [];
-    const all = getTeacherAssignments(madrasahId);
-    return all.filter((a) => a.guru_id === currentUser.id);
-  }, [madrasahId, currentUser.id, currentUser.role, currentUser.is_super_admin]);
+    return getGuruAssignmentsByGuru(madrasahId, currentUser.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, currentUser.id, currentUser.role, currentUser.is_super_admin, assignmentsVersion]);
 
   const hasOfficialAssignments = myAssignments.length > 0;
 
-  // Kelas yang tersedia untuk penilaian mapel (terfilter bila guru sudah diplot Admin)
+  // Pasangan eksak (kelas, kodeMapel, namaMapel) yang ditugaskan kepada guru
+  const exactAssignedPairs = useMemo(() => {
+    if (!hasOfficialAssignments) return [];
+    const seen = new Set<string>();
+    const pairs: Array<{ kelas: string; kodeMapel: string; namaMapel: string }> = [];
+    for (const a of myAssignments) {
+      const matchedKelas = sortedKelas.find((k) => isSameKelas(k, a.kelas)) || a.kelas;
+      const matchedMapel = mapelList.find(
+        (m) => m.kode.toLowerCase() === a.kode_mapel.toLowerCase()
+      );
+      const kodeMapel = matchedMapel?.kode || a.kode_mapel;
+      const namaMapel = matchedMapel?.nama || a.nama_mapel || kodeMapel;
+      const key = `${normalizeKelasKey(matchedKelas)}::${kodeMapel.toLowerCase()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pairs.push({ kelas: matchedKelas, kodeMapel, namaMapel });
+      }
+    }
+    return pairs;
+  }, [hasOfficialAssignments, myAssignments, sortedKelas, mapelList]);
+
+  // Daftar seluruh Mapel yang diampu guru (lintas seluruh kelas tugasnya)
+  const assignedMapels = useMemo(() => {
+    if (!hasOfficialAssignments) return mapelList;
+    const assignedCodes = new Set(exactAssignedPairs.map((p) => p.kodeMapel.toLowerCase()));
+    const filtered = mapelList.filter((m) => assignedCodes.has(m.kode.toLowerCase()));
+    return filtered.length > 0 ? filtered : mapelList;
+  }, [hasOfficialAssignments, exactAssignedPairs, mapelList]);
+
+  // Kelas yang tersedia untuk penilaian mapel (terfilter bila guru sudah memiliki tugas mengajar)
   const availableMapelKelas = useMemo(() => {
     if (!hasOfficialAssignments) return sortedKelas;
     const assigned = sortedKelas.filter((k) =>
@@ -266,7 +304,19 @@ export default function GuruDashboard({
   // Counter untuk memicu perhitungan ulang indikator progres secara real-time tanpa reload
   const [progressVersion, setProgressVersion] = useState(0);
 
-  // Mapel yang tersedia pada kelas terpilih (terfilter bila guru sudah diplot Admin)
+  // Kelas yang ditugaskan khusus untuk Mapel terpilih saat ini
+  const assignedKelasForSelectedMapel = useMemo(() => {
+    if (!hasOfficialAssignments || !selectedKodeMapel) return availableMapelKelas;
+    const targetCode = selectedKodeMapel.toLowerCase();
+    const matched = sortedKelas.filter((k) =>
+      exactAssignedPairs.some(
+        (p) => p.kodeMapel.toLowerCase() === targetCode && isSameKelas(p.kelas, k)
+      )
+    );
+    return matched.length > 0 ? matched : availableMapelKelas;
+  }, [hasOfficialAssignments, selectedKodeMapel, sortedKelas, exactAssignedPairs, availableMapelKelas]);
+
+  // Mapel yang tersedia pada kelas terpilih (terfilter bila guru sudah memiliki tugas mengajar)
   const availableMapel = useMemo(() => {
     if (!hasOfficialAssignments || !selectedKelas) return mapelList;
     const assignedCodes = new Set(
@@ -275,12 +325,12 @@ export default function GuruDashboard({
         .map((a) => a.kode_mapel.toLowerCase())
     );
     const filtered = mapelList.filter((m) => assignedCodes.has(m.kode.toLowerCase()));
-    return filtered.length > 0 ? filtered : mapelList;
-  }, [hasOfficialAssignments, selectedKelas, myAssignments, mapelList]);
+    return filtered.length > 0 ? filtered : assignedMapels;
+  }, [hasOfficialAssignments, selectedKelas, myAssignments, mapelList, assignedMapels]);
 
-  // Sesi Penguncian Mapel & Kelas saat Pertama Kali Masuk
-  const [isSessionLocked, setIsSessionLocked] = useState<boolean>(false);
+  // Modal Konfigurasi Tugas Mengajar (Multi-Select Kelas & Mapel)
   const [isSessionModalOpen, setIsSessionModalOpen] = useState<boolean>(false);
+  const [hasDismissedConfigModal, setHasDismissedConfigModal] = useState<boolean>(false);
   const [isUploadLockedState, setIsUploadLockedState] = useState<boolean>(false);
 
   // Stepper 5 Langkah:
@@ -291,6 +341,11 @@ export default function GuruDashboard({
   // 5: Finalisasi / Kirim & Cetak Rapor
   const [activeStep, setActiveStep] = useState<number>(3);
   const kelasSelectRef = useRef<HTMLSelectElement>(null);
+
+  // Reset status dismiss saat user atau madrasah berganti
+  useEffect(() => {
+    setHasDismissedConfigModal(false);
+  }, [currentUser.id, madrasahId]);
 
   // Buka Welcome Screen otomatis saat guru login pertama kali (HANYA bila parent tidak menyediakan onOpenWelcome)
   useEffect(() => {
@@ -311,41 +366,91 @@ export default function GuruDashboard({
     );
   }, [isTableDirty, isCapaianDirty]);
 
-  // Inisialisasi Sesi Terkunci dari localStorage
+  // Urutan Alur Exact: Guru login -> baca WelcomeGuruModal -> setelah !effectiveWelcomeOpen,
+  // jika guru (non-admin) belum memiliki penugasan tersimpan, otomatis buka modal Konfigurasi Tugas Mengajar.
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const lockKey = `rapor_nusa_locked_session_${currentUser.id}_${madrasahId}`;
-      const savedLock = localStorage.getItem(lockKey);
-      if (savedLock) {
-        try {
-          const parsed = JSON.parse(savedLock);
-          if (parsed.kodeMapel && parsed.kelas) {
-            const matchedKelas = availableMapelKelas.find((k) =>
-              isSameKelas(k, parsed.kelas)
-            );
-            if (matchedKelas) {
-              setSelectedKodeMapel(parsed.kodeMapel);
-              setSelectedKelas(matchedKelas);
-              setIsSessionLocked(true);
-              return;
-            }
-          }
-        } catch {}
-      }
+    if (currentUser.role === "admin" || currentUser.is_super_admin) return;
+    if (effectiveWelcomeOpen) return;
+    if (myAssignments.length === 0 && !hasDismissedConfigModal) {
       setIsSessionModalOpen(true);
     }
-  }, [currentUser.id, madrasahId, availableMapelKelas]);
+  }, [
+    currentUser.role,
+    currentUser.is_super_admin,
+    effectiveWelcomeOpen,
+    myAssignments.length,
+    hasDismissedConfigModal,
+  ]);
 
-  const handleLockSession = (km: string, kl: string) => {
-    if (!confirmIfDirty()) return;
-    setSelectedKodeMapel(km);
-    setSelectedKelas(kl);
-    setIsSessionLocked(true);
+  const handleSaveAssignments = (
+    pairs: Array<{ kode_mapel: string; nama_mapel: string; kelas: string }>
+  ) => {
+    if (pairs.length === 0) return;
+
+    const saved = saveGuruSelfAssignments(
+      madrasahId,
+      currentUser.id,
+      currentUser.nama_user,
+      pairs
+    );
+    setAssignmentsVersion((v) => v + 1);
+    setProgressVersion((v) => v + 1);
     setIsSessionModalOpen(false);
-    if (typeof window !== "undefined") {
-      const lockKey = `rapor_nusa_locked_session_${currentUser.id}_${madrasahId}`;
-      localStorage.setItem(lockKey, JSON.stringify({ kodeMapel: km, kelas: kl }));
+    setHasDismissedConfigModal(true);
+
+    // Pastikan selectedKelas & selectedKodeMapel menunjuk ke pasangan valid yang baru disimpan
+    const currentStillValid = pairs.some(
+      (p) =>
+        p.kode_mapel.toLowerCase() === selectedKodeMapel.toLowerCase() &&
+        isSameKelas(p.kelas, selectedKelas)
+    );
+    if (!currentStillValid) {
+      const first = pairs[0];
+      const matchedKelas = sortedKelas.find((k) => isSameKelas(k, first.kelas)) || first.kelas;
+      const matchedMapel = mapelList.find(
+        (m) => m.kode.toLowerCase() === first.kode_mapel.toLowerCase()
+      );
+      setSelectedKelas(matchedKelas);
+      setSelectedKodeMapel(matchedMapel?.kode || first.kode_mapel);
     }
+
+    setNotification({
+      type: "success",
+      message: `Berhasil menyimpan ${saved.count} tugas mengajar (Kelas & Mapel). Anda bebas berpindah antar kelas & mapel kapan saja.`,
+    });
+  };
+
+  // Pindah Mapel di Langkah 1 sambil otomatis memilih kelas yang diampu untuk mapel tersebut bila perlu
+  const handleSelectMapelAndEnsureKelas = (kodeMapel: string) => {
+    if (!confirmIfDirty()) return;
+    setSelectedKodeMapel(kodeMapel);
+    if (hasOfficialAssignments) {
+      const isCurrentKelasAssigned = exactAssignedPairs.some(
+        (p) =>
+          p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase() &&
+          isSameKelas(p.kelas, selectedKelas)
+      );
+      if (!isCurrentKelasAssigned) {
+        const firstForMapel = exactAssignedPairs.find(
+          (p) => p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase()
+        );
+        if (firstForMapel) {
+          setSelectedKelas(firstForMapel.kelas);
+        }
+      }
+    }
+  };
+
+  const handleSelectExactPair = (kelas: string, kodeMapel: string) => {
+    if (
+      isSameKelas(kelas, selectedKelas) &&
+      kodeMapel.toLowerCase() === selectedKodeMapel.toLowerCase()
+    ) {
+      return;
+    }
+    if (!confirmIfDirty()) return;
+    setSelectedKelas(kelas);
+    setSelectedKodeMapel(kodeMapel);
   };
 
   // Cek Status Kunci Upload (Upload Lock — terisolasi per tahun & semester)
@@ -548,9 +653,12 @@ export default function GuruDashboard({
   }, [madrasahId, selectedKelas, selectedNamaEkskul, tahun, semester]);
 
   // =====================================================================
-  // INDIKATOR PROGRES REAL-TIME SEMUA KOMBINASI KELAS & MAPEL GURU
+  // INDIKATOR PROGRES REAL-TIME PASANGAN EKSAK KELAS & MAPEL GURU
   // =====================================================================
   const allProgressRaw = useMemo<KelasMapelProgressItem[]>(() => {
+    if (hasOfficialAssignments && exactAssignedPairs.length > 0) {
+      return getGuruAssignedPairsProgress(madrasahId, tahun, semester, exactAssignedPairs);
+    }
     if (availableMapelKelas.length === 0 || mapelList.length === 0) return [];
     const uniqueMapels = mapelList.map((m) => ({ kode: m.kode, nama: m.nama }));
     return getGuruKelasMapelProgress(
@@ -562,7 +670,18 @@ export default function GuruDashboard({
     );
     // progressVersion, dataNilai, statusKirim memastikan re-compute instan pasca simpan/kirim
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [madrasahId, tahun, semester, availableMapelKelas, mapelList, dataNilai, statusKirim, progressVersion]);
+  }, [
+    hasOfficialAssignments,
+    exactAssignedPairs,
+    madrasahId,
+    tahun,
+    semester,
+    availableMapelKelas,
+    mapelList,
+    dataNilai,
+    statusKirim,
+    progressVersion,
+  ]);
 
   const progressByCell = useMemo(() => {
     const map = new Map<string, KelasMapelProgressItem>();
@@ -572,25 +691,18 @@ export default function GuruDashboard({
     return map;
   }, [allProgressRaw]);
 
-  // Daftar kombinasi yang menjadi cakupan ringkasan progres keseluruhan guru:
-  // Jika punya plotting resmi Admin -> semua pasangan (kelas, mapel) tugas resmi.
-  // Jika belum diplot / Admin -> semua kelas untuk mapel aktif saat ini agar angka ringkas & bermakna.
+  // Cakupan ringkasan progres keseluruhan guru:
+  // Jika punya tugas mengajar -> HANYA pasangan eksak (kelas, mapel) tugas guru (bukan Cartesian product).
+  // Jika belum ada penugasan / Admin -> semua kelas untuk mapel aktif saat ini.
   const overallScopeProgress = useMemo<KelasMapelProgressItem[]>(() => {
     if (hasOfficialAssignments) {
-      const assignedKeys = new Set(
-        myAssignments.map(
-          (a) => `${normalizeKelasKey(a.kelas)}::${a.kode_mapel.toLowerCase()}`
-        )
-      );
-      return allProgressRaw.filter((p) =>
-        assignedKeys.has(`${normalizeKelasKey(p.kelas)}::${p.kodeMapel.toLowerCase()}`)
-      );
+      return allProgressRaw;
     }
     if (!selectedKodeMapel) return allProgressRaw;
     return allProgressRaw.filter(
       (p) => p.kodeMapel.toLowerCase() === selectedKodeMapel.toLowerCase()
     );
-  }, [hasOfficialAssignments, myAssignments, allProgressRaw, selectedKodeMapel]);
+  }, [hasOfficialAssignments, allProgressRaw, selectedKodeMapel]);
 
   const overallSummary = useMemo(() => {
     const total = overallScopeProgress.length;
@@ -1233,10 +1345,11 @@ export default function GuruDashboard({
   }, [capaianDraft, capaianSearchQuery]);
 
   const filteredKelasCards = useMemo(() => {
+    const baseList = assignedKelasForSelectedMapel;
     const q = kelasSearchQuery.trim().toLowerCase();
-    if (!q) return availableMapelKelas;
-    return availableMapelKelas.filter((k) => k.toLowerCase().includes(q));
-  }, [availableMapelKelas, kelasSearchQuery]);
+    if (!q) return baseList;
+    return baseList.filter((k) => k.toLowerCase().includes(q));
+  }, [assignedKelasForSelectedMapel, kelasSearchQuery]);
 
   // Helper format label opsi dropdown dengan indikator status progres
   const formatKelasOptionLabel = (k: string): string => {
@@ -1345,8 +1458,24 @@ export default function GuruDashboard({
         ],
       },
       {
-        title: "Ekstrakurikuler",
+        title: "Tugas Mengajar & Ekskul",
         items: [
+          ...(currentUser.role !== "admin" && !currentUser.is_super_admin
+            ? [
+                {
+                  id: "atur_tugas_mengajar",
+                  label: "Atur Tugas Mengajar",
+                  icon: Layers,
+                  badge: hasOfficialAssignments
+                    ? `${exactAssignedPairs.length} Tugas`
+                    : "Belum Diatur",
+                  badgeColor: hasOfficialAssignments
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-amber-100 text-amber-800",
+                  onClick: () => setIsSessionModalOpen(true),
+                },
+              ]
+            : []),
           {
             id: "ekskul",
             label: "Nilai Ekstrakurikuler",
@@ -1433,6 +1562,10 @@ export default function GuruDashboard({
       selectedNamaEkskul,
       isEffectiveLocked,
       activeKkm,
+      hasOfficialAssignments,
+      exactAssignedPairs.length,
+      currentUser.role,
+      currentUser.is_super_admin,
       confirmIfDirty,
       handleSetStep,
       handleOpenKKTPModal,
@@ -1503,19 +1636,25 @@ export default function GuruDashboard({
                   Pendidik &bull; {config.jenjang}
                 </span>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-700 text-white shadow-2xs">
-                  <Lock className="w-3.5 h-3.5" />
+                  <BookOpen className="w-3.5 h-3.5" />
                   <span>
-                    Sesi: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})
+                    Aktif: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSessionModalOpen(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
-                  title="Ganti Mapel atau Kelas untuk mengunci sesi lain"
-                >
-                  Ganti Sesi
-                </button>
+                {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSessionModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100 transition cursor-pointer"
+                    title="Tambah atau ubah daftar kelas dan mata pelajaran yang Anda ampu"
+                  >
+                    <Layers className="w-3 h-3 text-teal-700" />
+                    <span>
+                      Atur / Ubah Tugas Mengajar
+                      {hasOfficialAssignments ? ` (${exactAssignedPairs.length})` : ""}
+                    </span>
+                  </button>
+                )}
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
                 {currentUser.nama_user}
@@ -1524,7 +1663,7 @@ export default function GuruDashboard({
                 {config.nama_madrasah} &bull;{" "}
                 {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`} &bull;{" "}
                 {hasOfficialAssignments
-                  ? `Tugas Resmi (${availableMapelKelas.length} Rombel)`
+                  ? `${exactAssignedPairs.length} Tugas Mengajar (${assignedMapels.length} Mapel, ${availableMapelKelas.length} Rombel)`
                   : `Akses ${availableMapelKelas.length} Rombel`}
               </p>
             </div>
@@ -2177,44 +2316,89 @@ export default function GuruDashboard({
                         status pengisian dan langsung memulai penilaian.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSetStep(2)}
-                      className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <span>Lanjut ke Atur Bobot</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+                        <button
+                          type="button"
+                          onClick={() => setIsSessionModalOpen(true)}
+                          className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-teal-200 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                        >
+                          <Layers className="w-4 h-4 text-teal-700" />
+                          <span>Atur / Ubah Tugas Mengajar</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSetStep(2)}
+                        className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <span>Lanjut ke Atur Bobot</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Bagian 1A: Kartu Mata Pelajaran pada Kelas Terpilih */}
+                  {/* Bagian 1A: Kartu Mata Pelajaran yang Diampu Guru */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                        A. Mata Pelajaran (Status pada Kelas {selectedKelas})
+                        {hasOfficialAssignments
+                          ? "A. Mata Pelajaran Tugas Anda (Klik untuk Melihat Kelasnya)"
+                          : `A. Mata Pelajaran (Status pada Kelas ${selectedKelas})`}
                       </h4>
                       <span className="text-[11px] text-slate-500">
-                        {availableMapel.length} mata pelajaran tersedia
+                        {assignedMapels.length} mata pelajaran{" "}
+                        {hasOfficialAssignments ? "diampu" : "tersedia"}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {availableMapel.map((m) => {
-                        const isSelected = m.kode === selectedKodeMapel;
-                        const prog = selectedKelas
+                      {assignedMapels.map((m) => {
+                        const isSelected = m.kode.toLowerCase() === selectedKodeMapel.toLowerCase();
+                        const mapelPairs = hasOfficialAssignments
+                          ? exactAssignedPairs.filter(
+                              (p) => p.kodeMapel.toLowerCase() === m.kode.toLowerCase()
+                            )
+                          : [];
+                        const mapelProgs = hasOfficialAssignments
+                          ? mapelPairs
+                              .map((p) =>
+                                progressByCell.get(
+                                  `${normalizeKelasKey(p.kelas)}::${m.kode.toLowerCase()}`
+                                )
+                              )
+                              .filter((x): x is KelasMapelProgressItem => Boolean(x))
+                          : [];
+
+                        const singleProg = selectedKelas
                           ? progressByCell.get(
                               `${normalizeKelasKey(selectedKelas)}::${m.kode.toLowerCase()}`
                             )
                           : undefined;
-                        const pct = prog?.percent ?? 0;
+
+                        const totalMapelClasses = mapelProgs.length;
+                        const doneMapelClasses = mapelProgs.filter(
+                          (p) => p.isSent || p.status === "lengkap"
+                        ).length;
+                        const partialMapelClasses = mapelProgs.filter(
+                          (p) => p.status === "sebagian"
+                        ).length;
+                        const allSent =
+                          totalMapelClasses > 0 && mapelProgs.every((p) => p.isSent);
+
+                        const pct = hasOfficialAssignments
+                          ? totalMapelClasses > 0
+                            ? Math.round((doneMapelClasses / totalMapelClasses) * 100)
+                            : 0
+                          : singleProg?.percent ?? 0;
 
                         return (
                           <button
                             key={m.kode}
                             type="button"
                             onClick={() => {
-                              if (!isSelected && confirmIfDirty()) {
-                                setSelectedKodeMapel(m.kode);
+                              if (!isSelected) {
+                                handleSelectMapelAndEnsureKelas(m.kode);
                               }
                             }}
                             className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-2 ${
@@ -2229,20 +2413,44 @@ export default function GuruDashboard({
                                   {m.nama}
                                 </div>
                                 <div className="text-[10px] font-mono text-slate-500">
-                                  {m.kode} {m.kelompok ? `• Kel. ${m.kelompok}` : ""}
+                                  {m.kode}
+                                  {hasOfficialAssignments
+                                    ? ` • ${totalMapelClasses} Kelas`
+                                    : m.kelompok
+                                      ? ` • Kel. ${m.kelompok}`
+                                      : ""}
                                 </div>
                               </div>
-                              {prog?.isSent ? (
+                              {hasOfficialAssignments ? (
+                                allSent ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                    ✓ Terkirim ({totalMapelClasses}/{totalMapelClasses})
+                                  </span>
+                                ) : doneMapelClasses === totalMapelClasses &&
+                                  totalMapelClasses > 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                    ✓ Lengkap ({doneMapelClasses}/{totalMapelClasses})
+                                  </span>
+                                ) : doneMapelClasses > 0 || partialMapelClasses > 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                                    ◐ {doneMapelClasses}/{totalMapelClasses} Kelas
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
+                                    ○ Belum Diisi
+                                  </span>
+                                )
+                              ) : singleProg?.isSent ? (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
                                   Terkirim
                                 </span>
-                              ) : prog?.status === "lengkap" ? (
+                              ) : singleProg?.status === "lengkap" ? (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
                                   Selesai
                                 </span>
-                              ) : prog?.status === "sebagian" ? (
+                              ) : singleProg?.status === "sebagian" ? (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
-                                  {prog.siswaTernilai}/{prog.totalSiswa}
+                                  {singleProg.siswaTernilai}/{singleProg.totalSiswa}
                                 </span>
                               ) : (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
@@ -2255,9 +2463,9 @@ export default function GuruDashboard({
                               <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full rounded-full ${
-                                    prog?.isSent || prog?.status === "lengkap"
+                                    pct === 100
                                       ? "bg-emerald-500"
-                                      : prog?.status === "sebagian"
+                                      : pct > 0 || partialMapelClasses > 0 || singleProg?.status === "sebagian"
                                         ? "bg-amber-500"
                                         : "bg-slate-300"
                                   }`}
@@ -2277,7 +2485,7 @@ export default function GuruDashboard({
                       <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
                         B. Rombongan Belajar (Progres Mapel {activeMapelObj?.nama || selectedKodeMapel})
                       </h4>
-                      {availableMapelKelas.length > 8 && (
+                      {assignedKelasForSelectedMapel.length > 8 && (
                         <div className="relative w-48">
                           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
                           <input
@@ -2332,17 +2540,17 @@ export default function GuruDashboard({
                             <div className="space-y-1">
                               <div className="text-[10px] font-bold">
                                 {prog?.isSent ? (
-                                  <span className="text-emerald-700">Terkirim</span>
+                                  <span className="text-emerald-700">✓ Terkirim</span>
                                 ) : prog?.status === "lengkap" ? (
                                   <span className="text-emerald-700">
-                                    Selesai ({prog.siswaTernilai}/{prog.totalSiswa})
+                                    ✓ Lengkap ({prog.siswaTernilai}/{prog.totalSiswa})
                                   </span>
                                 ) : prog?.status === "sebagian" ? (
                                   <span className="text-amber-700">
-                                    Sebagian ({prog.siswaTernilai}/{prog.totalSiswa} siswa)
+                                    ◐ Sebagian ({prog.siswaTernilai}/{prog.totalSiswa} siswa)
                                   </span>
                                 ) : (
-                                  <span className="text-slate-500">Belum Diisi</span>
+                                  <span className="text-slate-500">○ Belum Diisi</span>
                                 )}
                               </div>
                               <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -2363,6 +2571,66 @@ export default function GuruDashboard({
                       })}
                     </div>
                   </div>
+
+                  {/* Bagian 1C: Lompat Cepat Semua Pasangan Tugas Mengajar (jika mengampu > 1 Mapel) */}
+                  {hasOfficialAssignments && assignedMapels.length > 1 && (
+                    <div className="space-y-2 pt-3 border-t border-slate-100">
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        C. Semua Tugas Mengajar Anda ({exactAssignedPairs.length} Kelas–Mapel)
+                      </h4>
+                      <div className="flex flex-wrap gap-2">
+                        {exactAssignedPairs.map((pair) => {
+                          const prog = progressByCell.get(
+                            `${normalizeKelasKey(pair.kelas)}::${pair.kodeMapel.toLowerCase()}`
+                          );
+                          const isActive =
+                            isSameKelas(pair.kelas, selectedKelas) &&
+                            pair.kodeMapel.toLowerCase() === selectedKodeMapel.toLowerCase();
+                          return (
+                            <button
+                              key={`${pair.kelas}::${pair.kodeMapel}`}
+                              type="button"
+                              onClick={() => handleSelectExactPair(pair.kelas, pair.kodeMapel)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition inline-flex items-center gap-1.5 ${
+                                isActive
+                                  ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                                  : prog?.isSent || prog?.status === "lengkap"
+                                    ? "bg-emerald-50 text-emerald-900 border-emerald-200 hover:border-emerald-400"
+                                    : prog?.status === "sebagian"
+                                      ? "bg-amber-50 text-amber-900 border-amber-200 hover:border-amber-400"
+                                      : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"
+                              }`}
+                            >
+                              <span>
+                                {pair.namaMapel} • {pair.kelas}
+                              </span>
+                              <span
+                                className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                                  isActive
+                                    ? "bg-white/20 text-white"
+                                    : prog?.isSent
+                                      ? "bg-emerald-200/70 text-emerald-900"
+                                      : prog?.status === "lengkap"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : prog?.status === "sebagian"
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-slate-100 text-slate-500"
+                                }`}
+                              >
+                                {prog?.isSent
+                                  ? "✓ Terkirim"
+                                  : prog?.status === "lengkap"
+                                    ? "✓ Lengkap"
+                                    : prog?.status === "sebagian"
+                                      ? `◐ ${prog.siswaTernilai}/${prog.totalSiswa}`
+                                      : "○ Belum"}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -3123,23 +3391,31 @@ export default function GuruDashboard({
           kodeMapel={selectedKodeMapel}
           namaMapel={activeMapelObj?.nama || selectedKodeMapel}
           currentKelas={selectedKelas}
-          allKelas={availableMapelKelas}
+          allKelas={assignedKelasForSelectedMapel}
           tahun={tahun}
           semester={semester}
           readOnly={isEffectiveLocked}
         />
 
-        {/* MODAL KUNCI SESI MAPEL & KELAS */}
+        {/* MODAL KONFIGURASI TUGAS MENGAJAR (MULTI-SELECT KELAS & MAPEL) */}
         <SessionLockModal
           isOpen={isSessionModalOpen}
-          onClose={() => setIsSessionModalOpen(false)}
+          onClose={() => {
+            setIsSessionModalOpen(false);
+            setHasDismissedConfigModal(true);
+          }}
           currentUser={currentUser}
-          allKelas={availableMapelKelas}
-          allMapel={availableMapel}
+          allKelas={sortedKelas}
+          allMapel={mapelList}
           currentKelas={selectedKelas}
           currentKodeMapel={selectedKodeMapel}
-          onLockSession={handleLockSession}
-          canDismiss={isSessionLocked}
+          initialAssignments={myAssignments}
+          onSaveAssignments={handleSaveAssignments}
+          canDismiss={
+            hasOfficialAssignments ||
+            currentUser.role === "admin" ||
+            Boolean(currentUser.is_super_admin)
+          }
         />
       </div>
     </div>

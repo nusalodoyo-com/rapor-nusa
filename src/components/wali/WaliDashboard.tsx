@@ -18,7 +18,10 @@ import {
   simpanNilaiEkskulBatch,
   getRekapKirimNilaiKelas,
   getMatriksNilaiMadrasah,
+  getClassConnectedTeachers,
+  invalidateQueryCache,
   sortRombelList,
+  type ClassConnectedTeachersReport,
 } from "@/lib/storage";
 import { getTingkatFromKelas, isSameKelas } from "@/lib/grading";
 import { downloadExcelWali, parseExcelUpload } from "@/lib/excel/excelHandler";
@@ -41,6 +44,11 @@ import {
   Upload,
   Info,
   GraduationCap,
+  Users,
+  Phone,
+  RefreshCw,
+  AlertTriangle,
+  Link2,
 } from "lucide-react";
 
 interface Props {
@@ -149,8 +157,12 @@ export default function WaliDashboard({
   const tingkatKelas = getTingkatFromKelas(activeKelas);
   const isTingkatAkhir = tingkatKelas === 9 || tingkatKelas === 12;
 
-  // Tab 1: Monitoring Status Kirim + Progres Siswa Ternilai
+  // Tab 1: Monitoring Status Kirim + Progres Siswa Ternilai + Keterhubungan Guru
   const [rekapKirim, setRekapKirim] = useState<MonitoringRow[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [monitoringFilter, setMonitoringFilter] = useState<
+    "all" | "connected" | "unconnected"
+  >("all");
 
   // Tab 2 & 3: Presensi & Catatan Wali
   const [dataWali, setDataWali] = useState<RaporWaliItem[]>([]);
@@ -239,7 +251,26 @@ export default function WaliDashboard({
     // 3. Data P5RA (terisolasi periode)
     const p5 = getNilaiP5RA(madrasahId, activeKelas, tahun, semester);
     setDataP5RA(p5);
-  }, [madrasahId, activeKelas, tahun, semester, allMapel]);
+  }, [madrasahId, activeKelas, tahun, semester, allMapel, refreshTick]);
+
+  // Laporan keterhubungan guru pengampu untuk kelas aktif (sinkron saat ganti kelas / periode / refresh)
+  const connectedTeachersReport = useMemo<ClassConnectedTeachersReport | null>(() => {
+    if (!activeKelas) return null;
+    return getClassConnectedTeachers(madrasahId, activeKelas, tahun, semester);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
+
+  const handleRefreshMonitoring = () => {
+    invalidateQueryCache(madrasahId);
+    setRefreshTick((t) => t + 1);
+  };
+
+  const filteredConnectedItems = useMemo(() => {
+    const items = connectedTeachersReport?.items || [];
+    if (monitoringFilter === "connected") return items.filter((i) => i.is_connected);
+    if (monitoringFilter === "unconnected") return items.filter((i) => !i.is_connected);
+    return items;
+  }, [connectedTeachersReport, monitoringFilter]);
 
   // Muat data Ekskul secara terpisah agar pergantian ekskul tidak mereset draf Presensi/Catatan/P5RA
   useEffect(() => {
@@ -463,6 +494,26 @@ export default function WaliDashboard({
                   {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
                 </span>
               </span>
+              {connectedTeachersReport && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("monitoring")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                    connectedTeachersReport.mapel_belum_terhubung === 0 &&
+                    connectedTeachersReport.total_mapel > 0
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                      : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
+                  }`}
+                  title="Klik untuk melihat daftar guru yang terhubung & mengajar di kelas ini"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    {connectedTeachersReport.unique_teachers.length} Guru Terhubung &bull;{" "}
+                    {connectedTeachersReport.mapel_terhubung}/{connectedTeachersReport.total_mapel}{" "}
+                    Mapel Terampu
+                  </span>
+                </button>
+              )}
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
               {currentUser.nama_user}
@@ -761,102 +812,300 @@ export default function WaliDashboard({
         </div>
       )}
 
-      {/* TAB 1: STATUS MASUKNYA NILAI MAPEL */}
+      {/* TAB 1: STATUS MASUKNYA NILAI MAPEL & GURU TERHUBUNG */}
       {activeTab === "monitoring" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-            <div>
-              <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
-                Status Pengiriman &amp; Progres Nilai Mata Pelajaran (KMA 1503/2025)
-              </h3>
-              <p className="text-xs text-slate-500 font-normal">
-                Pantau progres siswa ternilai dan status pengiriman final guru mapel untuk Kelas{" "}
-                {activeKelas} ({semester === "1" ? "Gasal" : "Genap"} {tahun}).
-              </p>
-            </div>
-            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-              {mapelTerkirim} dari {totalMapel} Mapel Terkirim
-            </span>
-          </div>
+        <div className="space-y-4">
+          {/* PANEL KHUSUS: GURU TERHUBUNG & MENGAJAR DI KELAS */}
+          <div className="card-retro p-5 space-y-3.5 bg-white border border-slate-200 rounded-xl shadow-sm">
+            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                  <Link2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+                    Guru Terhubung &amp; Mengajar di Kelas {activeKelas || "-"}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Daftar guru yang telah memilih atau diplot mengampu mata pelajaran di kelas ini
+                    untuk koordinasi cepat.
+                  </p>
+                </div>
+              </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                <tr>
-                  <th className="py-3 px-3 w-10 text-center">No</th>
-                  <th className="py-3 px-3 w-20">Kel.</th>
-                  <th className="py-3 px-3">Mata Pelajaran</th>
-                  <th className="py-3 px-3">Guru Pengampu</th>
-                  <th className="py-3 px-3 text-center w-36">Progres Siswa</th>
-                  <th className="py-3 px-3 text-center w-36">Status Kirim</th>
-                  <th className="py-3 px-3 text-center w-40">Waktu Kirim</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {rekapKirim.map((row, idx) => {
-                  const pct =
-                    row.total_siswa > 0
-                      ? Math.min(100, Math.round((row.siswa_ternilai / row.total_siswa) * 100))
-                      : 0;
+              <div className="flex flex-wrap items-center gap-2">
+                {connectedTeachersReport && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <Users className="w-3.5 h-3.5" />
+                    <span>
+                      {connectedTeachersReport.unique_teachers.length} Guru &bull;{" "}
+                      {connectedTeachersReport.mapel_terhubung}/{connectedTeachersReport.total_mapel}{" "}
+                      Mapel Terampu
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRefreshMonitoring}
+                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+                  title="Muat ulang status keterhubungan guru dan progres nilai"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Segarkan</span>
+                </button>
+              </div>
+            </div>
+
+            {connectedTeachersReport && connectedTeachersReport.unique_teachers.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {connectedTeachersReport.unique_teachers.map((guru) => {
+                  const waDigits = (guru.no_wa || "").replace(/\D/g, "");
+                  const waLink =
+                    waDigits.length >= 9
+                      ? `https://wa.me/${waDigits.startsWith("0") ? "62" + waDigits.slice(1) : waDigits}`
+                      : null;
+
                   return (
-                    <tr key={row.kode} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-3 text-center font-mono text-slate-500">
-                        {idx + 1}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                          Kel. {row.kelompok}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">
-                        {row.nama} <span className="text-slate-400 font-mono">({row.kode})</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-700">{row.guru}</td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex flex-col items-center gap-1">
-                          <span className="text-[11px] font-mono font-bold text-slate-700">
-                            {row.siswa_ternilai}/{row.total_siswa} ({pct}%)
-                          </span>
-                          <div className="w-24 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                pct === 100
-                                  ? "bg-emerald-500"
-                                  : pct > 0
-                                  ? "bg-amber-500"
-                                  : "bg-slate-300"
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
+                    <div
+                      key={guru.guru_id}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:border-emerald-300 hover:bg-emerald-50/20 transition flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                            <h4 className="text-xs font-bold text-slate-900 truncate">
+                              {guru.guru_nama}
+                            </h4>
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {guru.mapel_list.map((nm) => (
+                              <span
+                                key={nm}
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white text-emerald-900 border border-emerald-200"
+                              >
+                                {nm}
+                              </span>
+                            ))}
                           </div>
                         </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        {row.is_sent ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                            <Check className="w-3 h-3 text-emerald-700" />
-                            <span>Terkirim</span>
+                      </div>
+
+                      {guru.no_wa && (
+                        <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500 inline-flex items-center gap-1 font-mono">
+                            <Phone className="w-3 h-3 text-emerald-600" />
+                            <span>{guru.no_wa}</span>
                           </span>
-                        ) : row.siswa_ternilai > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                            <Clock className="w-3 h-3 text-blue-700" />
-                            <span>Draf Tersimpan</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                            <Clock className="w-3 h-3 text-amber-700" />
-                            <span>Menunggu Guru</span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-center text-xs text-slate-500 font-mono">
-                        {row.tanggal_kirim || "-"}
-                      </td>
-                    </tr>
+                          {waLink && (
+                            <a
+                              href={waLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-emerald-700 hover:text-emerald-900 font-bold underline"
+                            >
+                              Hubungi WA
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">Belum ada guru mapel yang terhubung</span> di Kelas{" "}
+                  <strong>{activeKelas}</strong>. Guru dapat memilih kelas &amp; mapel ajarnya
+                  secara mandiri di Ruang Guru atau melalui Plotting Admin.
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* TABEL MONITORING MAPEL, GURU PENGAMPU & PROGRES NILAI */}
+          <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+                  Status Pengiriman &amp; Progres Nilai Mata Pelajaran (KMA 1503/2025)
+                </h3>
+                <p className="text-xs text-slate-500 font-normal">
+                  Pantau keterhubungan guru pengampu, progres siswa ternilai, dan status pengiriman
+                  final untuk Kelas {activeKelas} ({semester === "1" ? "Gasal" : "Genap"} {tahun}).
+                </p>
+              </div>
+              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                {mapelTerkirim} dari {totalMapel} Mapel Terkirim
+              </span>
+            </div>
+
+            {/* Filter Cepat Status Keterhubungan Guru */}
+            {connectedTeachersReport && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMonitoringFilter("all")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                    monitoringFilter === "all"
+                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  Semua Mapel ({connectedTeachersReport.total_mapel})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonitoringFilter("connected")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                    monitoringFilter === "connected"
+                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                      : "bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50"
+                  }`}
+                >
+                  ✓ Sudah Ada Guru ({connectedTeachersReport.mapel_terhubung})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonitoringFilter("unconnected")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                    monitoringFilter === "unconnected"
+                      ? "bg-amber-600 text-white border-amber-600 shadow-xs"
+                      : "bg-white text-amber-800 border-amber-200 hover:bg-amber-50"
+                  }`}
+                >
+                  ⚠ Belum Ada Guru ({connectedTeachersReport.mapel_belum_terhubung})
+                </button>
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
+                  <tr>
+                    <th className="py-3 px-3 w-10 text-center">No</th>
+                    <th className="py-3 px-3 w-20">Kel.</th>
+                    <th className="py-3 px-3">Mata Pelajaran</th>
+                    <th className="py-3 px-3 min-w-[220px]">
+                      Guru Pengampu &amp; Status Keterhubungan
+                    </th>
+                    <th className="py-3 px-3 text-center w-36">Progres Siswa</th>
+                    <th className="py-3 px-3 text-center w-36">Status Nilai</th>
+                    <th className="py-3 px-3 text-center w-36">Waktu Kirim</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {filteredConnectedItems.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="py-6 px-4 text-center text-xs text-slate-500 italic"
+                      >
+                        Tidak ada mata pelajaran pada kategori filter ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredConnectedItems.map((row, idx) => (
+                      <tr
+                        key={row.kode_mapel}
+                        className="hover:bg-slate-50/80 transition-colors"
+                      >
+                        <td className="py-2.5 px-3 text-center font-mono text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            Kel. {row.kelompok}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
+                          {row.nama_mapel}{" "}
+                          <span className="text-slate-400 font-mono">({row.kode_mapel})</span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.is_connected ? (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Terhubung</span>
+                              </span>
+                              <div className="space-y-0.5">
+                                {row.teachers.map((t) => (
+                                  <div
+                                    key={t.guru_id}
+                                    className="flex flex-wrap items-center gap-1.5 text-xs text-slate-800"
+                                  >
+                                    <span className="font-semibold">{t.guru_nama}</span>
+                                    {t.no_wa && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 font-mono bg-slate-100 px-1.5 py-0.2 rounded">
+                                        <Phone className="w-2.5 h-2.5 text-emerald-600" />
+                                        {t.no_wa}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <AlertTriangle className="w-3 h-3 text-amber-600" />
+                              <span>Belum Ada Guru Terhubung</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="text-[11px] font-mono font-bold text-slate-700">
+                              {row.siswa_ternilai}/{row.total_siswa} ({row.percent}%)
+                            </span>
+                            <div className="w-24 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  row.percent === 100
+                                    ? "bg-emerald-500"
+                                    : row.percent > 0
+                                      ? "bg-amber-500"
+                                      : "bg-slate-300"
+                                }`}
+                                style={{ width: `${row.percent}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {row.is_sent ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <Check className="w-3 h-3 text-emerald-700" />
+                              <span>Terkirim</span>
+                            </span>
+                          ) : row.status === "lengkap" ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-800 border border-teal-200">
+                              <CheckCircle2 className="w-3 h-3 text-teal-700" />
+                              <span>Lengkap (Draf)</span>
+                            </span>
+                          ) : row.status === "sebagian" ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                              <Clock className="w-3 h-3 text-blue-700" />
+                              <span>Sebagian</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              <Clock className="w-3 h-3 text-amber-700" />
+                              <span>Menunggu Guru</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-xs text-slate-500 font-mono">
+                          {row.tanggal_kirim || "-"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

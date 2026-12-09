@@ -14,6 +14,8 @@ import {
   LoginLogItem,
   MatriksOverviewMadrasah,
   MatriksKelasProgress,
+  MadrasahTeachersOverview,
+  TeacherTeachingOverviewItem,
   ApiIntegrationConfig,
   SyncLogItem,
   SiNusaStudentPayload,
@@ -49,6 +51,7 @@ import {
   getLoginLogs,
   clearLoginLogs,
   getMatriksNilaiMadrasah,
+  getAllTeachersTeachingOverview,
   invalidateQueryCache,
   getIntegrationConfig,
   saveIntegrationConfig,
@@ -220,6 +223,9 @@ export default function AdminDashboard({
 
   // Tab 1: Visualisasi Data Penilaian State
   const [matriksOverview, setMatriksOverview] = useState<MatriksOverviewMadrasah | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [overviewTeacherSearch, setOverviewTeacherSearch] = useState("");
+  const [overviewTeacherFilter, setOverviewTeacherFilter] = useState<"all" | "connected" | "unconnected">("all");
   const [visViewMode, setVisViewMode] = useState<"grid" | "matrix">("grid");
   const [visFilterStatus, setVisFilterStatus] = useState<"all" | "lengkap" | "sebagian" | "kosong">("all");
   const [visFilterTingkat, setVisFilterTingkat] = useState<string>("all");
@@ -333,6 +339,8 @@ export default function AdminDashboard({
     setVisFilterStatus("all");
     setVisFilterTingkat("all");
     setVisSearchKelas("");
+    setOverviewTeacherSearch("");
+    setOverviewTeacherFilter("all");
     setSelectedDetailKelas(null);
     setSearchTeacher("");
     setTeacherPage(1);
@@ -417,6 +425,7 @@ export default function AdminDashboard({
 
     const sLogs = getSyncLogs(madrasahId);
     setSyncLogs(sLogs);
+    setRefreshTick(prev => prev + 1);
   };
 
   // Sinkronisasi dua arah ketika madrasahId, activePeriod dari Navbar, atau daftar periode berubah
@@ -436,6 +445,48 @@ export default function AdminDashboard({
     }
     return allMapel;
   }, [mapelList, allMapel]);
+
+  // Indikator Keterhubungan & Penugasan Guru Mengajar (untuk admin_mts, admin_ma & Super Admin)
+  const teachersOverview: MadrasahTeachersOverview = useMemo(() => {
+    return getAllTeachersTeachingOverview(
+      madrasahId,
+      effectiveActivePeriod.tahun,
+      effectiveActivePeriod.semester
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, effectiveActivePeriod.tahun, effectiveActivePeriod.semester, refreshTick]);
+
+  const teacherOverviewMap = useMemo(() => {
+    const map = new Map<string, TeacherTeachingOverviewItem>();
+    for (const item of teachersOverview.teachers) {
+      map.set(item.guru_id, item);
+    }
+    return map;
+  }, [teachersOverview]);
+
+  const filteredOverviewTeachers = useMemo(() => {
+    let list = teachersOverview.teachers;
+    if (overviewTeacherFilter === "connected") {
+      list = list.filter(t => t.is_connected);
+    } else if (overviewTeacherFilter === "unconnected") {
+      list = list.filter(t => !t.is_connected);
+    }
+    const q = overviewTeacherSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        t =>
+          t.guru_nama.toLowerCase().includes(q) ||
+          t.username.toLowerCase().includes(q) ||
+          t.mapel_groups.some(
+            mg =>
+              mg.nama_mapel.toLowerCase().includes(q) ||
+              mg.kode_mapel.toLowerCase().includes(q) ||
+              mg.kelas_list.some(c => c.kelas.toLowerCase().includes(q))
+          )
+      );
+    }
+    return list;
+  }, [teachersOverview.teachers, overviewTeacherFilter, overviewTeacherSearch]);
 
   // ==================== HANDLERS: GURU ====================
   const handleAddTeacher = (e: React.FormEvent) => {
@@ -735,6 +786,7 @@ export default function AdminDashboard({
       if (target) {
         invalidateQueryCache(madrasahId);
         setMatriksOverview(getMatriksNilaiMadrasah(madrasahId, target.tahun, target.semester));
+        setRefreshTick(prev => prev + 1);
       }
       return;
     }
@@ -1981,6 +2033,248 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
               </div>
             </div>
           )}
+
+          {/* SEKSI INDIKATOR KETERHUBUNGAN & PENUGASAN GURU MENGAJAR */}
+          <div className="card-retro p-5 bg-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-retro-border pb-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="badge-retro bg-emerald-600 text-white text-[10px]">
+                    KETERHUBUNGAN GURU ({config.jenjang})
+                  </span>
+                  <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
+                    {effectiveActivePeriod.label}
+                  </span>
+                </div>
+                <h4 className="text-sm sm:text-base font-black text-retro-black uppercase tracking-wider mt-1 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-700" />
+                  <span>Indikator Keterhubungan &amp; Penugasan Guru Mengajar</span>
+                </h4>
+                <p className="text-[11px] text-slate-600 font-bold">
+                  Pantau guru yang sudah terhubung memilih tugas kelas &amp; mapel beserta progres pengisian nilainya.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("plotting")}
+                  className="btn-retro-white px-3 py-1.5 text-xs font-black flex items-center gap-1.5"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Kelola Plotting</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => refreshData(true)}
+                  className="btn-retro-white p-1.5 text-xs"
+                  title="Segarkan Data Keterhubungan Guru"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+              </div>
+            </div>
+
+            {/* 3 Kartu KPI Keterhubungan Guru */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-emerald-800 block">Guru Terhubung</span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-2xl font-black text-emerald-950">
+                    {teachersOverview.guru_terhubung} / {teachersOverview.total_guru}
+                  </span>
+                  <span className="text-xs font-bold text-emerald-700">
+                    {teachersOverview.total_guru > 0
+                      ? Math.round((teachersOverview.guru_terhubung / teachersOverview.total_guru) * 100)
+                      : 0}%
+                  </span>
+                </div>
+                <p className="text-[10px] text-emerald-700 font-semibold">
+                  Sudah memiliki tugas kelas &amp; mata pelajaran aktif
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-amber-800 block">Belum Memilih Tugas</span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-2xl font-black text-amber-950">
+                    {teachersOverview.guru_belum_terhubung}
+                  </span>
+                  <span className="text-xs font-bold text-amber-700">Guru</span>
+                </div>
+                <p className="text-[10px] text-amber-700 font-semibold">
+                  Belum memilih kelas &amp; mapel di sesi mengajar / plotting
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-slate-600 block">Total Slot Kelas–Mapel Terampu</span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-2xl font-black text-slate-900">
+                    {teachersOverview.total_slot_aktif}
+                  </span>
+                  <span className="text-xs font-bold text-slate-600">Slot</span>
+                </div>
+                <p className="text-[10px] text-slate-500 font-semibold">
+                  Kombinasi aktif (Kelas × Mapel) terhubung di {config.jenjang}
+                </p>
+              </div>
+            </div>
+
+            {/* Filter & Pencarian Cepat Keterhubungan Guru */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-retro-cream p-3 rounded-xl border border-slate-200">
+              <div className="relative flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  value={overviewTeacherSearch}
+                  onChange={e => setOverviewTeacherSearch(e.target.value)}
+                  placeholder="Cari nama guru, username, mata pelajaran, atau kelas..."
+                  className="w-full text-xs py-1.5 pl-8 pr-3 rounded-lg border border-slate-300 bg-white font-semibold"
+                />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: "all", label: `Semua (${teachersOverview.total_guru})` },
+                    { id: "connected", label: `Sudah Terhubung (${teachersOverview.guru_terhubung})` },
+                    { id: "unconnected", label: `Belum Memilih (${teachersOverview.guru_belum_terhubung})` },
+                  ] as const
+                ).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setOverviewTeacherFilter(opt.id)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition border ${
+                      overviewTeacherFilter === opt.id
+                        ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Daftar / Tabel Keterhubungan Guru Mengajar */}
+            <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[520px] overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2.5 px-3 w-10 text-center">No</th>
+                    <th className="py-2.5 px-3 min-w-[200px]">Guru &amp; Status Keterhubungan</th>
+                    <th className="py-2.5 px-3 min-w-[280px]">Mata Pelajaran &amp; Kelas yang Diajar</th>
+                    <th className="py-2.5 px-3 w-48 text-center">Ringkasan Progres</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y-2 divide-slate-100 font-bold">
+                  {filteredOverviewTeachers.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-slate-500 italic">
+                        Tidak ada guru yang cocok dengan filter pencarian.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredOverviewTeachers.map((t, idx) => (
+                      <tr key={t.guru_id} className="hover:bg-brand-50/30 align-top">
+                        <td className="py-2.5 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-black text-retro-black">{t.guru_nama}</div>
+                          <div className="text-[10px] text-slate-500 font-mono mb-1.5">@{t.username}</div>
+                          {t.is_connected ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              ✓ Terhubung • {t.total_slots} Kelas–Mapel
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300">
+                              ○ Belum Memilih Tugas
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {t.mapel_groups.length === 0 ? (
+                            <span className="text-[11px] text-slate-400 italic font-medium">
+                              Belum ada kelas/mapel yang dipilih atau diplot.
+                            </span>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {t.mapel_groups.map(mg => (
+                                <div key={mg.kode_mapel} className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-black text-slate-800">
+                                    {mg.nama_mapel}:
+                                  </span>
+                                  {mg.kelas_list.map(cls => {
+                                    const pillCls =
+                                      cls.status === "terkirim"
+                                        ? "bg-emerald-600 text-white border-emerald-700"
+                                        : cls.status === "lengkap"
+                                        ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                                        : cls.status === "sebagian"
+                                        ? "bg-amber-100 text-amber-900 border-amber-300"
+                                        : "bg-slate-100 text-slate-600 border-slate-300";
+
+                                    const statusSuffix =
+                                      cls.status === "terkirim"
+                                        ? " ✓"
+                                        : cls.status === "lengkap"
+                                        ? " ✓"
+                                        : cls.status === "sebagian"
+                                        ? ` (${cls.siswa_ternilai}/${cls.total_siswa})`
+                                        : "";
+
+                                    const statusTitle =
+                                      cls.status === "terkirim"
+                                        ? `Terkirim (${cls.siswa_ternilai}/${cls.total_siswa} siswa)`
+                                        : cls.status === "lengkap"
+                                        ? `Lengkap (${cls.siswa_ternilai}/${cls.total_siswa} siswa, belum kirim)`
+                                        : cls.status === "sebagian"
+                                        ? `Sebagian (${cls.siswa_ternilai}/${cls.total_siswa} siswa - ${cls.percent}%)`
+                                        : `Belum diisi (0/${cls.total_siswa} siswa)`;
+
+                                    return (
+                                      <span
+                                        key={`${mg.kode_mapel}-${cls.kelas}`}
+                                        title={`${mg.nama_mapel} • Kelas ${cls.kelas}: ${statusTitle}`}
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${pillCls}`}
+                                      >
+                                        {cls.kelas}
+                                        {statusSuffix}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {t.is_connected ? (
+                            <div className="flex flex-wrap items-center justify-center gap-1 text-[10px]">
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold" title="Sudah dikirim ke Wali Kelas">
+                                {t.terkirim_slots} Kirim
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold" title="Nilai lengkap 100% (belum kirim)">
+                                {t.lengkap_slots} Lengkap
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 font-bold" title="Sebagian siswa terisi">
+                                {t.sebagian_slots} Proses
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-bold" title="Belum ada nilai">
+                                {t.belum_slots} Belum
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2133,6 +2427,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                     paginatedTeachers.map((t, idx) => {
                       const isDefaultPass = !t.password || t.password === "Lodoyo2026";
                       const hasContact = Boolean(t.email?.trim() && t.no_wa?.trim());
+                      const teacherOv = teacherOverviewMap.get(t.id);
                       return (
                         <tr key={t.id} className="hover:bg-brand-50/40">
                           <td className="py-2 px-3 text-center text-slate-500 font-mono">
@@ -2142,17 +2437,39 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span>{t.nama_user}</span>
                               {hasContact ? (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   Kontak ✓
                                 </span>
                               ) : (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-50 text-amber-800 border border-amber-200">
+                                <span className="px-1.5 py-0.5 rounded text-[9px] bg-amber-50 text-amber-800 border border-amber-200">
                                   Belum isi WA/Email
                                 </span>
                               )}
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono">
                               NIK: {t.nip || "-"} • ({t.jenis_kelamin || "-"})
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {teacherOv?.is_connected ? (
+                                <>
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                    ✓ Terhubung ({teacherOv.total_slots} slot)
+                                  </span>
+                                  {teacherOv.mapel_groups.map(mg => (
+                                    <span
+                                      key={mg.kode_mapel}
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 border border-slate-200"
+                                      title={`${mg.nama_mapel}: ${mg.kelas_list.map(c => c.kelas).join(", ")}`}
+                                    >
+                                      {mg.kode_mapel}: {mg.kelas_list.map(c => c.kelas).join(", ")}
+                                    </span>
+                                  ))}
+                                </>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  ○ Belum memilih tugas
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-2 px-3 font-mono font-black text-brand-800">@{t.username}</td>

@@ -369,6 +369,77 @@ export interface KelasMapelProgressItem {
   status: "lengkap" | "sebagian" | "belum";
 }
 
+export interface TeacherTeachingMapelGroup {
+  kode_mapel: string;
+  nama_mapel: string;
+  kelas_list: Array<{
+    kelas: string;
+    siswa_ternilai: number;
+    total_siswa: number;
+    percent: number;
+    is_sent: boolean;
+    status: "terkirim" | "lengkap" | "sebagian" | "belum";
+  }>;
+}
+
+export interface TeacherTeachingOverviewItem {
+  guru_id: string;
+  guru_nama: string;
+  username: string;
+  no_wa?: string;
+  email?: string;
+  is_connected: boolean;
+  total_slots: number;
+  terkirim_slots: number;
+  lengkap_slots: number;
+  sebagian_slots: number;
+  belum_slots: number;
+  mapel_groups: TeacherTeachingMapelGroup[];
+}
+
+export interface MadrasahTeachersOverview {
+  total_guru: number;
+  guru_terhubung: number;
+  guru_belum_terhubung: number;
+  total_slot_aktif: number;
+  teachers: TeacherTeachingOverviewItem[];
+}
+
+export interface ClassMapelTeacherStatus {
+  kode_mapel: string;
+  nama_mapel: string;
+  kelompok: string;
+  teachers: Array<{
+    guru_id: string;
+    guru_nama: string;
+    username?: string;
+    no_wa?: string;
+    email?: string;
+  }>;
+  is_connected: boolean;
+  siswa_ternilai: number;
+  total_siswa: number;
+  percent: number;
+  is_sent: boolean;
+  tanggal_kirim?: string;
+  status: "terkirim" | "lengkap" | "sebagian" | "belum";
+}
+
+export interface ClassConnectedTeachersReport {
+  kelas: string;
+  total_mapel: number;
+  mapel_terhubung: number;
+  mapel_belum_terhubung: number;
+  unique_teachers: Array<{
+    guru_id: string;
+    guru_nama: string;
+    no_wa?: string;
+    email?: string;
+    mapel_list: string[];
+  }>;
+  items: ClassMapelTeacherStatus[];
+}
+
 export interface SchoolConfig {
   id: MadrasahId;
   nama_yayasan: string;

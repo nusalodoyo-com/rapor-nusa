@@ -21,6 +21,11 @@ import {
   MatriksKelasProgress,
   MatriksOverviewMadrasah,
   KelasMapelProgressItem,
+  TeacherTeachingMapelGroup,
+  TeacherTeachingOverviewItem,
+  MadrasahTeachersOverview,
+  ClassMapelTeacherStatus,
+  ClassConnectedTeachersReport,
   ApiIntegrationConfig,
   SiNusaGradeItem,
   SiNusaStudentPayload,
@@ -85,6 +90,11 @@ export type {
   GenerateCapaianOptions,
   StudentKKTPEvaluation,
   KelasMapelProgressItem,
+  TeacherTeachingMapelGroup,
+  TeacherTeachingOverviewItem,
+  MadrasahTeachersOverview,
+  ClassMapelTeacherStatus,
+  ClassConnectedTeachersReport,
 };
 
 const LEGACY_INTEGRATION_KEY = "rapor_nusa_api_integration_config_v1";
@@ -837,6 +847,70 @@ export function addTeacherAssignment(
 export function deleteTeacherAssignment(madrasahId: MadrasahId, id: string): void {
   const list = getTeacherAssignments(madrasahId).filter((a) => a.id !== id);
   saveTeacherAssignments(madrasahId, list);
+}
+
+/**
+ * Mengembalikan seluruh penugasan mengajar milik satu guru tertentu (kelas ternormalisasi).
+ */
+export function getGuruAssignmentsByGuru(
+  madrasahId: MadrasahId,
+  guruId: string
+): TeacherAssignment[] {
+  if (!guruId) return [];
+  return getTeacherAssignments(madrasahId).filter((a) => a.guru_id === guruId);
+}
+
+/**
+ * Menyimpan self-assignment (multi-kelas & multi-mapel) oleh guru dari modal Konfigurasi & Kunci Sesi.
+ * - Normalisasi kelas & deduplikasi berdasarkan (kode_mapel, kelasKey).
+ * - HANYA mengganti entri milik `guruId` tersebut; penugasan guru lain TIDAK PERNAH tersentuh.
+ */
+export function saveGuruSelfAssignments(
+  madrasahId: MadrasahId,
+  guruId: string,
+  guruNama: string,
+  pairs: Array<{ kode_mapel: string; nama_mapel: string; kelas: string }>
+): { success: boolean; count: number; assignments: TeacherAssignment[] } {
+  const keys = getStorageKeys(madrasahId);
+  const existing = getTeacherAssignments(madrasahId);
+
+  // Pertahankan penugasan milik guru lain secara utuh
+  const otherTeachersAssignments = existing.filter((a) => a.guru_id !== guruId);
+
+  // Deduplikasi pasangan milik guru ini berdasarkan (kode_mapel.toLowerCase(), normalizeKelasKey(kelas))
+  const seenKeys = new Set<string>();
+  const newMine: TeacherAssignment[] = [];
+
+  for (const p of pairs) {
+    const cleanKode = (p.kode_mapel || "").trim();
+    const normKelas = normalizeKelas(p.kelas);
+    if (!cleanKode || !normKelas) continue;
+
+    const kelasKey = normalizeKelasKey(normKelas);
+    const dedupKey = `${cleanKode.toLowerCase()}::${kelasKey}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    newMine.push({
+      id: `assign_${guruId}_${cleanKode}_${kelasKey}`,
+      madrasah_id: madrasahId,
+      guru_id: guruId,
+      guru_nama: (guruNama || "").trim(),
+      kode_mapel: cleanKode,
+      nama_mapel: (p.nama_mapel || cleanKode).trim(),
+      kelas: normKelas,
+    });
+  }
+
+  const combined = [...otherTeachersAssignments, ...newMine];
+  setLocalData(keys.ASSIGNMENTS, combined);
+  invalidateQueryCache(madrasahId);
+
+  return {
+    success: true,
+    count: newMine.length,
+    assignments: newMine,
+  };
 }
 
 // =====================================================================
@@ -2713,17 +2787,11 @@ export function getMatriksNilaiMadrasah(
   });
 }
 
-/**
- * Helper cepat O(N) untuk indikator progres pengisian nilai per kombinasi (kelas, kodeMapel)
- * bagi GuruDashboard (dropdown kelas/mapel, panel ringkasan, dan badge status).
- */
-export function getGuruKelasMapelProgress(
+function buildPeriodGradeIndexes(
   madrasahId: MadrasahId,
-  tahun: string,
-  semester: string,
-  kelasList: string[],
-  mapelList: Array<{ kode: string; nama: string }>
-): KelasMapelProgressItem[] {
+  tahun?: string,
+  semester?: string
+) {
   const keys = getStorageKeys(madrasahId);
   const curPeriod = getActivePeriod(madrasahId);
   const activeTahun = tahun || curPeriod.tahun;
@@ -2734,7 +2802,6 @@ export function getGuruKelasMapelProgress(
   const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
   const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
 
-  // Indeks jumlah siswa per kelasKey & NIS -> kelasKey
   const totalSiswaByKelasKey = new Map<string, number>();
   const nisToKelasKey = new Map<string, string>();
   for (const s of siswaList) {
@@ -2743,18 +2810,16 @@ export function getGuruKelasMapelProgress(
     nisToKelasKey.set(s.nis, kKey);
   }
 
-  // Indeks status kirim untuk periode target
-  const statusByCell = new Map<string, boolean>();
+  const statusObjByCell = new Map<string, StatusKirimNilai>();
   for (const st of allStatus) {
     const cellKey = `${normalizeKelasKey(st.kelas)}::${st.kode_mapel.toLowerCase()}`;
     if (st.tahun_ajaran === activeTahun && st.semester === activeSem) {
-      statusByCell.set(cellKey, Boolean(st.is_sent));
-    } else if (isTargetActive && !st.tahun_ajaran && !st.semester && !statusByCell.has(cellKey)) {
-      statusByCell.set(cellKey, Boolean(st.is_sent));
+      statusObjByCell.set(cellKey, st);
+    } else if (isTargetActive && !st.tahun_ajaran && !st.semester && !statusObjByCell.has(cellKey)) {
+      statusObjByCell.set(cellKey, st);
     }
   }
 
-  // Indeks siswa ternilai per (kelasKey, kodeMapel) dalam 1 pass O(N)
   const gradedByCell = new Map<string, Set<string>>();
   for (const n of allNilai) {
     if (n.tahun_ajaran !== activeTahun || n.semester !== activeSem) continue;
@@ -2791,6 +2856,32 @@ export function getGuruKelasMapelProgress(
     }
   }
 
+  return {
+    activeTahun,
+    activeSem,
+    totalSiswaByKelasKey,
+    statusObjByCell,
+    gradedByCell,
+  };
+}
+
+/**
+ * Helper cepat O(N) untuk indikator progres pengisian nilai per kombinasi (kelas, kodeMapel)
+ * bagi GuruDashboard (dropdown kelas/mapel, panel ringkasan, dan badge status).
+ */
+export function getGuruKelasMapelProgress(
+  madrasahId: MadrasahId,
+  tahun: string,
+  semester: string,
+  kelasList: string[],
+  mapelList: Array<{ kode: string; nama: string }>
+): KelasMapelProgressItem[] {
+  const { totalSiswaByKelasKey, statusObjByCell, gradedByCell } = buildPeriodGradeIndexes(
+    madrasahId,
+    tahun,
+    semester
+  );
+
   const results: KelasMapelProgressItem[] = [];
   for (const rawKelas of kelasList) {
     const kelas = normalizeKelas(rawKelas);
@@ -2799,7 +2890,7 @@ export function getGuruKelasMapelProgress(
 
     for (const m of mapelList) {
       const cellKey = `${kKey}::${m.kode.toLowerCase()}`;
-      const isSent = Boolean(statusByCell.get(cellKey));
+      const isSent = Boolean(statusObjByCell.get(cellKey)?.is_sent);
       const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
       const percent = isSent
         ? 100
@@ -2828,6 +2919,354 @@ export function getGuruKelasMapelProgress(
   }
 
   return results;
+}
+
+/**
+ * Menghitung progres pengisian nilai HANYA untuk pasangan eksak (kelas, kodeMapel)
+ * yang ditugaskan kepada guru (bukan Cartesian product semuaKelas × semuaMapel).
+ */
+export function getGuruAssignedPairsProgress(
+  madrasahId: MadrasahId,
+  tahun: string,
+  semester: string,
+  pairs: Array<{ kelas: string; kodeMapel: string; namaMapel?: string }>
+): KelasMapelProgressItem[] {
+  if (!pairs || pairs.length === 0) return [];
+
+  const { totalSiswaByKelasKey, statusObjByCell, gradedByCell } = buildPeriodGradeIndexes(
+    madrasahId,
+    tahun,
+    semester
+  );
+  const mapelNameMap = new Map<string, string>();
+  for (const m of getMapelList(madrasahId)) {
+    mapelNameMap.set(m.kode_mapel.toLowerCase(), m.nama_mapel);
+  }
+
+  const seen = new Set<string>();
+  const results: KelasMapelProgressItem[] = [];
+
+  for (const p of pairs) {
+    const kelas = normalizeKelas(p.kelas);
+    const kode = (p.kodeMapel || "").trim();
+    if (!kelas || !kode) continue;
+
+    const kKey = normalizeKelasKey(kelas);
+    const cellKey = `${kKey}::${kode.toLowerCase()}`;
+    if (seen.has(cellKey)) continue;
+    seen.add(cellKey);
+
+    const totalSiswa = totalSiswaByKelasKey.get(kKey) ?? 0;
+    const isSent = Boolean(statusObjByCell.get(cellKey)?.is_sent);
+    const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
+    const percent = isSent
+      ? 100
+      : totalSiswa > 0
+        ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+        : 0;
+
+    const status: KelasMapelProgressItem["status"] =
+      isSent || (totalSiswa > 0 && siswaTernilai >= totalSiswa)
+        ? "lengkap"
+        : siswaTernilai > 0
+          ? "sebagian"
+          : "belum";
+
+    results.push({
+      kelas,
+      kodeMapel: kode,
+      namaMapel: p.namaMapel || mapelNameMap.get(kode.toLowerCase()) || kode,
+      totalSiswa,
+      siswaTernilai,
+      percent,
+      isSent,
+      status,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Ringkasan keterhubungan & progres seluruh guru madrasah untuk Panel Admin (admin_mts & admin_ma).
+ */
+export function getAllTeachersTeachingOverview(
+  madrasahId: MadrasahId,
+  tahun?: string,
+  semester?: string
+): MadrasahTeachersOverview {
+  const { totalSiswaByKelasKey, statusObjByCell, gradedByCell } = buildPeriodGradeIndexes(
+    madrasahId,
+    tahun,
+    semester
+  );
+
+  const allTeachers = getTeachers(madrasahId);
+  const assignments = getTeacherAssignments(madrasahId);
+  const mapelNameMap = new Map<string, string>();
+  for (const m of getMapelList(madrasahId)) {
+    mapelNameMap.set(m.kode_mapel.toLowerCase(), m.nama_mapel);
+  }
+
+  const assignsByGuru = new Map<string, TeacherAssignment[]>();
+  for (const a of assignments) {
+    const arr = assignsByGuru.get(a.guru_id) || [];
+    arr.push(a);
+    assignsByGuru.set(a.guru_id, arr);
+  }
+
+  let guruTerhubung = 0;
+  let totalSlotAktif = 0;
+
+  const teacherItems: TeacherTeachingOverviewItem[] = allTeachers.map((guru) => {
+    const myAssigns = assignsByGuru.get(guru.id) || [];
+
+    // Kelompokkan per mapel & deduplikasi kelas
+    const byMapel = new Map<
+      string,
+      { kode_mapel: string; nama_mapel: string; kelasMap: Map<string, string> }
+    >();
+
+    for (const a of myAssigns) {
+      const mLower = a.kode_mapel.toLowerCase();
+      const normKelas = normalizeKelas(a.kelas);
+      const kKey = normalizeKelasKey(normKelas);
+      if (!mLower || !kKey) continue;
+
+      let grp = byMapel.get(mLower);
+      if (!grp) {
+        grp = {
+          kode_mapel: a.kode_mapel,
+          nama_mapel: a.nama_mapel || mapelNameMap.get(mLower) || a.kode_mapel,
+          kelasMap: new Map<string, string>(),
+        };
+        byMapel.set(mLower, grp);
+      }
+      if (!grp.kelasMap.has(kKey)) {
+        grp.kelasMap.set(kKey, normKelas);
+      }
+    }
+
+    let terkirimSlots = 0;
+    let lengkapSlots = 0;
+    let sebagianSlots = 0;
+    let belumSlots = 0;
+
+    const mapelGroups: TeacherTeachingMapelGroup[] = Array.from(byMapel.values()).map((grp) => {
+      const sortedKelas = Array.from(grp.kelasMap.values()).sort(compareRombel);
+      const kelasList = sortedKelas.map((kelas) => {
+        const kKey = normalizeKelasKey(kelas);
+        const cellKey = `${kKey}::${grp.kode_mapel.toLowerCase()}`;
+        const totalSiswa = totalSiswaByKelasKey.get(kKey) ?? 0;
+        const isSent = Boolean(statusObjByCell.get(cellKey)?.is_sent);
+        const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
+        const percent = isSent
+          ? 100
+          : totalSiswa > 0
+            ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+            : 0;
+
+        let status: "terkirim" | "lengkap" | "sebagian" | "belum";
+        if (isSent) {
+          status = "terkirim";
+          terkirimSlots++;
+        } else if (totalSiswa > 0 && siswaTernilai >= totalSiswa) {
+          status = "lengkap";
+          lengkapSlots++;
+        } else if (siswaTernilai > 0) {
+          status = "sebagian";
+          sebagianSlots++;
+        } else {
+          status = "belum";
+          belumSlots++;
+        }
+
+        return {
+          kelas,
+          siswa_ternilai: siswaTernilai,
+          total_siswa: totalSiswa,
+          percent,
+          is_sent: isSent,
+          status,
+        };
+      });
+
+      return {
+        kode_mapel: grp.kode_mapel,
+        nama_mapel: grp.nama_mapel,
+        kelas_list: kelasList,
+      };
+    });
+
+    const totalSlots = terkirimSlots + lengkapSlots + sebagianSlots + belumSlots;
+    const isConnected = totalSlots > 0;
+    if (isConnected) guruTerhubung++;
+    totalSlotAktif += totalSlots;
+
+    return {
+      guru_id: guru.id,
+      guru_nama: guru.nama_user,
+      username: guru.username,
+      no_wa: guru.no_wa,
+      email: guru.email,
+      is_connected: isConnected,
+      total_slots: totalSlots,
+      terkirim_slots: terkirimSlots,
+      lengkap_slots: lengkapSlots,
+      sebagian_slots: sebagianSlots,
+      belum_slots: belumSlots,
+      mapel_groups: mapelGroups,
+    };
+  });
+
+  // Urutkan: guru terhubung lebih dulu, lalu alfabetis berdasarkan nama
+  teacherItems.sort((a, b) => {
+    if (a.is_connected !== b.is_connected) return a.is_connected ? -1 : 1;
+    return a.guru_nama.localeCompare(b.guru_nama, "id");
+  });
+
+  return {
+    total_guru: allTeachers.length,
+    guru_terhubung: guruTerhubung,
+    guru_belum_terhubung: allTeachers.length - guruTerhubung,
+    total_slot_aktif: totalSlotAktif,
+    teachers: teacherItems,
+  };
+}
+
+/**
+ * Laporan keterhubungan guru pengampu per mata pelajaran pada satu kelas (untuk Wali Kelas).
+ */
+export function getClassConnectedTeachers(
+  madrasahId: MadrasahId,
+  kelas: string,
+  tahun?: string,
+  semester?: string
+): ClassConnectedTeachersReport {
+  const normKelas = normalizeKelas(kelas);
+  const targetKelasKey = normalizeKelasKey(normKelas);
+
+  const { totalSiswaByKelasKey, statusObjByCell, gradedByCell } = buildPeriodGradeIndexes(
+    madrasahId,
+    tahun,
+    semester
+  );
+  const totalSiswa = totalSiswaByKelasKey.get(targetKelasKey) ?? 0;
+
+  const mapelList = getMapelList(madrasahId);
+  const allUsers = getAllUsers(madrasahId);
+  const userById = new Map<string, User>();
+  for (const u of allUsers) {
+    userById.set(u.id, u);
+  }
+
+  const classAssignments = getTeacherAssignments(madrasahId).filter(
+    (a) => normalizeKelasKey(a.kelas) === targetKelasKey
+  );
+
+  // Kelompokkan penugasan kelas ini per kode_mapel (case-insensitive)
+  const assignsByMapel = new Map<string, TeacherAssignment[]>();
+  for (const a of classAssignments) {
+    const mLower = a.kode_mapel.toLowerCase();
+    const arr = assignsByMapel.get(mLower) || [];
+    arr.push(a);
+    assignsByMapel.set(mLower, arr);
+  }
+
+  const uniqueTeachersMap = new Map<
+    string,
+    { guru_id: string; guru_nama: string; no_wa?: string; email?: string; mapelSet: Set<string> }
+  >();
+
+  let mapelTerhubung = 0;
+
+  const items: ClassMapelTeacherStatus[] = mapelList.map((m) => {
+    const mLower = m.kode_mapel.toLowerCase();
+    const matchedAssigns = assignsByMapel.get(mLower) || [];
+
+    const seenGuru = new Set<string>();
+    const teachers: ClassMapelTeacherStatus["teachers"] = [];
+
+    for (const a of matchedAssigns) {
+      if (seenGuru.has(a.guru_id)) continue;
+      seenGuru.add(a.guru_id);
+      const user = userById.get(a.guru_id);
+      const guruNama = user?.nama_user || a.guru_nama;
+
+      teachers.push({
+        guru_id: a.guru_id,
+        guru_nama: guruNama,
+        username: user?.username,
+        no_wa: user?.no_wa,
+        email: user?.email,
+      });
+
+      let ut = uniqueTeachersMap.get(a.guru_id);
+      if (!ut) {
+        ut = {
+          guru_id: a.guru_id,
+          guru_nama: guruNama,
+          no_wa: user?.no_wa,
+          email: user?.email,
+          mapelSet: new Set<string>(),
+        };
+        uniqueTeachersMap.set(a.guru_id, ut);
+      }
+      ut.mapelSet.add(m.nama_mapel);
+    }
+
+    const isConnected = teachers.length > 0;
+    if (isConnected) mapelTerhubung++;
+
+    const cellKey = `${targetKelasKey}::${mLower}`;
+    const stat = statusObjByCell.get(cellKey);
+    const isSent = Boolean(stat?.is_sent);
+    const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
+    const percent = isSent
+      ? 100
+      : totalSiswa > 0
+        ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+        : 0;
+
+    let status: ClassMapelTeacherStatus["status"];
+    if (isSent) status = "terkirim";
+    else if (totalSiswa > 0 && siswaTernilai >= totalSiswa) status = "lengkap";
+    else if (siswaTernilai > 0) status = "sebagian";
+    else status = "belum";
+
+    return {
+      kode_mapel: m.kode_mapel,
+      nama_mapel: m.nama_mapel,
+      kelompok: m.kelompok,
+      teachers,
+      is_connected: isConnected,
+      siswa_ternilai: siswaTernilai,
+      total_siswa: totalSiswa,
+      percent,
+      is_sent: isSent,
+      tanggal_kirim: stat?.tanggal_kirim,
+      status,
+    };
+  });
+
+  const unique_teachers = Array.from(uniqueTeachersMap.values())
+    .map((ut) => ({
+      guru_id: ut.guru_id,
+      guru_nama: ut.guru_nama,
+      no_wa: ut.no_wa,
+      email: ut.email,
+      mapel_list: Array.from(ut.mapelSet),
+    }))
+    .sort((a, b) => a.guru_nama.localeCompare(b.guru_nama, "id"));
+
+  return {
+    kelas: normKelas,
+    total_mapel: mapelList.length,
+    mapel_terhubung: mapelTerhubung,
+    mapel_belum_terhubung: mapelList.length - mapelTerhubung,
+    unique_teachers,
+    items,
+  };
 }
 
 // =====================================================================

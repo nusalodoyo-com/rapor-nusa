@@ -1032,6 +1032,7 @@ export default function HomePage() {
             onUserUpdated={u => setCurrentUser(u)}
             onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
             onOpenWelcome={() => setIsWelcomeModalOpen(true)}
+            isWelcomeOpen={isWelcomeModalOpen}
             onLogout={handleLogout}
             isMobileSidebarOpen={isMobileSidebarOpen}
             onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
