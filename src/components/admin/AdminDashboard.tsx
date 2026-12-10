@@ -63,6 +63,9 @@ import {
   saveKamadTtd,
   resetTeacherPassword,
   resetAllTeachersPassword,
+  resetGuruAssignments,
+  resetAllGuruAssignments,
+  resetMapelToDefault,
   exportMadrasahBackup,
   importMadrasahBackup,
 } from "@/lib/storage";
@@ -611,6 +614,36 @@ export default function AdminDashboard({
     }
   };
 
+  const handleResetTeacherAssignments = (guruId: string, guruNama: string) => {
+    if (
+      confirm(
+        `Reset seluruh pengaturan mapel & kelas mengajar untuk "${guruNama}"?\n\nGuru tersebut akan diminta memilih ulang tugas mapel & kelas saat masuk kembali. Nilai siswa yang sudah diinput TETAP AMAN.`
+      )
+    ) {
+      const res = resetGuruAssignments(madrasahId, guruId);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
+  const handleResetAllAssignments = () => {
+    if (
+      confirm(
+        `Reset SEMUA pengaturan mapel & kelas / plotting mengajar (${assignments.length} tugas) di ${config.nama_madrasah}?\n\nSeluruh guru dapat memilih ulang mapel & kelas mereka. Nilai siswa & daftar wali kelas TETAP AMAN.`
+      )
+    ) {
+      const res = resetAllGuruAssignments(madrasahId);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
   // ==================== HANDLERS: WALI KELAS ====================
   const handleSetWali = (e: React.FormEvent) => {
     e.preventDefault();
@@ -739,6 +772,21 @@ export default function AdminDashboard({
   const handleDeleteMapel = (m: Mapel) => {
     if (confirm(`Hapus mata pelajaran "${m.nama_mapel}" (${m.kode_mapel})?`)) {
       const res = deleteMapel(madrasahId, m.id);
+      setMessage({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        refreshData(true);
+        onMasterDataUpdated?.();
+      }
+    }
+  };
+
+  const handleResetMapelKurikulum = () => {
+    if (
+      confirm(
+        `Kembalikan daftar mata pelajaran ${config.jenjang} ke standar bawaan KMA 1503?\n\nPerubahan mapel kustom akan diganti ke daftar baku KMA 1503, namun nilai siswa yang tersimpan TETAP AMAN.`
+      )
+    ) {
+      const res = resetMapelToDefault(madrasahId);
       setMessage({ type: res.success ? "success" : "error", text: res.message });
       if (res.success) {
         refreshData(true);
@@ -2054,7 +2102,18 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   Pantau guru yang sudah terhubung memilih tugas kelas &amp; mapel beserta progres pengisian nilainya.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {teachersOverview.guru_terhubung > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetAllAssignments}
+                    className="btn-retro bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-300 px-3 py-1.5 text-xs font-black flex items-center gap-1.5"
+                    title="Reset seluruh pilihan mapel & kelas semua guru di madrasah ini (nilai siswa tetap aman)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Semua Tugas Guru</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setActiveTab("plotting")}
@@ -2250,19 +2309,30 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           {t.is_connected ? (
-                            <div className="flex flex-wrap items-center justify-center gap-1 text-[10px]">
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold" title="Sudah dikirim ke Wali Kelas">
-                                {t.terkirim_slots} Kirim
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold" title="Nilai lengkap 100% (belum kirim)">
-                                {t.lengkap_slots} Lengkap
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 font-bold" title="Sebagian siswa terisi">
-                                {t.sebagian_slots} Proses
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-bold" title="Belum ada nilai">
-                                {t.belum_slots} Belum
-                              </span>
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-center gap-1 text-[10px]">
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold" title="Sudah dikirim ke Wali Kelas">
+                                  {t.terkirim_slots} Kirim
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold" title="Nilai lengkap 100% (belum kirim)">
+                                  {t.lengkap_slots} Lengkap
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 font-bold" title="Sebagian siswa terisi">
+                                  {t.sebagian_slots} Proses
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-bold" title="Belum ada nilai">
+                                  {t.belum_slots} Belum
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleResetTeacherAssignments(t.guru_id, t.guru_nama)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-50 hover:bg-rose-50 text-amber-900 hover:text-rose-800 border border-amber-300 hover:border-rose-300 transition"
+                                title={`Reset pilihan mapel & kelas untuk ${t.guru_nama}`}
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Reset Mapel</span>
+                              </button>
                             </div>
                           ) : (
                             <span className="text-[11px] text-slate-400">-</span>
@@ -2482,6 +2552,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                           </td>
                           <td className="py-2 px-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
+                              {teacherOv?.is_connected && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetTeacherAssignments(t.id, t.nama_user)}
+                                  className="p-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 font-black"
+                                  title="Reset Mapel & Kelas Mengajar"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleResetSinglePassword(t)}
@@ -2728,6 +2808,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={assignments.length === 0}
+                  onClick={handleResetAllAssignments}
+                  className="btn-retro bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-300 px-2.5 py-1.5 text-xs flex items-center gap-1 font-black disabled:opacity-40"
+                  title="Reset seluruh plotting mengajar di madrasah ini (nilai siswa tetap aman)"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Semua Plotting ({assignments.length})</span>
+                </button>
                 <select
                   value={plotFilterKelas}
                   onChange={e => setPlotFilterKelas(e.target.value)}
@@ -3282,13 +3372,24 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
             </div>
 
             <div className="lg:col-span-2 card-retro p-5 space-y-4 bg-white">
-              <div className="border-b-2 border-retro-border pb-3">
-                <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider">
-                  Daftar Mata Pelajaran &amp; KKM ({mapelList.length} Mapel)
-                </h4>
-                <p className="text-[11px] text-slate-500 font-bold">
-                  Perubahan KKM dan mapel otomatis tersinkronisasi ke Penilaian Guru, Legger, dan Rapor.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-3">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-black text-retro-black uppercase tracking-wider">
+                    Daftar Mata Pelajaran &amp; KKM ({mapelList.length} Mapel)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 font-bold">
+                    Perubahan KKM dan mapel otomatis tersinkronisasi ke Penilaian Guru, Legger, dan Rapor.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetMapelKurikulum}
+                  className="btn-retro bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 px-3 py-1.5 text-xs font-black flex items-center gap-1.5"
+                  title="Kembalikan daftar mata pelajaran ke standar resmi KMA 1503 (nilai siswa tetap aman)"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Mapel ke Standar KMA 1503</span>
+                </button>
               </div>
               <div className="overflow-x-auto rounded-xl border-2 border-retro-border max-h-[420px] overflow-y-auto">
                 <table className="w-full text-xs text-left">

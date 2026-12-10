@@ -142,6 +142,22 @@ function rehydrateUserFromSession(session: PersistedSession): User | null {
   return { ...found, madrasah_id: mid };
 }
 
+function clearSkipAssignModalSessionKeys() {
+  if (typeof window === "undefined" || typeof sessionStorage === "undefined") return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith("rapor_nusa_skip_assign_modal_")) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
 export default function HomePage() {
   // 1. Multi-Madrasah Tenant State
   const [selectedMadrasah, setSelectedMadrasah] = useState<MadrasahId | null>(null);
@@ -473,6 +489,7 @@ export default function HomePage() {
 
   const handleLogout = () => {
     savePersistedSession(null);
+    clearSkipAssignModalSessionKeys();
     setCurrentUser(null);
     setUsernameInput("");
     setPasswordInput("");

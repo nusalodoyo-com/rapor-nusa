@@ -196,6 +196,18 @@ export default function SessionLockModal({
     return Array.from(map.values());
   }, [selectedPairs]);
 
+  // Tutup modal saat menekan tombol Escape bila onClose tersedia
+  useEffect(() => {
+    if (!isOpen || !onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const activeKKM = activeMapelObj
@@ -307,12 +319,13 @@ export default function SessionLockModal({
                 </p>
               </div>
             </div>
-            {canDismiss && onClose && (
+            {onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition shrink-0"
-                title="Tutup"
+                aria-label="Tutup dan lewati pemilihan mapel"
+                title="Tutup / Lewati pemilihan mapel"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -610,13 +623,13 @@ export default function SessionLockModal({
                 : "Minimal pilih 1 pasangan Mata Pelajaran & Kelas"}
             </span>
             <div className="flex items-center gap-2">
-              {canDismiss && onClose && (
+              {onClose && (
                 <button
                   type="button"
                   onClick={onClose}
                   className="btn-secondary px-4 py-2 text-xs font-bold"
                 >
-                  Batal
+                  {(initialAssignments?.length || 0) === 0 ? "Lewati / Pilih Nanti" : "Batal"}
                 </button>
               )}
               <button

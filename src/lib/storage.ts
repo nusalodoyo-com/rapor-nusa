@@ -188,6 +188,9 @@ export function invalidateQueryCache(prefixPattern?: string): void {
   }
 }
 
+// Marker migrasi satu-kali untuk reset penugasan mapel/kelas lama akun nusa101 (MTs)
+const NUSA101_RESET_MARKER = "rapor_nusa_mts_nusa101_assign_reset_20261210_v1";
+
 // Inisialisasi awal non-destruktif untuk kedua madrasah:
 // HANYA seed jika key belum pernah ada (=== null) agar edit/hapus Admin tidak pernah hilang saat reload.
 export function initializeLocalStorage(): void {
@@ -220,6 +223,39 @@ export function initializeLocalStorage(): void {
       setLocalData(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS);
     }
   });
+
+  // Reset satu-kali idempoten untuk pengaturan mapel & kelas lama akun nusa101 (MTs)
+  if (!hasLocalKey(NUSA101_RESET_MARKER)) {
+    resetGuruAssignments("mts", "guru-mts-001");
+    // Bersihkan juga sisa penugasan apabila pernah tersimpan dengan guru_id berbeda tetapi bernama/username nusa101
+    const mtsKeys = getStorageKeys("mts");
+    const currentAssigns = getTeacherAssignments("mts");
+    const cleaned = currentAssigns.filter(
+      (a) =>
+        a.guru_id !== "nusa101" &&
+        !a.guru_nama.toLowerCase().includes("a. munawir fajri")
+    );
+    if (cleaned.length !== currentAssigns.length) {
+      saveTeacherAssignments("mts", cleaned);
+    }
+    // Pastikan sisa key lokal terkait nusa101 ikut bersih
+    try {
+      localStorage.removeItem("rapor_nusa_locked_session_guru-mts-001");
+      localStorage.removeItem("rapor_nusa_locked_session_nusa101");
+      localStorage.removeItem("rapor_nusa_guru_last_step_mts_guru-mts-001");
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem("rapor_nusa_skip_assign_modal_mts_guru-mts-001");
+      }
+    } catch {
+      // Abaikan error storage bila diblokir
+    }
+    setLocalData(NUSA101_RESET_MARKER, "done");
+    invalidateQueryCache("mts");
+    // Pastikan key assignments tetap valid meski sebelumnya kosong
+    if (!hasLocalKey(mtsKeys.ASSIGNMENTS)) {
+      setLocalData(mtsKeys.ASSIGNMENTS, []);
+    }
+  }
 }
 
 // Helper deteksi perangkat user
@@ -913,6 +949,133 @@ export function saveGuruSelfAssignments(
   };
 }
 
+/**
+ * Menghapus seluruh penugasan mapel & kelas milik satu guru (berdasarkan ID atau username),
+ * beserta sisa state UI/sesi lokalnya. Nilai siswa di keys.NILAI TIDAK disentuh.
+ */
+export function resetGuruAssignments(
+  madrasahId: MadrasahId,
+  guruIdOrUsername: string
+): { success: boolean; removedCount: number; message: string } {
+  const query = (guruIdOrUsername || "").trim();
+  if (!query) {
+    return { success: false, removedCount: 0, message: "ID atau username guru tidak valid!" };
+  }
+
+  const queryLower = query.toLowerCase();
+  const allUsers = getAllUsers(madrasahId);
+  const matchedUser = allUsers.find(
+    (u) => u.id === query || u.username.trim().toLowerCase() === queryLower
+  );
+
+  const targetId = matchedUser?.id || query;
+  const targetUsername = matchedUser?.username?.trim().toLowerCase();
+  const displayName = matchedUser?.nama_user || targetId;
+
+  const existing = getTeacherAssignments(madrasahId);
+  const remaining = existing.filter((a) => {
+    if (a.guru_id === targetId) return false;
+    if (targetUsername && a.guru_id.toLowerCase() === targetUsername) return false;
+    return true;
+  });
+  const removedCount = existing.length - remaining.length;
+
+  saveTeacherAssignments(madrasahId, remaining);
+
+  if (typeof window !== "undefined") {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (
+          k === `rapor_nusa_guru_last_step_${madrasahId}_${targetId}` ||
+          (k.startsWith("rapor_nusa_locked_session_") &&
+            (k.includes(targetId) || (targetUsername && k.toLowerCase().includes(targetUsername))))
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem(`rapor_nusa_skip_assign_modal_${madrasahId}_${targetId}`);
+        if (targetUsername) {
+          sessionStorage.removeItem(`rapor_nusa_skip_assign_modal_${madrasahId}_${targetUsername}`);
+        }
+      }
+    } catch {
+      // Abaikan error bila storage dibatasi
+    }
+  }
+
+  invalidateQueryCache(madrasahId);
+
+  return {
+    success: true,
+    removedCount,
+    message:
+      removedCount > 0
+        ? `Pengaturan mapel & kelas untuk ${displayName} berhasil direset (${removedCount} tugas dihapus). Nilai siswa tetap aman.`
+        : `Pengaturan mapel & kelas untuk ${displayName} sudah kosong (0 tugas dihapus). Nilai siswa tetap aman.`,
+  };
+}
+
+/**
+ * Mengosongkan seluruh penugasan mengajar (mapel & kelas) seluruh guru pada madrasahId,
+ * tanpa menghapus nilai siswa maupun daftar wali kelas.
+ */
+export function resetAllGuruAssignments(
+  madrasahId: MadrasahId
+): { success: boolean; removedCount: number; message: string } {
+  const existing = getTeacherAssignments(madrasahId);
+  const removedCount = existing.length;
+
+  saveTeacherAssignments(madrasahId, []);
+
+  if (typeof window !== "undefined") {
+    try {
+      const lsRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (
+          k.startsWith(`rapor_nusa_guru_last_step_${madrasahId}_`) ||
+          k.startsWith("rapor_nusa_locked_session_")
+        ) {
+          lsRemove.push(k);
+        }
+      }
+      lsRemove.forEach((k) => localStorage.removeItem(k));
+
+      if (typeof sessionStorage !== "undefined") {
+        const ssRemove: string[] = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith(`rapor_nusa_skip_assign_modal_${madrasahId}_`)) {
+            ssRemove.push(k);
+          }
+        }
+        ssRemove.forEach((k) => sessionStorage.removeItem(k));
+      }
+    } catch {
+      // Abaikan error bila storage dibatasi
+    }
+  }
+
+  invalidateQueryCache(madrasahId);
+
+  return {
+    success: true,
+    removedCount,
+    message: `Seluruh pengaturan mapel & kelas (${removedCount} tugas) berhasil direset. Nilai siswa tetap aman.`,
+  };
+}
+
+// Alias kompatibilitas bila ada caller memakai nama TeacherAssignments
+export const resetTeacherAssignments = resetGuruAssignments;
+export const resetAllTeacherAssignments = resetAllGuruAssignments;
+
 // =====================================================================
 // 4. PENUGASAN WALI KELAS (HOMEROOM ASSIGNMENTS)
 // =====================================================================
@@ -1578,6 +1741,25 @@ export function deleteMapel(
   setLocalData(keys.MAPEL, next);
   invalidateQueryCache(madrasahId);
   return { success: true, message: "Mata pelajaran berhasil dihapus." };
+}
+
+/**
+ * Memulihkan daftar mata pelajaran ke daftar bawaan resmi KMA 1503 (SEED_MAPEL_MTS / SEED_MAPEL_MA)
+ * tanpa menghapus data nilai siswa yang sudah tersimpan.
+ */
+export function resetMapelToDefault(
+  madrasahId: MadrasahId
+): { success: boolean; count: number; message: string } {
+  const keys = getStorageKeys(madrasahId);
+  const seed = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
+  const freshCopy = seed.map((m) => ({ ...m }));
+  setLocalData(keys.MAPEL, freshCopy);
+  invalidateQueryCache(madrasahId);
+  return {
+    success: true,
+    count: freshCopy.length,
+    message: `Daftar mata pelajaran berhasil dikembalikan ke bawaan KMA 1503 (${freshCopy.length} mapel). Nilai siswa tetap aman.`,
+  };
 }
 
 export function getEkskulList(madrasahId: MadrasahId): Ekskul[] {

@@ -328,9 +328,18 @@ export default function GuruDashboard({
     return filtered.length > 0 ? filtered : assignedMapels;
   }, [hasOfficialAssignments, selectedKelas, myAssignments, mapelList, assignedMapels]);
 
+  const skipStorageKey = `rapor_nusa_skip_assign_modal_${madrasahId}_${currentUser.id}`;
+
   // Modal Konfigurasi Tugas Mengajar (Multi-Select Kelas & Mapel)
   const [isSessionModalOpen, setIsSessionModalOpen] = useState<boolean>(false);
-  const [hasDismissedConfigModal, setHasDismissedConfigModal] = useState<boolean>(false);
+  const [hasDismissedConfigModal, setHasDismissedConfigModal] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return sessionStorage.getItem(skipStorageKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [isUploadLockedState, setIsUploadLockedState] = useState<boolean>(false);
 
   // Stepper 5 Langkah:
@@ -342,10 +351,24 @@ export default function GuruDashboard({
   const [activeStep, setActiveStep] = useState<number>(3);
   const kelasSelectRef = useRef<HTMLSelectElement>(null);
 
-  // Reset status dismiss saat user atau madrasah berganti
+  // Sinkronkan status dismiss dari sessionStorage setiap madrasah, user, atau penugasan berubah
   useEffect(() => {
-    setHasDismissedConfigModal(false);
-  }, [currentUser.id, madrasahId]);
+    if (typeof window === "undefined") return;
+    try {
+      setHasDismissedConfigModal(sessionStorage.getItem(skipStorageKey) === "true");
+    } catch {
+      setHasDismissedConfigModal(false);
+    }
+  }, [skipStorageKey, assignmentsVersion]);
+
+  const markConfigModalSkipped = useCallback(() => {
+    setHasDismissedConfigModal(true);
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem(skipStorageKey, "true");
+      } catch {}
+    }
+  }, [skipStorageKey]);
 
   // Buka Welcome Screen otomatis saat guru login pertama kali (HANYA bila parent tidak menyediakan onOpenWelcome)
   useEffect(() => {
@@ -367,11 +390,20 @@ export default function GuruDashboard({
   }, [isTableDirty, isCapaianDirty]);
 
   // Urutan Alur Exact: Guru login -> baca WelcomeGuruModal -> setelah !effectiveWelcomeOpen,
-  // jika guru (non-admin) belum memiliki penugasan tersimpan, otomatis buka modal Konfigurasi Tugas Mengajar.
+  // jika guru (non-admin) belum memiliki penugasan tersimpan dan belum memilih Lewati di sesi ini,
+  // otomatis buka modal Konfigurasi Tugas Mengajar.
   useEffect(() => {
     if (currentUser.role === "admin" || currentUser.is_super_admin) return;
     if (effectiveWelcomeOpen) return;
-    if (myAssignments.length === 0 && !hasDismissedConfigModal) {
+    let skippedInSession = hasDismissedConfigModal;
+    if (typeof window !== "undefined") {
+      try {
+        if (sessionStorage.getItem(skipStorageKey) === "true") {
+          skippedInSession = true;
+        }
+      } catch {}
+    }
+    if (myAssignments.length === 0 && !skippedInSession) {
       setIsSessionModalOpen(true);
     }
   }, [
@@ -380,6 +412,7 @@ export default function GuruDashboard({
     effectiveWelcomeOpen,
     myAssignments.length,
     hasDismissedConfigModal,
+    skipStorageKey,
   ]);
 
   const handleSaveAssignments = (
@@ -393,6 +426,11 @@ export default function GuruDashboard({
       currentUser.nama_user,
       pairs
     );
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.removeItem(skipStorageKey);
+      } catch {}
+    }
     setAssignmentsVersion((v) => v + 1);
     setProgressVersion((v) => v + 1);
     setIsSessionModalOpen(false);
@@ -2300,6 +2338,35 @@ export default function GuruDashboard({
               </div>
             )}
 
+            {/* Banner Mode Akses Bebas bila guru belum memfilter mapel & kelas tugas */}
+            {!hasOfficialAssignments &&
+              currentUser.role !== "admin" &&
+              !currentUser.is_super_admin && (
+                <div className="p-4 rounded-xl bg-teal-50/90 border border-teal-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Layers className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="text-xs font-bold text-teal-950 uppercase tracking-wide">
+                        Mode Akses Bebas — Daftar Mapel &amp; Kelas Tugas Belum Difilter
+                      </h4>
+                      <p className="text-xs text-teal-900 font-normal leading-relaxed mt-0.5">
+                        Saat ini Anda dapat mengakses seluruh mata pelajaran dan kelas di madrasah.
+                        Pilih mapel &amp; kelas yang Anda ampu agar daftar kerja lebih ringkas,
+                        progres lebih akurat, dan status Anda terhubung ke Admin serta Wali Kelas.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsSessionModalOpen(true)}
+                    className="btn-primary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-xs"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Pilih Mapel &amp; Kelas Tugas Sekarang</span>
+                  </button>
+                </div>
+              )}
+
             {/* ================================================================= */}
             {/* LANGKAH 1: PILIH KELAS & MATA PELAJARAN (INDIKATOR PROGRES)       */}
             {/* ================================================================= */}
@@ -3402,7 +3469,7 @@ export default function GuruDashboard({
           isOpen={isSessionModalOpen}
           onClose={() => {
             setIsSessionModalOpen(false);
-            setHasDismissedConfigModal(true);
+            markConfigModalSkipped();
           }}
           currentUser={currentUser}
           allKelas={sortedKelas}
@@ -3411,11 +3478,7 @@ export default function GuruDashboard({
           currentKodeMapel={selectedKodeMapel}
           initialAssignments={myAssignments}
           onSaveAssignments={handleSaveAssignments}
-          canDismiss={
-            hasOfficialAssignments ||
-            currentUser.role === "admin" ||
-            Boolean(currentUser.is_super_admin)
-          }
+          canDismiss={true}
         />
       </div>
     </div>
