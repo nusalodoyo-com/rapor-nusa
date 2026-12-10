@@ -1,0 +1,9 @@
+name = "rapor-madrasah"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "out"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rapor-madrasah-db"
+database_id = "ac3ad1ad-abb3-4be3-9d6d-2ee837e344f1"
+migrations_dir = "migrations-d1"

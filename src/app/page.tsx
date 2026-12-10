@@ -11,6 +11,7 @@ import {
 } from "@/types";
 import {
   initializeLocalStorage,
+  hydrateFromD1,
   loginUser,
   getAllUsers,
   getAllSiswa,
@@ -252,55 +253,86 @@ export default function HomePage() {
     return opts;
   }, []);
 
-  // Inisialisasi awal + rehydrate sesi login yang tersimpan
+  // Inisialisasi awal + hidrasi D1 penuh + rehydrate sesi login yang tersimpan
   useEffect(() => {
-    initializeLocalStorage();
-    refreshLandingSummary();
+    let cancelled = false;
 
-    const savedSession = loadPersistedSession();
-    if (savedSession) {
-      const restoredUser = rehydrateUserFromSession(savedSession);
-      if (restoredUser) {
-        const isTeacherRestored = restoredUser.role !== "admin" && restoredUser.role !== "kamad";
-        const isNonAdminWali =
-          isTeacherRestored &&
-          Boolean(
-            restoredUser.kelas_diampu &&
-              restoredUser.kelas_diampu !== "-" &&
-              restoredUser.kelas_diampu !== "Semua"
-          );
-        const preferredKelas = isNonAdminWali
-          ? restoredUser.kelas_diampu!.split(",")[0].trim()
-          : undefined;
-        loadMadrasahContext(savedSession.madrasahId, preferredKelas);
-        setCurrentUser(restoredUser);
-        if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
-          setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
+    async function bootApplication() {
+      initializeLocalStorage();
+      await Promise.all([hydrateFromD1("mts"), hydrateFromD1("ma")]);
+      if (cancelled) return;
+
+      refreshLandingSummary();
+
+      const savedSession = loadPersistedSession();
+      if (savedSession) {
+        const restoredUser = rehydrateUserFromSession(savedSession);
+        if (restoredUser) {
+          const isTeacherRestored = restoredUser.role !== "admin" && restoredUser.role !== "kamad";
+          const isNonAdminWali =
+            isTeacherRestored &&
+            Boolean(
+              restoredUser.kelas_diampu &&
+                restoredUser.kelas_diampu !== "-" &&
+                restoredUser.kelas_diampu !== "Semua"
+            );
+          const preferredKelas = isNonAdminWali
+            ? restoredUser.kelas_diampu!.split(",")[0].trim()
+            : undefined;
+          loadMadrasahContext(savedSession.madrasahId, preferredKelas);
+          setCurrentUser(restoredUser);
+          if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
+            setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
+          } else {
+            setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+          }
         } else {
-          setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+          savePersistedSession(null);
+          const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
+          if (savedMid === "mts" || savedMid === "ma") {
+            loadMadrasahContext(savedMid);
+          }
         }
       } else {
-        savePersistedSession(null);
         const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
         if (savedMid === "mts" || savedMid === "ma") {
           loadMadrasahContext(savedMid);
         }
       }
-    } else {
-      const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
-      if (savedMid === "mts" || savedMid === "ma") {
-        loadMadrasahContext(savedMid);
+
+      if (!cancelled) {
+        setIsLoadingApp(false);
       }
     }
 
-    const timer = setTimeout(() => {
-      setIsLoadingApp(false);
-    }, 300);
+    void bootApplication();
 
     return () => {
-      clearTimeout(timer);
+      cancelled = true;
     };
   }, [loadMadrasahContext, refreshLandingSummary]);
+
+  // Sinkronkan ulang state UI bila hidrasi D1 selesai di latar belakang
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleD1Hydrated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ madrasahId?: MadrasahId }>).detail;
+      refreshLandingSummary();
+      if (selectedMadrasah && (!detail?.madrasahId || detail.madrasahId === selectedMadrasah)) {
+        const opts = getDropdownOptions(selectedMadrasah);
+        setDropdowns(opts);
+        setFilterKelas(prev => (prev && opts.kelas.includes(prev) ? prev : opts.kelas[0] || ""));
+        setSchoolConfig(getSchoolConfig(selectedMadrasah));
+        setAcademicPeriods(getAcademicPeriods(selectedMadrasah));
+        const curAct = getActivePeriod(selectedMadrasah);
+        setActivePeriodState(curAct);
+        setFilterTahun(curAct.tahun);
+        setFilterSemester(curAct.semester);
+      }
+    };
+    window.addEventListener("rapor-d1-hydrated", handleD1Hydrated);
+    return () => window.removeEventListener("rapor-d1-hydrated", handleD1Hydrated);
+  }, [selectedMadrasah, refreshLandingSummary]);
 
   // Shortcut Ctrl+K hanya aktif saat sudah login
   useEffect(() => {
@@ -345,6 +377,7 @@ export default function HomePage() {
 
   const handleSelectMadrasah = (mid: MadrasahId) => {
     loadMadrasahContext(mid);
+    void hydrateFromD1(mid);
   };
 
   const handleSelectPeriod = (periodId: string) => {
@@ -382,6 +415,7 @@ export default function HomePage() {
     if (currentUser && currentUser.role === "admin" && currentUser.is_super_admin) {
       const nextMid: MadrasahId = validTarget || (selectedMadrasah === "mts" ? "ma" : "mts");
       loadMadrasahContext(nextMid);
+      void hydrateFromD1(nextMid);
       setCurrentUser({
         ...currentUser,
         madrasah_id: nextMid,
@@ -411,6 +445,7 @@ export default function HomePage() {
 
     if (validTarget) {
       loadMadrasahContext(validTarget);
+      void hydrateFromD1(validTarget);
     } else {
       setSelectedMadrasah(null);
       localStorage.removeItem("rapor_nusa_active_mid");

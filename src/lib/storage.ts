@@ -47,7 +47,7 @@ import {
   SEED_CLASSES_MTS,
   SEED_CLASSES_MA,
 } from "./constants/seedData";
-import { supabase, isSupabaseConfigured } from "./supabase/client";
+import { d1Client, isD1Configured } from "./supabase/client";
 import {
   normalizeKelas,
   normalizeKelasName,
@@ -107,6 +107,7 @@ function getStorageKeys(madrasahId: MadrasahId) {
     HOMEROOMS: `rapor_nusa_${madrasahId}_homerooms_v2`,
     BOBOT: `rapor_nusa_${madrasahId}_bobot_v2`,
     STATUS_KIRIM: `rapor_nusa_${madrasahId}_status_kirim_v2`,
+    UPLOAD_LOCKS: `rapor_nusa_${madrasahId}_upload_locks_v2`,
     SISWA: `rapor_nusa_${madrasahId}_siswa_v2`,
     MAPEL: `rapor_nusa_${madrasahId}_mapel_v2`,
     EKSKUL: `rapor_nusa_${madrasahId}_ekskul_v2`,
@@ -125,34 +126,87 @@ function getStorageKeys(madrasahId: MadrasahId) {
   };
 }
 
-function hasLocalKey(key: string): boolean {
-  if (typeof window === "undefined") return false;
+export interface UploadLockRecord {
+  id: string;
+  madrasah_id: MadrasahId;
+  kode_mapel: string;
+  kelas: string;
+  tahun_ajaran: string;
+  semester: string;
+  is_locked: boolean;
+  updated_at?: string;
+}
+
+// =====================================================================
+// IN-MEMORY STORE (HYDRATED FROM CLOUDFLARE D1, ZERO LOCALSTORAGE DATA)
+// =====================================================================
+const memoryStore = new Map<string, unknown>();
+const d1HydratedMap = new Map<MadrasahId, boolean>();
+const d1HydrateInFlight = new Map<MadrasahId, Promise<boolean>>();
+
+function hasStoreKey(key: string): boolean {
+  return memoryStore.has(key);
+}
+
+function getStoreData<T>(key: string, defaultVal: T): T {
+  if (!memoryStore.has(key)) return defaultVal;
+  const val = memoryStore.get(key);
+  if (Array.isArray(val)) {
+    return [...val] as unknown as T;
+  }
+  if (val !== null && typeof val === "object") {
+    return { ...(val as Record<string, unknown>) } as unknown as T;
+  }
+  return val as T;
+}
+
+function setStoreData<T>(key: string, val: T): boolean {
+  if (Array.isArray(val)) {
+    memoryStore.set(key, [...val]);
+  } else if (val !== null && typeof val === "object") {
+    memoryStore.set(key, { ...(val as Record<string, unknown>) });
+  } else {
+    memoryStore.set(key, val);
+  }
+  return true;
+}
+
+function safeParseJson<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw !== "string") return raw as T;
+  if (!raw.trim()) return fallback;
   try {
-    return localStorage.getItem(key) !== null;
+    return JSON.parse(raw) as T;
   } catch {
-    return false;
+    return fallback;
   }
 }
 
-function getLocalData<T>(key: string, defaultVal: T): T {
-  if (typeof window === "undefined") return defaultVal;
-  try {
-    const raw = localStorage.getItem(key);
-    return raw !== null ? JSON.parse(raw) : defaultVal;
-  } catch {
-    return defaultVal;
-  }
+function toBool(v: unknown, defaultVal = false): boolean {
+  if (v === undefined || v === null) return defaultVal;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v !== 0;
+  if (typeof v === "string") return v === "1" || v.toLowerCase() === "true";
+  return Boolean(v);
 }
 
-function setLocalData<T>(key: string, val: T): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-    return true;
-  } catch (err) {
-    console.error("Storage error:", err);
-    return false;
-  }
+function syncD1(
+  method: "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown
+): void {
+  if (!isD1Configured) return;
+  const req =
+    method === "POST"
+      ? d1Client.post(path, body)
+      : method === "PUT"
+        ? d1Client.put(path, body)
+        : d1Client.del(path, body);
+  req.then((res) => {
+    if (!res.success && res.status && res.status >= 400) {
+      console.warn(`D1 sync [${method} ${path}] note:`, res.message);
+    }
+  }).catch(() => {});
 }
 
 // =====================================================================
@@ -188,73 +242,411 @@ export function invalidateQueryCache(prefixPattern?: string): void {
   }
 }
 
-// Marker migrasi satu-kali untuk reset penugasan mapel/kelas lama akun nusa101 (MTs)
-const NUSA101_RESET_MARKER = "rapor_nusa_mts_nusa101_assign_reset_20261210_v1";
+let legacySessionCleaned = false;
+
+function ensureMemorySeed(mid: MadrasahId): void {
+  const keys = getStorageKeys(mid);
+  const seedUsers = mid === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
+  const seedSiswa = mid === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
+  const seedMapel = mid === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
+  const seedEkskul = mid === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
+  const seedConfig = SCHOOL_CONFIGS[mid];
+
+  if (!hasStoreKey(keys.CONFIG)) setStoreData(keys.CONFIG, { ...seedConfig });
+  if (!hasStoreKey(keys.USERS)) setStoreData(keys.USERS, seedUsers.map((u) => ({ ...u })));
+  if (!hasStoreKey(keys.SISWA)) setStoreData(keys.SISWA, seedSiswa.map((s) => ({ ...s })));
+  if (!hasStoreKey(keys.MAPEL)) setStoreData(keys.MAPEL, seedMapel.map((m) => ({ ...m })));
+  if (!hasStoreKey(keys.EKSKUL)) setStoreData(keys.EKSKUL, seedEkskul.map((e) => ({ ...e })));
+  if (!hasStoreKey(keys.PERIODS)) setStoreData(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS.map((p) => ({ ...p })));
+  if (!hasStoreKey(keys.ASSIGNMENTS)) setStoreData(keys.ASSIGNMENTS, []);
+  if (!hasStoreKey(keys.HOMEROOMS)) setStoreData(keys.HOMEROOMS, []);
+  if (!hasStoreKey(keys.BOBOT)) setStoreData(keys.BOBOT, []);
+  if (!hasStoreKey(keys.STATUS_KIRIM)) setStoreData(keys.STATUS_KIRIM, []);
+  if (!hasStoreKey(keys.UPLOAD_LOCKS)) setStoreData(keys.UPLOAD_LOCKS, []);
+  if (!hasStoreKey(keys.NILAI)) setStoreData(keys.NILAI, []);
+  if (!hasStoreKey(keys.NILAI_EKSKUL)) setStoreData(keys.NILAI_EKSKUL, []);
+  if (!hasStoreKey(keys.RAPOR_WALI)) setStoreData(keys.RAPOR_WALI, []);
+  if (!hasStoreKey(keys.P5RA)) setStoreData(keys.P5RA, []);
+  if (!hasStoreKey(keys.KKTP)) setStoreData(keys.KKTP, []);
+}
+
+function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<string, any>): void {
+  const keys = getStorageKeys(mid);
+
+  const cfg = rawPayload.school_config || rawPayload.config;
+  if (cfg && typeof cfg === "object") {
+    setStoreData(keys.CONFIG, { ...SCHOOL_CONFIGS[mid], ...cfg, id: mid });
+  }
+
+  const users = rawPayload.profiles || rawPayload.users;
+  if (Array.isArray(users) && users.length > 0) {
+    setStoreData(
+      keys.USERS,
+      users.map((u: any) => ({
+        ...u,
+        madrasah_id: mid,
+        is_super_admin: toBool(u.is_super_admin, false),
+      }))
+    );
+  }
+
+  const periods = rawPayload.academic_years || rawPayload.periods;
+  if (Array.isArray(periods) && periods.length > 0) {
+    setStoreData(
+      keys.PERIODS,
+      periods.map((p: any) => ({
+        ...p,
+        is_active: toBool(p.is_active, false),
+      }))
+    );
+  }
+
+  const homeroomsRaw = rawPayload.homerooms || rawPayload.classes;
+  if (Array.isArray(homeroomsRaw)) {
+    const normalizedHomerooms: HomeroomAssignment[] = homeroomsRaw
+      .filter((h: any) => h.wali_guru_id || h.wali_kelas_id)
+      .map((h: any) => ({
+        id: h.id || `wali-${normalizeKelas(h.kelas || h.nama_kelas || "")}`,
+        madrasah_id: mid,
+        kelas: normalizeKelas(h.kelas || h.nama_kelas || ""),
+        wali_guru_id: String(h.wali_guru_id || h.wali_kelas_id || ""),
+        wali_guru_nama: String(h.wali_guru_nama || ""),
+      }));
+    setStoreData(keys.HOMEROOMS, normalizedHomerooms);
+  }
+
+  const siswaRaw = rawPayload.students || rawPayload.siswa;
+  if (Array.isArray(siswaRaw) && siswaRaw.length > 0) {
+    setStoreData(
+      keys.SISWA,
+      siswaRaw.map((s: any) => ({
+        ...s,
+        madrasah_id: mid,
+        kelas: normalizeKelasName(s.kelas || ""),
+      }))
+    );
+  }
+
+  const mapelRaw = rawPayload.subjects || rawPayload.mapel;
+  if (Array.isArray(mapelRaw) && mapelRaw.length > 0) {
+    setStoreData(
+      keys.MAPEL,
+      mapelRaw.map((m: any) => ({
+        ...m,
+        madrasah_id: mid,
+        kkm: Number(m.kkm) || 75,
+        urutan: m.urutan !== undefined ? Number(m.urutan) : undefined,
+      }))
+    );
+  }
+
+  const ekskulRaw = rawPayload.extracurriculars || rawPayload.ekskul;
+  if (Array.isArray(ekskulRaw) && ekskulRaw.length > 0) {
+    setStoreData(keys.EKSKUL, ekskulRaw);
+  }
+
+  const assignsRaw = rawPayload.teacher_assignments || rawPayload.assignments;
+  if (Array.isArray(assignsRaw)) {
+    setStoreData(
+      keys.ASSIGNMENTS,
+      assignsRaw.map((a: any) => ({
+        ...a,
+        madrasah_id: mid,
+        kelas: normalizeKelas(a.kelas || ""),
+      }))
+    );
+  }
+
+  const bobotRaw = rawPayload.grade_weights || rawPayload.bobot;
+  if (Array.isArray(bobotRaw)) {
+    setStoreData(
+      keys.BOBOT,
+      bobotRaw.map((b: any) => ({
+        ...b,
+        madrasah_id: mid,
+        kelas: normalizeKelas(b.kelas || ""),
+        bobot_formatif: Number(b.bobot_formatif ?? 50),
+        bobot_sts: Number(b.bobot_sts ?? 25),
+        bobot_sas: Number(b.bobot_sas ?? 25),
+      }))
+    );
+  }
+
+  const statusRaw = rawPayload.grade_submission_status || rawPayload.status_kirim;
+  if (Array.isArray(statusRaw)) {
+    setStoreData(
+      keys.STATUS_KIRIM,
+      statusRaw.map((s: any) => ({
+        ...s,
+        madrasah_id: mid,
+        kelas: normalizeKelas(s.kelas || ""),
+        is_sent: toBool(s.is_sent, false),
+      }))
+    );
+  }
+
+  const locksRaw = rawPayload.upload_locks;
+  if (Array.isArray(locksRaw)) {
+    setStoreData(
+      keys.UPLOAD_LOCKS,
+      locksRaw.map((l: any) => ({
+        ...l,
+        madrasah_id: mid,
+        kelas: normalizeKelas(l.kelas || ""),
+        is_locked: toBool(l.is_locked, false),
+      }))
+    );
+  }
+
+  const nilaiRaw = rawPayload.subject_grades || rawPayload.nilai;
+  if (Array.isArray(nilaiRaw)) {
+    setStoreData(
+      keys.NILAI,
+      nilaiRaw.map((n: any) => ({
+        ...n,
+        madrasah_id: mid,
+        nilai_harian_1: Number(n.nilai_harian_1) || 0,
+        nilai_harian_2: Number(n.nilai_harian_2) || 0,
+        nilai_harian_3: Number(n.nilai_harian_3) || 0,
+        nilai_harian_4: Number(n.nilai_harian_4) || 0,
+        nilai_harian_5:
+          n.nilai_harian_5 === null || n.nilai_harian_5 === undefined
+            ? null
+            : Number(n.nilai_harian_5),
+        nilai_harian_6:
+          n.nilai_harian_6 === null || n.nilai_harian_6 === undefined
+            ? null
+            : Number(n.nilai_harian_6),
+        nilai_uts: Number(n.nilai_uts) || 0,
+        nilai_uas: Number(n.nilai_uas) || 0,
+        nilai_akhir: Number(n.nilai_akhir) || 0,
+        nilai_akhir_murni:
+          n.nilai_akhir_murni !== undefined && n.nilai_akhir_murni !== null
+            ? Number(n.nilai_akhir_murni)
+            : undefined,
+        nilai_olahan:
+          n.nilai_olahan !== undefined && n.nilai_olahan !== null
+            ? Number(n.nilai_olahan)
+            : undefined,
+        rata_harian_murni:
+          n.rata_harian_murni !== undefined && n.rata_harian_murni !== null
+            ? Number(n.rata_harian_murni)
+            : undefined,
+        rata_harian_olahan:
+          n.rata_harian_olahan !== undefined && n.rata_harian_olahan !== null
+            ? Number(n.rata_harian_olahan)
+            : undefined,
+        nilai_uts_olahan:
+          n.nilai_uts_olahan !== undefined && n.nilai_uts_olahan !== null
+            ? Number(n.nilai_uts_olahan)
+            : undefined,
+        nilai_uas_olahan:
+          n.nilai_uas_olahan !== undefined && n.nilai_uas_olahan !== null
+            ? Number(n.nilai_uas_olahan)
+            : undefined,
+        is_manual_catatan: toBool(n.is_manual_catatan, false),
+        is_manual_na: toBool(n.is_manual_na, false),
+        sub_skills: safeParseJson(n.sub_skills, undefined),
+      }))
+    );
+  }
+
+  const eksGradesRaw = rawPayload.extracurricular_grades || rawPayload.nilai_ekskul;
+  if (Array.isArray(eksGradesRaw)) {
+    setStoreData(
+      keys.NILAI_EKSKUL,
+      eksGradesRaw.map((e: any) => ({
+        ...e,
+        madrasah_id: mid,
+        checked: toBool(e.checked, true),
+      }))
+    );
+  }
+
+  const raporWaliRaw = rawPayload.homeroom_reports || rawPayload.rapor_wali;
+  if (Array.isArray(raporWaliRaw)) {
+    setStoreData(
+      keys.RAPOR_WALI,
+      raporWaliRaw.map((r: any) => ({
+        ...r,
+        madrasah_id: mid,
+        sakit: Number(r.sakit) || 0,
+        izin: Number(r.izin) || 0,
+        tanpa_keterangan: Number(r.tanpa_keterangan) || 0,
+      }))
+    );
+  }
+
+  const p5raRaw = rawPayload.p5ra_grades || rawPayload.p5ra;
+  if (Array.isArray(p5raRaw)) {
+    setStoreData(keys.P5RA, p5raRaw);
+  }
+
+  const kktpRaw = rawPayload.kktp_configs || rawPayload.kktp;
+  if (Array.isArray(kktpRaw)) {
+    setStoreData(
+      keys.KKTP,
+      kktpRaw.map((k: any) => ({
+        ...k,
+        madrasah_id: mid,
+        kelas: normalizeKelas(k.kelas || ""),
+        kriteria_list: safeParseJson(k.kriteria_list, []),
+        rubrik_items: safeParseJson(k.rubrik_items, []),
+        interval_items: safeParseJson(k.interval_items, []),
+        min_kriteria_tuntas: Number(k.min_kriteria_tuntas ?? 3),
+        nilai_tuntas_minimal: Number(k.nilai_tuntas_minimal ?? 75),
+      }))
+    );
+  }
+
+  const loginLogsRaw = rawPayload.login_logs;
+  if (Array.isArray(loginLogsRaw)) {
+    setStoreData(keys.LOGIN_LOGS, loginLogsRaw);
+    setStoreData(keys.LOGIN_LOGS_SEEDED, true);
+  }
+
+  const syncLogsRaw = rawPayload.sync_logs;
+  if (Array.isArray(syncLogsRaw)) {
+    setStoreData(
+      keys.SYNC_LOGS,
+      syncLogsRaw.map((s: any) => ({
+        ...s,
+        payload_snapshot: safeParseJson(s.payload_snapshot, undefined),
+      }))
+    );
+    setStoreData(keys.SYNC_LOGS_SEEDED, true);
+  }
+
+  const integrationRaw = rawPayload.api_integrations || rawPayload.integration;
+  if (Array.isArray(integrationRaw) && integrationRaw.length > 0) {
+    const item = integrationRaw[0];
+    setStoreData(keys.INTEGRATION, {
+      ...DEFAULT_SINUSA_CONFIG,
+      ...item,
+      madrasah_id: mid,
+      is_active: toBool(item.is_active, true),
+      auto_sync_on_send: toBool(item.auto_sync_on_send, false),
+    });
+  } else if (integrationRaw && typeof integrationRaw === "object" && !Array.isArray(integrationRaw)) {
+    setStoreData(keys.INTEGRATION, {
+      ...DEFAULT_SINUSA_CONFIG,
+      ...integrationRaw,
+      madrasah_id: mid,
+      is_active: toBool((integrationRaw as any).is_active, true),
+      auto_sync_on_send: toBool((integrationRaw as any).auto_sync_on_send, false),
+    });
+  }
+}
+
+export async function hydrateFromD1(
+  madrasahId?: MadrasahId,
+  options?: { force?: boolean }
+): Promise<boolean> {
+  if (!isD1Configured) return false;
+  const targets: MadrasahId[] = madrasahId ? [madrasahId] : ["mts", "ma"];
+  const results = await Promise.all(
+    targets.map(async (mid) => {
+      if (!options?.force && d1HydratedMap.get(mid)) return true;
+      if (!options?.force && d1HydrateInFlight.has(mid)) {
+        return d1HydrateInFlight.get(mid)!;
+      }
+
+      const promise = (async () => {
+        try {
+          ensureMemorySeed(mid);
+          const res = await d1Client.get<Record<string, any>>("/api/bootstrap", {
+            madrasah_id: mid,
+          });
+          if (!res.success || !res.data) return false;
+
+          const payload = res.data;
+          const usersArr = payload.profiles || payload.users;
+          const studentsArr = payload.students || payload.siswa;
+          const isEmptyDb =
+            (!Array.isArray(usersArr) || usersArr.length === 0) &&
+            (!Array.isArray(studentsArr) || studentsArr.length === 0);
+
+          if (isEmptyDb) {
+            const seedRes = await d1Client.post("/api/bootstrap", {
+              mode: "seed_if_empty",
+              madrasah_id: mid,
+              config: SCHOOL_CONFIGS[mid],
+              periods: DEFAULT_ACADEMIC_PERIODS,
+              users: mid === "mts" ? SEED_USERS_MTS : SEED_USERS_MA,
+              siswa: mid === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA,
+              mapel: mid === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA,
+              ekskul: mid === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA,
+              homerooms: [],
+            });
+            if (!seedRes.success) {
+              return false;
+            }
+          } else {
+            applyBootstrapPayloadToMemory(mid, payload);
+          }
+
+          d1HydratedMap.set(mid, true);
+          invalidateQueryCache(mid);
+          if (typeof window !== "undefined") {
+            try {
+              window.dispatchEvent(
+                new CustomEvent("rapor-d1-hydrated", { detail: { madrasahId: mid } })
+              );
+            } catch {
+              // Abaikan bila environment tidak mendukung CustomEvent
+            }
+          }
+          return true;
+        } catch {
+          return false;
+        } finally {
+          d1HydrateInFlight.delete(mid);
+        }
+      })();
+
+      d1HydrateInFlight.set(mid, promise);
+      return promise;
+    })
+  );
+
+  return results.every(Boolean);
+}
+
+export async function refreshFromD1(madrasahId: MadrasahId): Promise<boolean> {
+  return hydrateFromD1(madrasahId, { force: true });
+}
 
 // Inisialisasi awal non-destruktif untuk kedua madrasah:
-// HANYA seed jika key belum pernah ada (=== null) agar edit/hapus Admin tidak pernah hilang saat reload.
+// Mengisi in-memory store bila belum ada lalu menyinkronkan snapshot dari Cloudflare D1.
 export function initializeLocalStorage(): void {
-  if (typeof window === "undefined") return;
-
   (["mts", "ma"] as MadrasahId[]).forEach((mid) => {
-    const keys = getStorageKeys(mid);
-    const seedUsers = mid === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-    const seedSiswa = mid === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-    const seedMapel = mid === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-    const seedEkskul = mid === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
-    const seedConfig = SCHOOL_CONFIGS[mid];
-
-    if (!hasLocalKey(keys.CONFIG)) {
-      setLocalData(keys.CONFIG, seedConfig);
-    }
-    if (!hasLocalKey(keys.USERS)) {
-      setLocalData(keys.USERS, seedUsers);
-    }
-    if (!hasLocalKey(keys.SISWA)) {
-      setLocalData(keys.SISWA, seedSiswa);
-    }
-    if (!hasLocalKey(keys.MAPEL)) {
-      setLocalData(keys.MAPEL, seedMapel);
-    }
-    if (!hasLocalKey(keys.EKSKUL)) {
-      setLocalData(keys.EKSKUL, seedEkskul);
-    }
-    if (!hasLocalKey(keys.PERIODS)) {
-      setLocalData(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS);
+    if (!d1HydratedMap.get(mid)) {
+      ensureMemorySeed(mid);
     }
   });
 
-  // Reset satu-kali idempoten untuk pengaturan mapel & kelas lama akun nusa101 (MTs)
-  if (!hasLocalKey(NUSA101_RESET_MARKER)) {
-    resetGuruAssignments("mts", "guru-mts-001");
-    // Bersihkan juga sisa penugasan apabila pernah tersimpan dengan guru_id berbeda tetapi bernama/username nusa101
-    const mtsKeys = getStorageKeys("mts");
-    const currentAssigns = getTeacherAssignments("mts");
-    const cleaned = currentAssigns.filter(
-      (a) =>
-        a.guru_id !== "nusa101" &&
-        !a.guru_nama.toLowerCase().includes("a. munawir fajri")
-    );
-    if (cleaned.length !== currentAssigns.length) {
-      saveTeacherAssignments("mts", cleaned);
-    }
-    // Pastikan sisa key lokal terkait nusa101 ikut bersih
-    try {
-      localStorage.removeItem("rapor_nusa_locked_session_guru-mts-001");
-      localStorage.removeItem("rapor_nusa_locked_session_nusa101");
-      localStorage.removeItem("rapor_nusa_guru_last_step_mts_guru-mts-001");
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.removeItem("rapor_nusa_skip_assign_modal_mts_guru-mts-001");
+  // Pembersihan kunci legacy UI/session lokal tanpa menyentuh data plotting D1
+  if (!legacySessionCleaned) {
+    if (typeof window !== "undefined") {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem("rapor_nusa_locked_session_guru-mts-001");
+          localStorage.removeItem("rapor_nusa_locked_session_nusa101");
+          localStorage.removeItem("rapor_nusa_guru_last_step_mts_guru-mts-001");
+        }
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.removeItem("rapor_nusa_skip_assign_modal_mts_guru-mts-001");
+        }
+      } catch {
+        // Abaikan error storage bila diblokir
       }
-    } catch {
-      // Abaikan error storage bila diblokir
     }
-    setLocalData(NUSA101_RESET_MARKER, "done");
-    invalidateQueryCache("mts");
-    // Pastikan key assignments tetap valid meski sebelumnya kosong
-    if (!hasLocalKey(mtsKeys.ASSIGNMENTS)) {
-      setLocalData(mtsKeys.ASSIGNMENTS, []);
-    }
+    legacySessionCleaned = true;
+  }
+
+  if (isD1Configured) {
+    void hydrateFromD1("mts");
+    void hydrateFromD1("ma");
   }
 }
 
@@ -306,34 +698,19 @@ export function recordLoginLog(
     status,
   };
 
-  const logs = getLocalData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
+  const logs = getStoreData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
   const updated = [newLog, ...logs].slice(0, 150);
-  setLocalData(keys.LOGIN_LOGS, updated);
-  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
+  setStoreData(keys.LOGIN_LOGS, updated);
+  setStoreData(keys.LOGIN_LOGS_SEEDED, true);
 
-  // Sync login log ke Supabase jika aktif
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("login_logs")
-      .insert({
-        madrasah_id: newLog.madrasah_id,
-        user_id: newLog.user_id,
-        nama_user: newLog.nama_user,
-        username: newLog.username,
-        role: newLog.role,
-        status: newLog.status,
-        browser_device: newLog.browser_device,
-      })
-      .then(({ error }) => {
-        if (error) console.warn("Supabase login_logs insert note:", error.message);
-      });
-  }
+  // Sync login log ke Cloudflare D1
+  syncD1("POST", "/api/login-logs", newLog);
 }
 
 export function getLoginLogs(madrasahId: MadrasahId): LoginLogItem[] {
   const keys = getStorageKeys(madrasahId);
-  if (hasLocalKey(keys.LOGIN_LOGS) || getLocalData<boolean>(keys.LOGIN_LOGS_SEEDED, false)) {
-    return getLocalData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
+  if (hasStoreKey(keys.LOGIN_LOGS) || getStoreData<boolean>(keys.LOGIN_LOGS_SEEDED, false)) {
+    return getStoreData<LoginLogItem[]>(keys.LOGIN_LOGS, []);
   }
 
   // Sediakan seed log awal sekali saja jika belum pernah diinisialisasi
@@ -373,15 +750,16 @@ export function getLoginLogs(madrasahId: MadrasahId): LoginLogItem[] {
       status: "success",
     },
   ];
-  setLocalData(keys.LOGIN_LOGS, seedLogs);
-  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
+  setStoreData(keys.LOGIN_LOGS, seedLogs);
+  setStoreData(keys.LOGIN_LOGS_SEEDED, true);
   return seedLogs;
 }
 
 export function clearLoginLogs(madrasahId: MadrasahId): void {
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.LOGIN_LOGS, []);
-  setLocalData(keys.LOGIN_LOGS_SEEDED, true);
+  setStoreData(keys.LOGIN_LOGS, []);
+  setStoreData(keys.LOGIN_LOGS_SEEDED, true);
+  syncD1("DELETE", "/api/login-logs", { madrasah_id: madrasahId, clear_all: true });
 }
 
 // =====================================================================
@@ -469,9 +847,13 @@ export async function loginUser(
     }
   }
 
+  if (isD1Configured && !d1HydratedMap.get(madrasahId)) {
+    await hydrateFromD1(madrasahId);
+  }
+
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-  const users = getLocalData<User[]>(keys.USERS, defUsers);
+  const users = getStoreData<User[]>(keys.USERS, defUsers);
 
   const normalizedInputWa = normalizePhoneNumber(uInput);
   const found = users.find((u) => {
@@ -527,14 +909,14 @@ export async function loginUser(
 export function getTeachers(madrasahId: MadrasahId): User[] {
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-  const users = getLocalData<User[]>(keys.USERS, defUsers);
+  const users = getStoreData<User[]>(keys.USERS, defUsers);
   return users.filter((u) => u.role !== "admin" && u.role !== "kamad");
 }
 
 export function getAllUsers(madrasahId: MadrasahId): User[] {
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-  return getLocalData<User[]>(keys.USERS, defUsers);
+  return getStoreData<User[]>(keys.USERS, defUsers);
 }
 
 export function addTeacher(
@@ -571,8 +953,9 @@ export function addTeacher(
   };
 
   all.push(newUser);
-  setLocalData(keys.USERS, all);
+  setStoreData(keys.USERS, all);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/guru", newUser);
   return { success: true, message: `Guru ${newUser.nama_user} berhasil ditambahkan!`, user: newUser };
 }
 
@@ -603,34 +986,37 @@ export function updateTeacher(
     nama_user: (teacher.nama_user ?? all[idx].nama_user).trim(),
   };
   all[idx] = updatedUser;
-  setLocalData(keys.USERS, all);
+  setStoreData(keys.USERS, all);
 
   // Sinkronkan nama wali kelas di homerooms & nama guru di assignments
   const homerooms = getHomeroomAssignments(madrasahId);
   let homeroomChanged = false;
-  homerooms.forEach((h) => {
+  const updatedHomerooms = homerooms.map((h) => {
     if (h.wali_guru_id === updatedUser.id && h.wali_guru_nama !== updatedUser.nama_user) {
-      h.wali_guru_nama = updatedUser.nama_user;
       homeroomChanged = true;
+      return { ...h, wali_guru_nama: updatedUser.nama_user };
     }
+    return h;
   });
   if (homeroomChanged) {
-    setLocalData(keys.HOMEROOMS, homerooms);
+    setStoreData(keys.HOMEROOMS, updatedHomerooms);
   }
 
   const assignments = getTeacherAssignments(madrasahId);
   let assignChanged = false;
-  assignments.forEach((a) => {
+  const updatedAssignments = assignments.map((a) => {
     if (a.guru_id === updatedUser.id && a.guru_nama !== updatedUser.nama_user) {
-      a.guru_nama = updatedUser.nama_user;
       assignChanged = true;
+      return { ...a, guru_nama: updatedUser.nama_user };
     }
+    return a;
   });
   if (assignChanged) {
-    setLocalData(keys.ASSIGNMENTS, assignments);
+    setStoreData(keys.ASSIGNMENTS, updatedAssignments);
   }
 
   invalidateQueryCache(madrasahId);
+  syncD1("PUT", "/api/guru", updatedUser);
   return { success: true, message: `Data guru ${updatedUser.nama_user} berhasil diperbarui!` };
 }
 
@@ -641,15 +1027,16 @@ export function deleteTeacher(
   const keys = getStorageKeys(madrasahId);
   let all = getAllUsers(madrasahId);
   all = all.filter((u) => u.id !== teacherId);
-  setLocalData(keys.USERS, all);
+  setStoreData(keys.USERS, all);
 
   const assignments = getTeacherAssignments(madrasahId).filter((a) => a.guru_id !== teacherId);
-  saveTeacherAssignments(madrasahId, assignments);
+  setStoreData(keys.ASSIGNMENTS, assignments);
 
   const homerooms = getHomeroomAssignments(madrasahId).filter((h) => h.wali_guru_id !== teacherId);
-  saveHomeroomAssignments(madrasahId, homerooms);
+  setStoreData(keys.HOMEROOMS, homerooms);
 
   invalidateQueryCache(madrasahId);
+  syncD1("DELETE", "/api/guru", { madrasah_id: madrasahId, id: teacherId });
   return { success: true, message: "Guru berhasil dihapus dari sistem." };
 }
 
@@ -662,20 +1049,17 @@ export function resetTeacherPassword(
   const idx = all.findIndex((u) => u.id === teacherId);
   if (idx < 0) return { success: false, message: "Guru tidak ditemukan!" };
 
-  all[idx].password = "Lodoyo2026";
-  setLocalData(keys.USERS, all);
+  all[idx] = { ...all[idx], password: "Lodoyo2026" };
+  setStoreData(keys.USERS, all);
   invalidateQueryCache(madrasahId);
 
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("profiles")
-      .update({ password: "Lodoyo2026", updated_at: new Date().toISOString() })
-      .eq("username", all[idx].username)
-      .eq("madrasah_id", madrasahId)
-      .then(({ error }) => {
-        if (error) console.warn("Supabase resetTeacherPassword note:", error.message);
-      });
-  }
+  syncD1("PUT", "/api/profiles", {
+    mode: "reset_password",
+    madrasah_id: madrasahId,
+    id: all[idx].id,
+    username: all[idx].username,
+    password: "Lodoyo2026",
+  });
 
   return { success: true, message: `Password @${all[idx].username} (${all[idx].nama_user}) berhasil direset ke "Lodoyo2026"!` };
 }
@@ -686,14 +1070,20 @@ export function resetAllTeachersPassword(
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
   let count = 0;
-  all.forEach((u) => {
+  const updatedUsers = all.map((u) => {
     if (u.role !== "admin" && u.role !== "kamad") {
-      u.password = "Lodoyo2026";
       count++;
+      return { ...u, password: "Lodoyo2026" };
     }
+    return u;
   });
-  setLocalData(keys.USERS, all);
+  setStoreData(keys.USERS, updatedUsers);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/guru", {
+    mode: "reset_all_passwords",
+    madrasah_id: madrasahId,
+    password: "Lodoyo2026",
+  });
   return { success: true, message: `Seluruh password (${count} guru) berhasil direset ke default "Lodoyo2026"!`, count };
 }
 
@@ -735,55 +1125,39 @@ export function updateUserProfile(
   };
 
   all[idx] = nextUser;
-  setLocalData(keys.USERS, all);
+  setStoreData(keys.USERS, all);
 
   if (profile.nama_user && profile.nama_user.trim()) {
     const cleanName = profile.nama_user.trim();
     const homerooms = getHomeroomAssignments(madrasahId);
     let hChanged = false;
-    homerooms.forEach((h) => {
+    const updatedHomerooms = homerooms.map((h) => {
       if (h.wali_guru_id === userId && h.wali_guru_nama !== cleanName) {
-        h.wali_guru_nama = cleanName;
         hChanged = true;
+        return { ...h, wali_guru_nama: cleanName };
       }
+      return h;
     });
-    if (hChanged) setLocalData(keys.HOMEROOMS, homerooms);
+    if (hChanged) setStoreData(keys.HOMEROOMS, updatedHomerooms);
 
     const assignments = getTeacherAssignments(madrasahId);
     let aChanged = false;
-    assignments.forEach((a) => {
+    const updatedAssignments = assignments.map((a) => {
       if (a.guru_id === userId && a.guru_nama !== cleanName) {
-        a.guru_nama = cleanName;
         aChanged = true;
+        return { ...a, guru_nama: cleanName };
       }
+      return a;
     });
-    if (aChanged) setLocalData(keys.ASSIGNMENTS, assignments);
+    if (aChanged) setStoreData(keys.ASSIGNMENTS, updatedAssignments);
   }
 
   invalidateQueryCache(madrasahId);
 
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("profiles")
-      .update({
-        nama_lengkap: all[idx].nama_user,
-        nip: all[idx].nip,
-        gelar_depan: all[idx].gelar_depan,
-        gelar_belakang: all[idx].gelar_belakang,
-        tempat_lahir: all[idx].tempat_lahir,
-        tanggal_lahir: all[idx].tanggal_lahir || null,
-        jenis_kelamin: all[idx].jenis_kelamin,
-        alamat: all[idx].alamat,
-        no_wa: all[idx].no_wa,
-        email: all[idx].email,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("username", all[idx].username)
-      .eq("madrasah_id", madrasahId)
-      .then(({ error }) => {
-        if (error) console.warn("Supabase updateUserProfile note:", error.message);
-      });
-  }
+  syncD1("PUT", "/api/profiles", {
+    ...all[idx],
+    madrasah_id: madrasahId,
+  });
 
   // Re-enrich dengan homerooms agar simpan profil tidak pernah mencabut peran Wali Kelas
   const enriched = enrichUserWithHomeroom(madrasahId, all[idx]);
@@ -811,22 +1185,16 @@ export function changeUserPassword(
     return { success: false, message: "Kata sandi baru minimal 4 karakter!" };
   }
 
-  all[idx].password = trimmedNew;
-  setLocalData(keys.USERS, all);
+  all[idx] = { ...all[idx], password: trimmedNew };
+  setStoreData(keys.USERS, all);
 
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("profiles")
-      .update({
-        password: trimmedNew,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("username", all[idx].username)
-      .eq("madrasah_id", madrasahId)
-      .then(({ error }) => {
-        if (error) console.warn("Supabase changeUserPassword note:", error.message);
-      });
-  }
+  syncD1("PUT", "/api/profiles", {
+    mode: "reset_password",
+    madrasah_id: madrasahId,
+    id: all[idx].id,
+    username: all[idx].username,
+    password: trimmedNew,
+  });
 
   return { success: true, message: "Kata sandi berhasil diubah!" };
 }
@@ -836,7 +1204,7 @@ export function changeUserPassword(
 // =====================================================================
 export function getTeacherAssignments(madrasahId: MadrasahId): TeacherAssignment[] {
   const keys = getStorageKeys(madrasahId);
-  return getLocalData<TeacherAssignment[]>(keys.ASSIGNMENTS, []).map((a) => ({
+  return getStoreData<TeacherAssignment[]>(keys.ASSIGNMENTS, []).map((a) => ({
     ...a,
     kelas: normalizeKelas(a.kelas),
   }));
@@ -847,8 +1215,24 @@ export function saveTeacherAssignments(
   assignments: TeacherAssignment[]
 ): void {
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.ASSIGNMENTS, assignments);
+  setStoreData(keys.ASSIGNMENTS, assignments);
   invalidateQueryCache(madrasahId);
+  if (assignments.length === 0) {
+    syncD1("DELETE", "/api/plotting", {
+      madrasah_id: madrasahId,
+      all: true,
+    });
+  } else if (isD1Configured) {
+    d1Client
+      .del("/api/plotting", { madrasah_id: madrasahId, all: true })
+      .then(() =>
+        d1Client.post("/api/plotting", {
+          madrasah_id: madrasahId,
+          items: assignments,
+        })
+      )
+      .catch(() => {});
+  }
 }
 
 export function addTeacherAssignment(
@@ -876,13 +1260,19 @@ export function addTeacherAssignment(
     madrasah_id: madrasahId,
   };
   list.push(newItem);
-  saveTeacherAssignments(madrasahId, list);
+  const keys = getStorageKeys(madrasahId);
+  setStoreData(keys.ASSIGNMENTS, list);
+  invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/plotting", newItem);
   return { success: true, message: `Berhasil menugaskan ${assignment.guru_nama} untuk ${assignment.nama_mapel} di ${normKelas}!` };
 }
 
 export function deleteTeacherAssignment(madrasahId: MadrasahId, id: string): void {
   const list = getTeacherAssignments(madrasahId).filter((a) => a.id !== id);
-  saveTeacherAssignments(madrasahId, list);
+  const keys = getStorageKeys(madrasahId);
+  setStoreData(keys.ASSIGNMENTS, list);
+  invalidateQueryCache(madrasahId);
+  syncD1("DELETE", "/api/plotting", { madrasah_id: madrasahId, id });
 }
 
 /**
@@ -939,8 +1329,15 @@ export function saveGuruSelfAssignments(
   }
 
   const combined = [...otherTeachersAssignments, ...newMine];
-  setLocalData(keys.ASSIGNMENTS, combined);
+  setStoreData(keys.ASSIGNMENTS, combined);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/plotting", {
+    mode: "replace_guru",
+    madrasah_id: madrasahId,
+    guru_id: guruId,
+    guru_nama: (guruNama || "").trim(),
+    items: newMine,
+  });
 
   return {
     success: true,
@@ -980,24 +1377,24 @@ export function resetGuruAssignments(
   });
   const removedCount = existing.length - remaining.length;
 
-  saveTeacherAssignments(madrasahId, remaining);
+  const keys = getStorageKeys(madrasahId);
+  setStoreData(keys.ASSIGNMENTS, remaining);
+  syncD1("DELETE", "/api/plotting", {
+    madrasah_id: madrasahId,
+    guru_id: targetId,
+    username: targetUsername,
+  });
 
   if (typeof window !== "undefined") {
     try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (
-          k === `rapor_nusa_guru_last_step_${madrasahId}_${targetId}` ||
-          (k.startsWith("rapor_nusa_locked_session_") &&
-            (k.includes(targetId) || (targetUsername && k.toLowerCase().includes(targetUsername))))
-        ) {
-          keysToRemove.push(k);
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(`rapor_nusa_guru_last_step_${madrasahId}_${targetId}`);
+        localStorage.removeItem(`rapor_nusa_locked_session_${targetId}_${madrasahId}`);
+        localStorage.removeItem(`rapor_nusa_locked_session_${targetId}`);
+        if (targetUsername) {
+          localStorage.removeItem(`rapor_nusa_locked_session_${targetUsername}`);
         }
       }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
-
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem(`rapor_nusa_skip_assign_modal_${madrasahId}_${targetId}`);
         if (targetUsername) {
@@ -1031,23 +1428,15 @@ export function resetAllGuruAssignments(
   const existing = getTeacherAssignments(madrasahId);
   const removedCount = existing.length;
 
-  saveTeacherAssignments(madrasahId, []);
+  const keys = getStorageKeys(madrasahId);
+  setStoreData(keys.ASSIGNMENTS, []);
+  syncD1("DELETE", "/api/plotting", {
+    madrasah_id: madrasahId,
+    all: true,
+  });
 
   if (typeof window !== "undefined") {
     try {
-      const lsRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (
-          k.startsWith(`rapor_nusa_guru_last_step_${madrasahId}_`) ||
-          k.startsWith("rapor_nusa_locked_session_")
-        ) {
-          lsRemove.push(k);
-        }
-      }
-      lsRemove.forEach((k) => localStorage.removeItem(k));
-
       if (typeof sessionStorage !== "undefined") {
         const ssRemove: string[] = [];
         for (let i = 0; i < sessionStorage.length; i++) {
@@ -1081,7 +1470,7 @@ export const resetAllTeacherAssignments = resetAllGuruAssignments;
 // =====================================================================
 export function getHomeroomAssignments(madrasahId: MadrasahId): HomeroomAssignment[] {
   const keys = getStorageKeys(madrasahId);
-  return getLocalData<HomeroomAssignment[]>(keys.HOMEROOMS, []).map((h) => ({
+  return getStoreData<HomeroomAssignment[]>(keys.HOMEROOMS, []).map((h) => ({
     ...h,
     kelas: normalizeKelas(h.kelas),
   }));
@@ -1092,8 +1481,12 @@ export function saveHomeroomAssignments(
   assignments: HomeroomAssignment[]
 ): void {
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.HOMEROOMS, assignments);
+  setStoreData(keys.HOMEROOMS, assignments);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/homerooms", {
+    madrasah_id: madrasahId,
+    items: assignments,
+  });
 }
 
 export function setHomeroomAssignment(
@@ -1121,10 +1514,10 @@ export function setHomeroomAssignment(
     else list.push(newItem);
   }
 
-  saveHomeroomAssignments(madrasahId, list);
+  const keys = getStorageKeys(madrasahId);
+  setStoreData(keys.HOMEROOMS, list);
 
   // Sinkronkan users[].kelas_diampu
-  const keys = getStorageKeys(madrasahId);
   const allUsers = getAllUsers(madrasahId);
   let usersChanged = false;
 
@@ -1132,7 +1525,10 @@ export function setHomeroomAssignment(
     const prevIdx = allUsers.findIndex((u) => u.id === prevWaliId);
     if (prevIdx >= 0 && allUsers[prevIdx].role !== "admin" && allUsers[prevIdx].role !== "kamad") {
       const otherHomeroom = list.find((h) => h.wali_guru_id === prevWaliId);
-      allUsers[prevIdx].kelas_diampu = otherHomeroom ? normalizeKelas(otherHomeroom.kelas) : "-";
+      allUsers[prevIdx] = {
+        ...allUsers[prevIdx],
+        kelas_diampu: otherHomeroom ? normalizeKelas(otherHomeroom.kelas) : "-",
+      };
       usersChanged = true;
     }
   }
@@ -1140,16 +1536,25 @@ export function setHomeroomAssignment(
   if (waliGuruId) {
     const newIdx = allUsers.findIndex((u) => u.id === waliGuruId);
     if (newIdx >= 0 && allUsers[newIdx].role !== "admin" && allUsers[newIdx].role !== "kamad") {
-      allUsers[newIdx].kelas_diampu = normKelas;
+      allUsers[newIdx] = {
+        ...allUsers[newIdx],
+        kelas_diampu: normKelas,
+      };
       usersChanged = true;
     }
   }
 
   if (usersChanged) {
-    setLocalData(keys.USERS, allUsers);
+    setStoreData(keys.USERS, allUsers);
   }
 
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/homerooms", {
+    madrasah_id: madrasahId,
+    kelas: normKelas,
+    wali_guru_id: waliGuruId || null,
+    wali_guru_nama: waliGuruId ? waliGuruNama : "",
+  });
   return { success: true, message: `Wali kelas ${normKelas} berhasil diperbarui!` };
 }
 
@@ -1223,7 +1628,7 @@ export function getBobotNilai(
   const normKelas = normalizeKelas(kelas);
 
   const keys = getStorageKeys(madrasahId);
-  const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
+  const allBobot = getStoreData<BobotNilai[]>(keys.BOBOT, []);
 
   let found = allBobot.find(
     (b) =>
@@ -1304,7 +1709,7 @@ export function saveBobotNilai(
   };
 
   const keys = getStorageKeys(madrasahId);
-  const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
+  const allBobot = getStoreData<BobotNilai[]>(keys.BOBOT, []);
   const idx = allBobot.findIndex(
     (b) =>
       b.kode_mapel.toLowerCase() === normalizedBobot.kode_mapel.toLowerCase() &&
@@ -1316,8 +1721,9 @@ export function saveBobotNilai(
   if (idx >= 0) allBobot[idx] = normalizedBobot;
   else allBobot.push(normalizedBobot);
 
-  setLocalData(keys.BOBOT, allBobot);
+  setStoreData(keys.BOBOT, allBobot);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/bobot", normalizedBobot);
   return { success: true, message: "Bobot penilaian berhasil disimpan!" };
 }
 
@@ -1347,7 +1753,8 @@ export function saveBobotNilaiMultiKelas(
   const targetTahun = baseBobot.tahun_ajaran || tahun || active.tahun;
   const targetSem = baseBobot.semester || semester || active.semester;
   const keys = getStorageKeys(madrasahId);
-  const allBobot = getLocalData<BobotNilai[]>(keys.BOBOT, []);
+  const allBobot = getStoreData<BobotNilai[]>(keys.BOBOT, []);
+  const updatedBatch: BobotNilai[] = [];
 
   let updatedCount = 0;
   const skippedLocked: string[] = [];
@@ -1381,6 +1788,7 @@ export function saveBobotNilaiMultiKelas(
     );
     if (idx >= 0) allBobot[idx] = updated;
     else allBobot.push(updated);
+    updatedBatch.push(updated);
     updatedCount++;
 
     // Otomatis hitung ulang NA siswa di kelas yang tidak terkunci
@@ -1390,8 +1798,11 @@ export function saveBobotNilaiMultiKelas(
     }
   }
 
-  setLocalData(keys.BOBOT, allBobot);
+  setStoreData(keys.BOBOT, allBobot);
   invalidateQueryCache(madrasahId);
+  if (updatedBatch.length > 0) {
+    syncD1("POST", "/api/bobot", { madrasah_id: madrasahId, items: updatedBatch });
+  }
 
   const skipMsg =
     skippedLocked.length > 0
@@ -1406,7 +1817,7 @@ export function saveBobotNilaiMultiKelas(
 }
 
 // =====================================================================
-// KUNCI UPLOAD TEMPLATE (UPLOAD LOCK — TERISOLASI PER PERIODE)
+// KUNCI UPLOAD TEMPLATE (UPLOAD LOCK — TERISOLASI PER PERIODE, D1 + RAM)
 // =====================================================================
 export function isUploadLocked(
   madrasahId: MadrasahId,
@@ -1415,18 +1826,34 @@ export function isUploadLocked(
   tahun?: string,
   semester?: string
 ): boolean {
-  if (typeof window === "undefined") return false;
   const active = getActivePeriod(madrasahId);
   const t = tahun || active.tahun;
   const s = semester || active.semester;
-  const kKey = normalizeKelasKey(kelas).toLowerCase();
-  const scopedKey = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${kKey}_${t}_${s}`;
-  if (localStorage.getItem(scopedKey) === "true") return true;
+  const normKelas = normalizeKelas(kelas);
+  const kodeLower = (kodeMapel || "").toLowerCase();
 
-  // Fallback legacy key tanpa periode HANYA pada periode aktif
+  const keys = getStorageKeys(madrasahId);
+  const locks = getStoreData<UploadLockRecord[]>(keys.UPLOAD_LOCKS, []);
+
+  const scoped = locks.find(
+    (l) =>
+      l.kode_mapel.toLowerCase() === kodeLower &&
+      isSameKelas(l.kelas, normKelas) &&
+      l.tahun_ajaran === t &&
+      l.semester === s
+  );
+  if (scoped) return Boolean(scoped.is_locked);
+
+  // Fallback entri tanpa periode HANYA pada periode aktif
   if (t === active.tahun && s === active.semester) {
-    const legacyKey = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${(kelas || "").toLowerCase()}`;
-    return localStorage.getItem(legacyKey) === "true";
+    const legacy = locks.find(
+      (l) =>
+        l.kode_mapel.toLowerCase() === kodeLower &&
+        isSameKelas(l.kelas, normKelas) &&
+        !l.tahun_ajaran &&
+        !l.semester
+    );
+    if (legacy) return Boolean(legacy.is_locked);
   }
   return false;
 }
@@ -1439,20 +1866,40 @@ export function setUploadLocked(
   tahun?: string,
   semester?: string
 ): void {
-  if (typeof window === "undefined") return;
   const active = getActivePeriod(madrasahId);
   const t = tahun || active.tahun;
   const s = semester || active.semester;
-  const kKey = normalizeKelasKey(kelas).toLowerCase();
-  const scopedKey = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${kKey}_${t}_${s}`;
-  const legacyKey = `rapor_nusa_upload_lock_${madrasahId}_${(kodeMapel || "").toLowerCase()}_${(kelas || "").toLowerCase()}`;
+  const normKelas = normalizeKelas(kelas);
+  const kKey = normalizeKelasKey(normKelas).toLowerCase();
+  const kodeLower = (kodeMapel || "").toLowerCase();
 
-  if (isLocked) {
-    localStorage.setItem(scopedKey, "true");
-  } else {
-    localStorage.removeItem(scopedKey);
-    localStorage.removeItem(legacyKey);
-  }
+  const keys = getStorageKeys(madrasahId);
+  const locks = getStoreData<UploadLockRecord[]>(keys.UPLOAD_LOCKS, []);
+  const lockId = `lock-${madrasahId}-${kodeLower}-${kKey}-${t}-${s}`;
+  const record: UploadLockRecord = {
+    id: lockId,
+    madrasah_id: madrasahId,
+    kode_mapel: kodeMapel,
+    kelas: normKelas,
+    tahun_ajaran: t,
+    semester: s,
+    is_locked: Boolean(isLocked),
+    updated_at: new Date().toISOString(),
+  };
+
+  const idx = locks.findIndex(
+    (l) =>
+      l.kode_mapel.toLowerCase() === kodeLower &&
+      isSameKelas(l.kelas, normKelas) &&
+      l.tahun_ajaran === t &&
+      l.semester === s
+  );
+  if (idx >= 0) locks[idx] = record;
+  else locks.push(record);
+
+  setStoreData(keys.UPLOAD_LOCKS, locks);
+  invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/upload-locks", record);
 }
 
 // =====================================================================
@@ -1471,7 +1918,7 @@ export function getStatusKirimNilai(
   const normKelas = normalizeKelas(kelas);
 
   const keys = getStorageKeys(madrasahId);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+  const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
 
   let found = allStatus.find(
     (s) =>
@@ -1519,7 +1966,7 @@ export function kirimNilaiKeWali(
   const normKelas = normalizeKelas(kelas);
 
   const keys = getStorageKeys(madrasahId);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+  const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
   const idx = allStatus.findIndex(
     (s) =>
       s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
@@ -1543,8 +1990,9 @@ export function kirimNilaiKeWali(
   if (idx >= 0) allStatus[idx] = payload;
   else allStatus.push(payload);
 
-  setLocalData(keys.STATUS_KIRIM, allStatus);
+  setStoreData(keys.STATUS_KIRIM, allStatus);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/status-kirim", payload);
   return { success: true, message: `Nilai ${kodeMapel} kelas ${normKelas} berhasil DIKIRIM ke Wali Kelas!` };
 }
 
@@ -1561,7 +2009,7 @@ export function batalKirimNilai(
   const normKelas = normalizeKelas(kelas);
 
   const keys = getStorageKeys(madrasahId);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+  const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
   let idx = allStatus.findIndex(
     (s) =>
       s.kode_mapel.toLowerCase() === kodeMapel.toLowerCase() &&
@@ -1580,14 +2028,22 @@ export function batalKirimNilai(
     );
   }
 
+  let updatedPayload: StatusKirimNilai | undefined;
   if (idx >= 0) {
-    allStatus[idx].is_sent = false;
-    allStatus[idx].tanggal_kirim = undefined;
-    allStatus[idx].tahun_ajaran = targetTahun;
-    allStatus[idx].semester = targetSem;
-    setLocalData(keys.STATUS_KIRIM, allStatus);
+    updatedPayload = {
+      ...allStatus[idx],
+      is_sent: false,
+      tanggal_kirim: undefined,
+      tahun_ajaran: targetTahun,
+      semester: targetSem,
+    };
+    allStatus[idx] = updatedPayload;
+    setStoreData(keys.STATUS_KIRIM, allStatus);
   }
   invalidateQueryCache(madrasahId);
+  if (updatedPayload) {
+    syncD1("PUT", "/api/status-kirim", updatedPayload);
+  }
   return { success: true, message: `Pengiriman nilai ${kodeMapel} kelas ${normKelas} berhasil DIBATALKAN untuk diedit kembali.` };
 }
 
@@ -1605,7 +2061,7 @@ export function getRekapKirimNilaiKelas(
   const mapelList = getMapelList(madrasahId);
   const assignments = getTeacherAssignments(madrasahId).filter((a) => isSameKelas(a.kelas, normKelas));
   const keys = getStorageKeys(madrasahId);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+  const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
 
   return mapelList.map((m) => {
     const assign = assignments.find((a) => a.kode_mapel.toLowerCase() === m.kode_mapel.toLowerCase());
@@ -1664,7 +2120,7 @@ export function sortRombelList(classes: string[]): string[] {
 export function getMapelList(madrasahId: MadrasahId): Mapel[] {
   const keys = getStorageKeys(madrasahId);
   const defMapel = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
-  const list = getLocalData<Mapel[]>(keys.MAPEL, defMapel);
+  const list = getStoreData<Mapel[]>(keys.MAPEL, defMapel);
   return [...list]
     .map((m) => ({
       ...m,
@@ -1696,8 +2152,9 @@ export function addMapel(
     urutan: mapel.urutan ?? list.length + 1,
   };
   list.push(newItem);
-  setLocalData(keys.MAPEL, list);
+  setStoreData(keys.MAPEL, list);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/mapel", newItem);
   return { success: true, message: `Mata pelajaran ${newItem.nama_mapel} berhasil ditambahkan!`, mapel: newItem };
 }
 
@@ -1723,8 +2180,9 @@ export function updateMapel(
     nama_mapel: mapel.nama_mapel.trim(),
     kkm: Number(mapel.kkm) || getStandardKKM(cleanKode, mapel.nama_mapel),
   };
-  setLocalData(keys.MAPEL, list);
+  setStoreData(keys.MAPEL, list);
   invalidateQueryCache(madrasahId);
+  syncD1("PUT", "/api/mapel", list[idx]);
   return { success: true, message: `Mata pelajaran ${list[idx].nama_mapel} berhasil diperbarui!` };
 }
 
@@ -1738,8 +2196,9 @@ export function deleteMapel(
   if (next.length === list.length) {
     return { success: false, message: "Mata pelajaran tidak ditemukan!" };
   }
-  setLocalData(keys.MAPEL, next);
+  setStoreData(keys.MAPEL, next);
   invalidateQueryCache(madrasahId);
+  syncD1("DELETE", "/api/mapel", { madrasah_id: madrasahId, id: mapelId });
   return { success: true, message: "Mata pelajaran berhasil dihapus." };
 }
 
@@ -1753,8 +2212,13 @@ export function resetMapelToDefault(
   const keys = getStorageKeys(madrasahId);
   const seed = madrasahId === "mts" ? SEED_MAPEL_MTS : SEED_MAPEL_MA;
   const freshCopy = seed.map((m) => ({ ...m }));
-  setLocalData(keys.MAPEL, freshCopy);
+  setStoreData(keys.MAPEL, freshCopy);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/mapel", {
+    mode: "reset",
+    madrasah_id: madrasahId,
+    items: freshCopy,
+  });
   return {
     success: true,
     count: freshCopy.length,
@@ -1765,7 +2229,7 @@ export function resetMapelToDefault(
 export function getEkskulList(madrasahId: MadrasahId): Ekskul[] {
   const keys = getStorageKeys(madrasahId);
   const defEkskul = madrasahId === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
-  return getLocalData<Ekskul[]>(keys.EKSKUL, defEkskul);
+  return getStoreData<Ekskul[]>(keys.EKSKUL, defEkskul);
 }
 
 export function addEkskul(
@@ -1788,8 +2252,9 @@ export function addEkskul(
     pembina: ekskul.pembina?.trim() || undefined,
   };
   list.push(newItem);
-  setLocalData(keys.EKSKUL, list);
+  setStoreData(keys.EKSKUL, list);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/ekskul", newItem);
   return { success: true, message: `Ekstrakurikuler ${cleanName} berhasil ditambahkan!`, ekskul: newItem };
 }
 
@@ -1803,8 +2268,9 @@ export function deleteEkskul(
   if (next.length === list.length) {
     return { success: false, message: "Ekstrakurikuler tidak ditemukan!" };
   }
-  setLocalData(keys.EKSKUL, next);
+  setStoreData(keys.EKSKUL, next);
   invalidateQueryCache(madrasahId);
+  syncD1("DELETE", "/api/ekskul", { madrasah_id: madrasahId, id: ekskulId });
   return { success: true, message: "Ekstrakurikuler berhasil dihapus." };
 }
 
@@ -1832,7 +2298,7 @@ export function getDropdownOptions(madrasahId: MadrasahId) {
 export function getAllSiswa(madrasahId: MadrasahId): Siswa[] {
   const keys = getStorageKeys(madrasahId);
   const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
-  const list = getLocalData<Siswa[]>(keys.SISWA, defSiswa);
+  const list = getStoreData<Siswa[]>(keys.SISWA, defSiswa);
   return list.map((s) => ({
     ...s,
     kelas: normalizeKelasName(s.kelas),
@@ -1863,8 +2329,9 @@ export function addSiswa(
     jenis_kelamin: siswa.jenis_kelamin || "L",
   };
   list.push(newSiswa);
-  setLocalData(keys.SISWA, list);
+  setStoreData(keys.SISWA, list);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/siswa", newSiswa);
   return { success: true, message: `Siswa ${newSiswa.nama_siswa} berhasil ditambahkan!`, siswa: newSiswa };
 }
 
@@ -1889,8 +2356,9 @@ export function updateSiswa(
     nama_siswa: siswa.nama_siswa.trim(),
     kelas: normalizeKelasName(siswa.kelas),
   };
-  setLocalData(keys.SISWA, list);
+  setStoreData(keys.SISWA, list);
   invalidateQueryCache(madrasahId);
+  syncD1("PUT", "/api/siswa", list[idx]);
   return { success: true, message: `Data siswa ${list[idx].nama_siswa} berhasil diperbarui!` };
 }
 
@@ -1904,8 +2372,9 @@ export function deleteSiswa(
   if (next.length === list.length) {
     return { success: false, message: "Siswa tidak ditemukan!" };
   }
-  setLocalData(keys.SISWA, next);
+  setStoreData(keys.SISWA, next);
   invalidateQueryCache(madrasahId);
+  syncD1("DELETE", "/api/siswa", { madrasah_id: madrasahId, id: siswaId });
   return { success: true, message: "Data siswa berhasil dihapus." };
 }
 
@@ -1940,7 +2409,7 @@ export function getNilaiByKelasMapel(
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const siswaNisSet = new Set(siswaList.map((s) => s.nis));
   const keys = getStorageKeys(madrasahId);
-  const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+  const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
   const kodeLower = kodeMapel.toLowerCase();
   const isLangDev = isLanguageDevMapel(kodeMapel);
   const mapelObj = getMapelList(madrasahId).find((m) => m.kode_mapel.toLowerCase() === kodeLower);
@@ -2025,7 +2494,7 @@ export function simpanNilaiBatch(
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
-    const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+    const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
     const kodeLower = kodeMapel.toLowerCase();
     const isLangDev = isLanguageDevMapel(kodeMapel);
     const mapelObj = getMapelList(madrasahId).find((m) => m.kode_mapel.toLowerCase() === kodeLower);
@@ -2037,6 +2506,7 @@ export function simpanNilaiBatch(
       indexByKey.set(`${n.tahun_ajaran}::${n.semester}::${n.nis}::${n.kode_mapel.toLowerCase()}`, i);
     }
 
+    const enrichedBatch: NilaiMapelItem[] = [];
     for (const item of dataNilai) {
       const calc = calculateNilaiMapel(item, bobot, { kkm, useOlahan: true });
 
@@ -2055,6 +2525,7 @@ export function simpanNilaiBatch(
 
       const draftItem: NilaiMapelItem = {
         ...item,
+        id: item.id || `nilai-${madrasahId}-${tahun}-${semester}-${item.nis}-${kodeLower}`,
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester: semester,
@@ -2111,10 +2582,20 @@ export function simpanNilaiBatch(
         indexByKey.set(lookupKey, allNilai.length);
         allNilai.push(enriched);
       }
+      enrichedBatch.push(enriched);
     }
 
-    setLocalData(keys.NILAI, allNilai);
+    setStoreData(keys.NILAI, allNilai);
     invalidateQueryCache(madrasahId);
+    if (enrichedBatch.length > 0) {
+      syncD1("POST", "/api/nilai", {
+        madrasah_id: madrasahId,
+        tahun_ajaran: tahun,
+        semester,
+        kode_mapel: kodeMapel,
+        items: enrichedBatch,
+      });
+    }
     return { success: true, message: `Berhasil menyimpan nilai ${dataNilai.length} siswa!` };
   } catch (err: any) {
     return { success: false, message: "Gagal menyimpan: " + err.toString() };
@@ -2133,7 +2614,7 @@ export function getNilaiEkskulByKelas(
 ): NilaiEkskulItem[] {
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const keys = getStorageKeys(madrasahId);
-  const allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+  const allEkskul = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
   const eksLower = namaEkskul.toLowerCase();
 
   const byNis = new Map<string, NilaiEkskulItem>();
@@ -2170,7 +2651,7 @@ export function simpanNilaiEkskulBatch(
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
-    let allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+    let allEkskul = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
     const eksLower = namaEkskul.toLowerCase();
 
     const checkedItems = dataNilai.filter((item) => item.checked !== false);
@@ -2183,19 +2664,23 @@ export function simpanNilaiEkskulBatch(
       ? new Set(getSiswaByKelas(madrasahId, kelas).map((s) => s.nis))
       : null;
 
+    const removedNis: string[] = [];
     allEkskul = allEkskul.filter((e) => {
       if (e.tahun_ajaran !== tahun || e.semester !== semester || e.nama_ekskul.toLowerCase() !== eksLower) {
         return true;
       }
       if (explicitUncheckedNisSet.has(e.nis)) {
+        removedNis.push(e.nis);
         return false;
       }
       if (classNisSet && classNisSet.has(e.nis) && !checkedNisSet.has(e.nis)) {
+        removedNis.push(e.nis);
         return false;
       }
       return true;
     });
 
+    const syncedItems: Array<NilaiEkskulItem & { kelas?: string }> = [];
     for (const item of checkedItems) {
       const idx = allEkskul.findIndex(
         (e) =>
@@ -2206,6 +2691,7 @@ export function simpanNilaiEkskulBatch(
       );
 
       const payload: NilaiEkskulItem = {
+        id: item.id || `ekskul-${madrasahId}-${tahun}-${semester}-${item.nis}-${eksLower}`,
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester: semester,
@@ -2219,10 +2705,20 @@ export function simpanNilaiEkskulBatch(
 
       if (idx >= 0) allEkskul[idx] = payload;
       else allEkskul.push(payload);
+      syncedItems.push({ ...payload, kelas });
     }
 
-    setLocalData(keys.NILAI_EKSKUL, allEkskul);
+    setStoreData(keys.NILAI_EKSKUL, allEkskul);
     invalidateQueryCache(madrasahId);
+    syncD1("POST", "/api/nilai-ekskul", {
+      madrasah_id: madrasahId,
+      tahun_ajaran: tahun,
+      semester,
+      nama_ekskul: namaEkskul,
+      kelas,
+      items: syncedItems,
+      unchecked_nis: Array.from(new Set([...Array.from(explicitUncheckedNisSet), ...removedNis])),
+    });
     const msg =
       checkedItems.length > 0
         ? `Nilai ekskul ${namaEkskul} untuk ${checkedItems.length} siswa peserta berhasil disimpan!`
@@ -2244,7 +2740,7 @@ export function getRaporWaliByKelas(
 ): RaporWaliItem[] {
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const keys = getStorageKeys(madrasahId);
-  const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+  const allWali = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
 
   const byNis = new Map<string, RaporWaliItem>();
   for (const w of allWali) {
@@ -2278,7 +2774,7 @@ export function simpanRaporWaliBatch(
 ): { success: boolean; message: string } {
   try {
     const keys = getStorageKeys(madrasahId);
-    const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+    const allWali = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
 
     const indexByKey = new Map<string, number>();
     for (let i = 0; i < allWali.length; i++) {
@@ -2286,8 +2782,10 @@ export function simpanRaporWaliBatch(
       indexByKey.set(`${w.tahun_ajaran}::${w.semester}::${w.nis}`, i);
     }
 
+    const syncedItems: RaporWaliItem[] = [];
     for (const item of dataWali) {
       const payload: RaporWaliItem = {
+        id: item.id || `rapor-${madrasahId}-${tahun}-${semester}-${item.nis}`,
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester: semester,
@@ -2307,10 +2805,19 @@ export function simpanRaporWaliBatch(
         indexByKey.set(key, allWali.length);
         allWali.push(payload);
       }
+      syncedItems.push(payload);
     }
 
-    setLocalData(keys.RAPOR_WALI, allWali);
+    setStoreData(keys.RAPOR_WALI, allWali);
     invalidateQueryCache(madrasahId);
+    if (syncedItems.length > 0) {
+      syncD1("POST", "/api/rapor", {
+        madrasah_id: madrasahId,
+        tahun_ajaran: tahun,
+        semester,
+        items: syncedItems,
+      });
+    }
     return { success: true, message: `Data Rapor Wali Kelas disimpan untuk ${dataWali.length} siswa!` };
   } catch (err: any) {
     return { success: false, message: "Gagal: " + err.toString() };
@@ -2332,7 +2839,7 @@ export function getNilaiP5RA(
 
   const siswaList = getSiswaByKelas(madrasahId, kelas);
   const keys = getStorageKeys(madrasahId);
-  const allP5 = getLocalData<NilaiP5RAItem[]>(keys.P5RA, []);
+  const allP5 = getStoreData<NilaiP5RAItem[]>(keys.P5RA, []);
 
   const byNis = new Map<string, NilaiP5RAItem>();
   for (const p of allP5) {
@@ -2365,7 +2872,7 @@ export function saveNilaiP5RABatch(
 ): { success: boolean; message: string } {
   const active = getActivePeriod(madrasahId);
   const keys = getStorageKeys(madrasahId);
-  const allP5 = getLocalData<NilaiP5RAItem[]>(keys.P5RA, []);
+  const allP5 = getStoreData<NilaiP5RAItem[]>(keys.P5RA, []);
 
   const indexByKey = new Map<string, number>();
   for (let i = 0; i < allP5.length; i++) {
@@ -2373,11 +2880,13 @@ export function saveNilaiP5RABatch(
     indexByKey.set(`${p.tahun_ajaran}::${p.semester}::${p.nis}`, i);
   }
 
+  const syncedItems: NilaiP5RAItem[] = [];
   for (const item of data) {
     const t = tahun || item.tahun_ajaran || active.tahun;
     const s = semester || item.semester || active.semester;
     const payload: NilaiP5RAItem = {
       ...item,
+      id: item.id || `p5ra-${madrasahId}-${t}-${s}-${item.nis}`,
       madrasah_id: madrasahId,
       tahun_ajaran: t,
       semester: s,
@@ -2389,10 +2898,17 @@ export function saveNilaiP5RABatch(
       indexByKey.set(key, allP5.length);
       allP5.push(payload);
     }
+    syncedItems.push(payload);
   }
 
-  setLocalData(keys.P5RA, allP5);
+  setStoreData(keys.P5RA, allP5);
   invalidateQueryCache(madrasahId);
+  if (syncedItems.length > 0) {
+    syncD1("POST", "/api/p5ra", {
+      madrasah_id: madrasahId,
+      items: syncedItems,
+    });
+  }
   return { success: true, message: `Penilaian Kokurikuler P5RA (KBC) ${data.length} siswa tersimpan!` };
 }
 
@@ -2420,9 +2936,9 @@ export function getLeggerDataByKelas(
     // namun detailnya tetap disimpan di `mapelDetails` agar Rapor MA dapat merender kartu EDP/ADP.
     const legerMapelList = mapelList.filter((m) => !isLanguageDevMapel(m.kode_mapel, m.nama_mapel));
 
-    const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
-    const allWali = getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
-    const allEkskul = getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+    const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
+    const allWali = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+    const allEkskul = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
 
     const siswaNisSet = new Set(siswaList.map((s) => s.nis));
 
@@ -2627,29 +3143,15 @@ export function getLeggerDataByKelas(
 
 export function getSchoolConfig(madrasahId: MadrasahId): SchoolConfig {
   const keys = getStorageKeys(madrasahId);
-  return getLocalData<SchoolConfig>(keys.CONFIG, SCHOOL_CONFIGS[madrasahId]);
+  return getStoreData<SchoolConfig>(keys.CONFIG, SCHOOL_CONFIGS[madrasahId]);
 }
 
 export function updateSchoolConfig(madrasahId: MadrasahId, config: SchoolConfig): void {
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.CONFIG, config);
+  setStoreData(keys.CONFIG, config);
   invalidateQueryCache(madrasahId);
 
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("school_config")
-      .update({
-        nama_madrasah: config.nama_madrasah,
-        kepala_madrasah: config.kepala_madrasah,
-        nip_kepala: config.nip_kepala,
-        kota_tanggal: config.kota_tanggal,
-        ttd_kamad_url: config.ttd_kamad_url,
-      })
-      .eq("id", madrasahId)
-      .then(({ error }) => {
-        if (error) console.warn("Supabase school_config update note:", error.message);
-      });
-  }
+  syncD1("PUT", "/api/school-config", config);
 }
 
 export function saveKamadTtd(madrasahId: MadrasahId, ttdBase64: string): SchoolConfig {
@@ -2665,12 +3167,18 @@ export function saveKamadTtd(madrasahId: MadrasahId, ttdBase64: string): SchoolC
 export function saveUserTtd(madrasahId: MadrasahId, userId: string, ttdBase64: string): void {
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-  const users = getLocalData<User[]>(keys.USERS, defUsers);
+  const users = getStoreData<User[]>(keys.USERS, defUsers);
   const idx = users.findIndex((u) => u.id === userId);
   if (idx >= 0) {
-    users[idx].ttd_url = ttdBase64;
-    setLocalData(keys.USERS, users);
+    users[idx] = { ...users[idx], ttd_url: ttdBase64 };
+    setStoreData(keys.USERS, users);
     invalidateQueryCache(madrasahId);
+    syncD1("PUT", "/api/profiles", {
+      madrasah_id: madrasahId,
+      id: users[idx].id,
+      username: users[idx].username,
+      ttd_url: ttdBase64,
+    });
   }
 }
 
@@ -2679,7 +3187,7 @@ export function saveUserTtd(madrasahId: MadrasahId, userId: string, ttdBase64: s
 // =====================================================================
 export function getAcademicPeriods(madrasahId: MadrasahId): AcademicPeriod[] {
   const keys = getStorageKeys(madrasahId);
-  const stored = getLocalData<AcademicPeriod[]>(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS);
+  const stored = getStoreData<AcademicPeriod[]>(keys.PERIODS, DEFAULT_ACADEMIC_PERIODS);
   return stored && stored.length > 0 ? stored : DEFAULT_ACADEMIC_PERIODS;
 }
 
@@ -2727,12 +3235,20 @@ export function setActivePeriod(
     is_active: p.id === periodId,
   }));
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.PERIODS, updated);
+  setStoreData(keys.PERIODS, updated);
 
   const cfg = getSchoolConfig(madrasahId);
-  cfg.tahun_ajaran_aktif = target.tahun;
-  cfg.semester_aktif = target.semester;
-  updateSchoolConfig(madrasahId, cfg);
+  const updatedCfg: SchoolConfig = {
+    ...cfg,
+    tahun_ajaran_aktif: target.tahun,
+    semester_aktif: target.semester,
+  };
+  updateSchoolConfig(madrasahId, updatedCfg);
+  syncD1("PUT", "/api/periods", {
+    mode: "set_active",
+    madrasah_id: madrasahId,
+    id: periodId,
+  });
   invalidateQueryCache(madrasahId);
 
   return {
@@ -2773,8 +3289,12 @@ export function addAcademicYear(
 
   const updated = [...periods, newGasal, newGenap];
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.PERIODS, updated);
+  setStoreData(keys.PERIODS, updated);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/periods", {
+    madrasah_id: madrasahId,
+    items: [newGasal, newGenap],
+  });
 
   return {
     success: true,
@@ -2802,8 +3322,8 @@ export function getMatriksNilaiMadrasah(
 
     const siswaList = getAllSiswa(madrasahId);
     const mapelList = getMapelList(madrasahId);
-    const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
-    const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+    const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
+    const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
     const assignments = getTeacherAssignments(madrasahId);
 
     const siswaByKelasKey = new Map<string, Siswa[]>();
@@ -2981,8 +3501,8 @@ function buildPeriodGradeIndexes(
   const isTargetActive = activeTahun === curPeriod.tahun && activeSem === curPeriod.semester;
 
   const siswaList = getAllSiswa(madrasahId);
-  const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
-  const allStatus = getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
+  const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
+  const allStatus = getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []);
 
   const totalSiswaByKelasKey = new Map<string, number>();
   const nisToKelasKey = new Map<string, string>();
@@ -3466,15 +3986,15 @@ export const DEFAULT_SINUSA_CONFIG: ApiIntegrationConfig = {
 
 export function getIntegrationConfig(madrasahId: MadrasahId = "mts"): ApiIntegrationConfig {
   const keys = getStorageKeys(madrasahId);
-  if (hasLocalKey(keys.INTEGRATION)) {
-    return getLocalData<ApiIntegrationConfig>(keys.INTEGRATION, {
+  if (hasStoreKey(keys.INTEGRATION)) {
+    return getStoreData<ApiIntegrationConfig>(keys.INTEGRATION, {
       ...DEFAULT_SINUSA_CONFIG,
       id: `sinusa-portal-${madrasahId}`,
       madrasah_id: madrasahId,
     });
   }
-  if (hasLocalKey(LEGACY_INTEGRATION_KEY)) {
-    const legacy = getLocalData<ApiIntegrationConfig>(LEGACY_INTEGRATION_KEY, DEFAULT_SINUSA_CONFIG);
+  if (hasStoreKey(LEGACY_INTEGRATION_KEY)) {
+    const legacy = getStoreData<ApiIntegrationConfig>(LEGACY_INTEGRATION_KEY, DEFAULT_SINUSA_CONFIG);
     return {
       ...legacy,
       madrasah_id: madrasahId,
@@ -3500,45 +4020,31 @@ export function saveIntegrationConfig(
   };
 
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.INTEGRATION, updated);
-
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("api_integrations")
-      .upsert({
-        id: updated.id,
-        madrasah_id: updated.madrasah_id,
-        target_name: updated.target_name,
-        endpoint_url: updated.endpoint_url,
-        secret_token: updated.secret_token,
-        is_active: updated.is_active,
-        auto_sync_on_send: updated.auto_sync_on_send,
-        updated_at: new Date().toISOString(),
-      })
-      .then(({ error }) => {
-        if (error) console.warn("Supabase integration upsert note:", error.message);
-      });
-  }
+  setStoreData(keys.INTEGRATION, updated);
+  syncD1("PUT", "/api/api-integrations", updated);
 
   return updated;
 }
 
 export function getSyncLogs(madrasahId: MadrasahId): SyncLogItem[] {
   const keys = getStorageKeys(madrasahId);
-  if (hasLocalKey(keys.SYNC_LOGS) || getLocalData<boolean>(keys.SYNC_LOGS_SEEDED, false)) {
-    return getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
+  if (hasStoreKey(keys.SYNC_LOGS) || getStoreData<boolean>(keys.SYNC_LOGS_SEEDED, false)) {
+    return getStoreData<SyncLogItem[]>(keys.SYNC_LOGS, []);
   }
-  setLocalData(keys.SYNC_LOGS, []);
-  setLocalData(keys.SYNC_LOGS_SEEDED, true);
+  setStoreData(keys.SYNC_LOGS, []);
+  setStoreData(keys.SYNC_LOGS_SEEDED, true);
   return [];
 }
 
 export function appendSyncLogs(madrasahId: MadrasahId, newLogs: SyncLogItem[]): SyncLogItem[] {
   const keys = getStorageKeys(madrasahId);
-  const current = getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
+  const current = getStoreData<SyncLogItem[]>(keys.SYNC_LOGS, []);
   const updated = [...newLogs, ...current].slice(0, 150);
-  setLocalData(keys.SYNC_LOGS, updated);
-  setLocalData(keys.SYNC_LOGS_SEEDED, true);
+  setStoreData(keys.SYNC_LOGS, updated);
+  setStoreData(keys.SYNC_LOGS_SEEDED, true);
+  if (newLogs.length > 0) {
+    syncD1("POST", "/api/sync-logs", { madrasah_id: madrasahId, items: newLogs });
+  }
   return updated;
 }
 
@@ -3549,40 +4055,20 @@ export function recordSyncLog(madrasahId: MadrasahId, log: Omit<SyncLogItem, "id
     id: `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
   };
 
-  const current = getLocalData<SyncLogItem[]>(keys.SYNC_LOGS, []);
+  const current = getStoreData<SyncLogItem[]>(keys.SYNC_LOGS, []);
   const updated = [newLog, ...current].slice(0, 150);
-  setLocalData(keys.SYNC_LOGS, updated);
-  setLocalData(keys.SYNC_LOGS_SEEDED, true);
-
-  if (isSupabaseConfigured && supabase) {
-    supabase
-      .from("sync_logs")
-      .insert({
-        madrasah_id: newLog.madrasah_id,
-        student_nisn: newLog.student_nisn,
-        student_nis: newLog.student_nis,
-        student_name: newLog.student_name,
-        class_name: newLog.class_name,
-        academic_year: newLog.academic_year,
-        semester: newLog.semester,
-        total_grades: newLog.total_grades,
-        status: newLog.status,
-        http_status: newLog.http_status,
-        response_message: newLog.response_message,
-        payload_snapshot: newLog.payload_snapshot,
-      })
-      .then(({ error }) => {
-        if (error) console.warn("Supabase sync_logs insert note:", error.message);
-      });
-  }
+  setStoreData(keys.SYNC_LOGS, updated);
+  setStoreData(keys.SYNC_LOGS_SEEDED, true);
+  syncD1("POST", "/api/sync-logs", newLog);
 
   return newLog;
 }
 
 export function clearSyncLogs(madrasahId: MadrasahId): void {
   const keys = getStorageKeys(madrasahId);
-  setLocalData(keys.SYNC_LOGS, []);
-  setLocalData(keys.SYNC_LOGS_SEEDED, true);
+  setStoreData(keys.SYNC_LOGS, []);
+  setStoreData(keys.SYNC_LOGS_SEEDED, true);
+  syncD1("DELETE", "/api/sync-logs", { madrasah_id: madrasahId, clear_all: true });
 }
 
 // Builder Payload JSON Si-Nusa sesuai Format Resmi Kebutuhan
@@ -3601,7 +4087,7 @@ export function buildSiNusaPayloads(
   const keys = getStorageKeys(madrasahId);
   const siswaList = getAllSiswa(madrasahId);
   const mapelList = getMapelList(madrasahId);
-  const allNilai = getLocalData<NilaiMapelItem[]>(keys.NILAI, []);
+  const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
 
   let targetStudents = siswaList;
   if (filterKelas && filterKelas !== "all") {
@@ -3701,12 +4187,12 @@ export function exportMadrasahBackup(madrasahId: MadrasahId): MadrasahBackupPayl
     ekskul: getEkskulList(madrasahId),
     assignments: getTeacherAssignments(madrasahId),
     homerooms: getHomeroomAssignments(madrasahId),
-    bobot: getLocalData<BobotNilai[]>(keys.BOBOT, []),
-    status_kirim: getLocalData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []),
-    nilai: getLocalData<NilaiMapelItem[]>(keys.NILAI, []),
-    nilai_ekskul: getLocalData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []),
-    rapor_wali: getLocalData<RaporWaliItem[]>(keys.RAPOR_WALI, []),
-    p5ra: getLocalData<NilaiP5RAItem[]>(keys.P5RA, []),
+    bobot: getStoreData<BobotNilai[]>(keys.BOBOT, []),
+    status_kirim: getStoreData<StatusKirimNilai[]>(keys.STATUS_KIRIM, []),
+    nilai: getStoreData<NilaiMapelItem[]>(keys.NILAI, []),
+    nilai_ekskul: getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []),
+    rapor_wali: getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []),
+    p5ra: getStoreData<NilaiP5RAItem[]>(keys.P5RA, []),
     kktp: getAllKKTPConfigs(madrasahId),
     integration: getIntegrationConfig(madrasahId),
   };
@@ -3740,24 +4226,46 @@ export function importMadrasahBackup(
   const keys = getStorageKeys(madrasahId);
   const d = b.data as Record<string, unknown>;
 
-  if (d.config) setLocalData(keys.CONFIG, d.config);
-  if (Array.isArray(d.periods)) setLocalData(keys.PERIODS, d.periods);
-  if (Array.isArray(d.users)) setLocalData(keys.USERS, d.users);
-  if (Array.isArray(d.siswa)) setLocalData(keys.SISWA, d.siswa);
-  if (Array.isArray(d.mapel)) setLocalData(keys.MAPEL, d.mapel);
-  if (Array.isArray(d.ekskul)) setLocalData(keys.EKSKUL, d.ekskul);
-  if (Array.isArray(d.assignments)) setLocalData(keys.ASSIGNMENTS, d.assignments);
-  if (Array.isArray(d.homerooms)) setLocalData(keys.HOMEROOMS, d.homerooms);
-  if (Array.isArray(d.bobot)) setLocalData(keys.BOBOT, d.bobot);
-  if (Array.isArray(d.status_kirim)) setLocalData(keys.STATUS_KIRIM, d.status_kirim);
-  if (Array.isArray(d.nilai)) setLocalData(keys.NILAI, d.nilai);
-  if (Array.isArray(d.nilai_ekskul)) setLocalData(keys.NILAI_EKSKUL, d.nilai_ekskul);
-  if (Array.isArray(d.rapor_wali)) setLocalData(keys.RAPOR_WALI, d.rapor_wali);
-  if (Array.isArray(d.p5ra)) setLocalData(keys.P5RA, d.p5ra);
-  if (Array.isArray(d.kktp)) setLocalData(keys.KKTP, d.kktp);
-  if (d.integration) setLocalData(keys.INTEGRATION, d.integration);
+  if (d.config) setStoreData(keys.CONFIG, d.config);
+  if (Array.isArray(d.periods)) setStoreData(keys.PERIODS, d.periods);
+  if (Array.isArray(d.users)) setStoreData(keys.USERS, d.users);
+  if (Array.isArray(d.siswa)) setStoreData(keys.SISWA, d.siswa);
+  if (Array.isArray(d.mapel)) setStoreData(keys.MAPEL, d.mapel);
+  if (Array.isArray(d.ekskul)) setStoreData(keys.EKSKUL, d.ekskul);
+  if (Array.isArray(d.assignments)) setStoreData(keys.ASSIGNMENTS, d.assignments);
+  if (Array.isArray(d.homerooms)) setStoreData(keys.HOMEROOMS, d.homerooms);
+  if (Array.isArray(d.bobot)) setStoreData(keys.BOBOT, d.bobot);
+  if (Array.isArray(d.status_kirim)) setStoreData(keys.STATUS_KIRIM, d.status_kirim);
+  if (Array.isArray(d.nilai)) setStoreData(keys.NILAI, d.nilai);
+  if (Array.isArray(d.nilai_ekskul)) setStoreData(keys.NILAI_EKSKUL, d.nilai_ekskul);
+  if (Array.isArray(d.rapor_wali)) setStoreData(keys.RAPOR_WALI, d.rapor_wali);
+  if (Array.isArray(d.p5ra)) setStoreData(keys.P5RA, d.p5ra);
+  if (Array.isArray(d.kktp)) setStoreData(keys.KKTP, d.kktp);
+  if (d.integration) setStoreData(keys.INTEGRATION, d.integration);
 
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/bootstrap", {
+    madrasah_id: madrasahId,
+    mode: "replace",
+    config: d.config,
+    periods: d.periods,
+    users: d.users,
+    siswa: d.siswa,
+    mapel: d.mapel,
+    ekskul: d.ekskul,
+    assignments: d.assignments,
+    homerooms: d.homerooms,
+    bobot: d.bobot,
+    status_kirim: d.status_kirim,
+    nilai: d.nilai,
+    nilai_ekskul: d.nilai_ekskul,
+    rapor_wali: d.rapor_wali,
+    p5ra: d.p5ra,
+    kktp: d.kktp,
+  });
+  if (d.integration) {
+    syncD1("PUT", "/api/api-integrations", d.integration);
+  }
   return { success: true, message: `Backup data ${madrasahId.toUpperCase()} berhasil dipulihkan!` };
 }
 
@@ -3858,7 +4366,7 @@ export function getDefaultKKTPConfig(
 
 export function getAllKKTPConfigs(madrasahId: MadrasahId): KKTPConfig[] {
   const keys = getStorageKeys(madrasahId);
-  return getLocalData<KKTPConfig[]>(keys.KKTP, []);
+  return getStoreData<KKTPConfig[]>(keys.KKTP, []);
 }
 
 export function getKKTPConfig(
@@ -3905,8 +4413,9 @@ export function saveKKTPConfig(madrasahId: MadrasahId, config: KKTPConfig): void
     all.push(updatedConfig);
   }
 
-  setLocalData(keys.KKTP, all);
+  setStoreData(keys.KKTP, all);
   invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/kktp", updatedConfig);
 }
 
 export function evaluateStudentKKTP(
