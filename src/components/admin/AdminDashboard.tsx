@@ -68,6 +68,7 @@ import {
   resetMapelToDefault,
   exportMadrasahBackup,
   importMadrasahBackup,
+  normalizeUsername,
 } from "@/lib/storage";
 import dynamic from "next/dynamic";
 import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
@@ -147,6 +148,11 @@ type AdminTab =
   | "logs"
   | "pengaturan"
   | "integrasi";
+
+function formatUsernameHandle(raw?: string): string {
+  const clean = normalizeUsername(raw || "");
+  return clean ? `@${clean}` : "-";
+}
 
 function getNextSuggestedStartYear(periodList: AcademicPeriod[]): number {
   let maxYear = new Date().getFullYear();
@@ -475,11 +481,12 @@ export default function AdminDashboard({
       list = list.filter(t => !t.is_connected);
     }
     const q = overviewTeacherSearch.trim().toLowerCase();
+    const qNoAt = normalizeUsername(q);
     if (q) {
       list = list.filter(
         t =>
           t.guru_nama.toLowerCase().includes(q) ||
-          t.username.toLowerCase().includes(q) ||
+          normalizeUsername(t.username).includes(qNoAt || q) ||
           t.mapel_groups.some(
             mg =>
               mg.nama_mapel.toLowerCase().includes(q) ||
@@ -494,7 +501,8 @@ export default function AdminDashboard({
   // ==================== HANDLERS: GURU ====================
   const handleAddTeacher = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNama.trim() || !newUsername.trim()) {
+    const cleanUsername = normalizeUsername(newUsername);
+    if (!newNama.trim() || !cleanUsername) {
       setMessage({ type: "error", text: "Nama dan username wajib diisi!" });
       return;
     }
@@ -502,7 +510,7 @@ export default function AdminDashboard({
       nama_user: newNama,
       nip: newNip,
       jenis_kelamin: newJk,
-      username: newUsername,
+      username: cleanUsername,
       password: newPassword.trim() || "Lodoyo2026",
     });
     if (res.success) {
@@ -522,7 +530,7 @@ export default function AdminDashboard({
     setEditNama(t.nama_user);
     setEditNip(t.nip || "-");
     setEditJk(t.jenis_kelamin || "L");
-    setEditUsername(t.username);
+    setEditUsername(normalizeUsername(t.username));
     // Jangan menampilkan password pribadi eksisting secara terbuka; kosong berarti tidak diubah
     setEditPassword("");
   };
@@ -530,7 +538,8 @@ export default function AdminDashboard({
   const handleSaveEditTeacher = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTeacher) return;
-    if (!editNama.trim() || !editUsername.trim()) {
+    const cleanUsername = normalizeUsername(editUsername);
+    if (!editNama.trim() || !cleanUsername) {
       setMessage({ type: "error", text: "Nama dan username wajib diisi!" });
       return;
     }
@@ -544,7 +553,7 @@ export default function AdminDashboard({
       nama_user: editNama.trim(),
       nip: editNip.trim(),
       jenis_kelamin: editJk,
-      username: editUsername.trim().toLowerCase(),
+      username: cleanUsername,
       password: nextPassword,
     });
 
@@ -566,7 +575,7 @@ export default function AdminDashboard({
   };
 
   const handleResetSinglePassword = (t: User) => {
-    if (confirm(`Reset kata sandi guru "${t.nama_user}" (@${t.username}) ke default "Lodoyo2026"?`)) {
+    if (confirm(`Reset kata sandi guru "${t.nama_user}" (${formatUsernameHandle(t.username)}) ke default "Lodoyo2026"?`)) {
       const res = resetTeacherPassword(madrasahId, t.id);
       setMessage({ type: res.success ? "success" : "error", text: res.message });
       if (res.success) refreshData(false);
@@ -1151,11 +1160,12 @@ export default function AdminDashboard({
   // ==================== FILTERING & PAGINATION ====================
   const filteredTeachers = useMemo(() => {
     const q = searchTeacher.trim().toLowerCase();
+    const qNoAt = normalizeUsername(q);
     if (!q) return teachers;
     return teachers.filter(
       t =>
         t.nama_user.toLowerCase().includes(q) ||
-        t.username.toLowerCase().includes(q) ||
+        normalizeUsername(t.username).includes(qNoAt || q) ||
         (t.nip && t.nip.toLowerCase().includes(q)) ||
         (t.email && t.email.toLowerCase().includes(q)) ||
         (t.no_wa && t.no_wa.toLowerCase().includes(q))
@@ -2240,7 +2250,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                         <td className="py-2.5 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
                         <td className="py-2.5 px-3">
                           <div className="font-black text-retro-black">{t.guru_nama}</div>
-                          <div className="text-[10px] text-slate-500 font-mono mb-1.5">@{t.username}</div>
+                          <div className="text-[10px] text-slate-500 font-mono mb-1.5">{formatUsernameHandle(t.username)}</div>
                           {t.is_connected ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
                               ✓ Terhubung • {t.total_slots} Kelas–Mapel
@@ -2399,8 +2409,8 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   type="text"
                   required
                   value={newUsername}
-                  onChange={e => setNewUsername(e.target.value)}
-                  placeholder="Isikan username"
+                  onChange={e => setNewUsername(e.target.value.replace(/^@+/, ""))}
+                  placeholder="Contoh: nusa188 (tanpa @)"
                   className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-white font-mono font-bold shadow-retro-sm focus:border-brand-500"
                 />
               </div>
@@ -2542,7 +2552,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                               )}
                             </div>
                           </td>
-                          <td className="py-2 px-3 font-mono font-black text-brand-800">@{t.username}</td>
+                          <td className="py-2 px-3 font-mono font-black text-brand-800">{formatUsernameHandle(t.username)}</td>
                           <td className="py-2 px-3 font-mono text-[11px] bg-slate-50">
                             {isDefaultPass ? (
                               <span className="text-slate-700">Default (Lodoyo2026)</span>
@@ -2684,7 +2694,8 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   type="text"
                   required
                   value={editUsername}
-                  onChange={e => setEditUsername(e.target.value)}
+                  onChange={e => setEditUsername(e.target.value.replace(/^@+/, ""))}
+                  placeholder="Contoh: nusa188 (tanpa @)"
                   className="w-full text-xs py-2 px-3 rounded-lg border-2 border-retro-border bg-retro-cream font-mono"
                 />
               </div>
@@ -2748,7 +2759,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   <option value="">-- Pilih Guru --</option>
                   {teachers.map(t => (
                     <option key={t.id} value={t.id}>
-                      {t.nama_user} (@{t.username})
+                      {t.nama_user} ({formatUsernameHandle(t.username)})
                     </option>
                   ))}
                 </select>
@@ -2927,7 +2938,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   <option value="">-- Kosongkan Wali Kelas --</option>
                   {teachers.map(t => (
                     <option key={t.id} value={t.id}>
-                      {t.nama_user} ({t.username})
+                      {t.nama_user} ({formatUsernameHandle(t.username)})
                     </option>
                   ))}
                 </select>
@@ -3729,7 +3740,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-700">{log.timestamp}</td>
                         <td className="py-2 px-3 text-retro-black">{log.nama_user}</td>
-                        <td className="py-2 px-3 font-mono text-brand-800">@{log.username}</td>
+                        <td className="py-2 px-3 font-mono text-brand-800">{formatUsernameHandle(log.username)}</td>
                         <td className="py-2 px-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-black ${roleBadgeCls}`}>
                             {roleText}

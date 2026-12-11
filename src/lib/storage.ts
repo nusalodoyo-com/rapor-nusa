@@ -190,23 +190,42 @@ function toBool(v: unknown, defaultVal = false): boolean {
   return Boolean(v);
 }
 
+let d1WriteQueue: Promise<void> = Promise.resolve();
+
+function enqueueD1Write(task: () => Promise<void>): void {
+  if (!isD1Configured) return;
+  d1WriteQueue = d1WriteQueue
+    .catch(() => {})
+    .then(task)
+    .catch(() => {});
+}
+
+export async function flushD1Writes(): Promise<void> {
+  try {
+    await d1WriteQueue;
+  } catch {
+    // Abaikan error agar pemanggil tetap melanjutkan
+  }
+}
+
 function syncD1(
   method: "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown
 ): void {
   if (!isD1Configured) return;
-  const req =
-    method === "POST"
-      ? d1Client.post(path, body)
-      : method === "PUT"
-        ? d1Client.put(path, body)
-        : d1Client.del(path, body);
-  req.then((res) => {
+  enqueueD1Write(async () => {
+    const req =
+      method === "POST"
+        ? d1Client.post(path, body)
+        : method === "PUT"
+          ? d1Client.put(path, body)
+          : d1Client.del(path, body);
+    const res = await req;
     if (!res.success && res.status && res.status >= 400) {
       console.warn(`D1 sync [${method} ${path}] note:`, res.message);
     }
-  }).catch(() => {});
+  });
 }
 
 // =====================================================================
@@ -285,6 +304,7 @@ function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<strin
       users.map((u: any) => ({
         ...u,
         madrasah_id: mid,
+        username: normalizeUsername(u.username || "") || String(u.username || "").trim(),
         is_super_admin: toBool(u.is_super_admin, false),
       }))
     );
@@ -554,6 +574,9 @@ export async function hydrateFromD1(
       const promise = (async () => {
         try {
           ensureMemorySeed(mid);
+          if (options?.force) {
+            await flushD1Writes();
+          }
           const res = await d1Client.get<Record<string, any>>("/api/bootstrap", {
             madrasah_id: mid,
           });
@@ -686,12 +709,13 @@ export function recordLoginLog(
     second: "2-digit",
   });
 
+  const cleanLogUsername = normalizeUsername(user.username) || user.username.trim();
   const newLog: LoginLogItem = {
     id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     madrasah_id: madrasahId,
     user_id: user.id || "guest",
-    nama_user: user.nama_user || user.username,
-    username: user.username,
+    nama_user: user.nama_user || cleanLogUsername,
+    username: cleanLogUsername,
     role: user.role || "guru",
     timestamp,
     browser_device: getBrowserDeviceInfo(),
@@ -765,6 +789,10 @@ export function clearLoginLogs(madrasahId: MadrasahId): void {
 // =====================================================================
 // 1. OTENTIKASI PENGGUNA BERDASARKAN KREDENSIAL ASLI
 // =====================================================================
+export function normalizeUsername(raw: string): string {
+  return (raw || "").trim().replace(/^@+/, "").trim().toLowerCase();
+}
+
 export function normalizePhoneNumber(phone: string): string {
   if (!phone) return "";
   let digits = phone.replace(/\D/g, "");
@@ -775,26 +803,29 @@ export function normalizePhoneNumber(phone: string): string {
 }
 
 function enrichUserWithHomeroom(madrasahId: MadrasahId, user: User): User {
+  const normalizedUsername = normalizeUsername(user.username) || user.username.trim();
+  const baseUser: User = { ...user, username: normalizedUsername };
+
   // Jaga role admin dan kamad agar tidak pernah tertimpa oleh homeroom
-  if (user.role === "admin" || user.role === "kamad") {
-    return user;
+  if (baseUser.role === "admin" || baseUser.role === "kamad") {
+    return baseUser;
   }
 
   const homerooms = getHomeroomAssignments(madrasahId);
-  const myHomeroom = homerooms.find((h) => h.wali_guru_id === user.id);
+  const myHomerooms = homerooms.filter((h) => h.wali_guru_id === baseUser.id);
 
-  if (myHomeroom) {
+  if (myHomerooms.length > 0) {
     return {
-      ...user,
+      ...baseUser,
       role: "guru_walikelas",
-      kelas_diampu: normalizeKelas(myHomeroom.kelas),
+      kelas_diampu: myHomerooms.map((h) => normalizeKelas(h.kelas)).join(", "),
     };
   }
 
   return {
-    ...user,
-    role: user.role === "guru_walikelas" ? "guru" : user.role,
-    kelas_diampu: user.role === "guru_walikelas" ? "-" : user.kelas_diampu,
+    ...baseUser,
+    role: baseUser.role === "guru_walikelas" ? "guru" : baseUser.role,
+    kelas_diampu: baseUser.role === "guru_walikelas" ? "-" : baseUser.kelas_diampu,
   };
 }
 
@@ -811,7 +842,7 @@ export async function loginUser(
   isAdmin?: boolean;
   isKamad?: boolean;
 }> {
-  const uInput = username.trim().toLowerCase();
+  const uInput = normalizeUsername(username);
   const pInput = pass.trim();
 
   // Super Administrator Tunggal Web (Akses Terpadu MTs & MA)
@@ -847,28 +878,44 @@ export async function loginUser(
     }
   }
 
-  if (isD1Configured && !d1HydratedMap.get(madrasahId)) {
-    await hydrateFromD1(madrasahId);
+  if (isD1Configured) {
+    await flushD1Writes();
+    if (!d1HydratedMap.get(madrasahId)) {
+      await hydrateFromD1(madrasahId);
+    }
   }
 
   const keys = getStorageKeys(madrasahId);
   const defUsers = madrasahId === "mts" ? SEED_USERS_MTS : SEED_USERS_MA;
-  const users = getStoreData<User[]>(keys.USERS, defUsers);
-
   const normalizedInputWa = normalizePhoneNumber(uInput);
-  const found = users.find((u) => {
-    if (u.username.toLowerCase() === uInput) return true;
-    if (u.email && u.email.trim().toLowerCase() === uInput) return true;
-    if (u.no_wa && normalizedInputWa.length >= 9) {
-      const userWa = normalizePhoneNumber(u.no_wa);
-      if (userWa && userWa === normalizedInputWa) return true;
+
+  const findMatchingUser = (list: User[]): User | undefined =>
+    list.find((u) => {
+      if (normalizeUsername(u.username) === uInput) return true;
+      if (u.email && u.email.trim().toLowerCase() === uInput) return true;
+      if (u.no_wa && normalizedInputWa.length >= 9) {
+        const userWa = normalizePhoneNumber(u.no_wa);
+        if (userWa && userWa === normalizedInputWa) return true;
+      }
+      return false;
+    });
+
+  let users = getStoreData<User[]>(keys.USERS, defUsers);
+  let found = findMatchingUser(users);
+
+  // Jika belum ditemukan di cache lokal (mis. akun baru dibuat operator di perangkat/sesi lain),
+  // lakukan sinkronisasi paksa dari D1 sebelum menolak login.
+  if (!found && isD1Configured) {
+    const refreshed = await refreshFromD1(madrasahId);
+    if (refreshed) {
+      users = getStoreData<User[]>(keys.USERS, defUsers);
+      found = findMatchingUser(users);
     }
-    return false;
-  });
+  }
 
   if (!found) {
     const schoolName = madrasahId === "mts" ? "MTs Ma'arif NU 2" : "MA Ma'arif Nurus Salam";
-    recordLoginLog(madrasahId, { nama_user: username, username, role: "unknown" }, "failed");
+    recordLoginLog(madrasahId, { nama_user: username, username: uInput || username, role: "unknown" }, "failed");
     return {
       success: false,
       message: `Akun "${username}" (Username / Email / No. WhatsApp) tidak terdaftar di ${schoolName}! Jika belum mengisi Email/WA di profil, silakan login dengan Username Anda.`,
@@ -877,7 +924,20 @@ export async function loginUser(
 
   // Verifikasi Password secara ketat terhadap password tersimpan user
   // Fallback 'Lodoyo2026' hanya berlaku bila field password belum diset sama sekali
-  const expectedPassword = found.password || "Lodoyo2026";
+  let expectedPassword = found.password || "Lodoyo2026";
+  if (pInput !== expectedPassword && isD1Configured) {
+    // Cek ulang dari D1 barangkali operator baru saja mereset/mengubah sandi guru ini
+    const refreshed = await refreshFromD1(madrasahId);
+    if (refreshed) {
+      users = getStoreData<User[]>(keys.USERS, defUsers);
+      const freshUser = findMatchingUser(users);
+      if (freshUser) {
+        found = freshUser;
+        expectedPassword = found.password || "Lodoyo2026";
+      }
+    }
+  }
+
   if (pInput !== expectedPassword) {
     recordLoginLog(madrasahId, found, "failed");
     return { success: false, message: "Kata sandi salah! Periksa kembali kata sandi Anda." };
@@ -932,11 +992,11 @@ export function addTeacher(
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
 
-  const cleanUser = teacher.username.trim().toLowerCase();
+  const cleanUser = normalizeUsername(teacher.username);
   if (!cleanUser) {
     return { success: false, message: "Username tidak boleh kosong!" };
   }
-  if (all.some((u) => u.username.toLowerCase() === cleanUser)) {
+  if (all.some((u) => normalizeUsername(u.username) === cleanUser)) {
     return { success: false, message: `Username "${cleanUser}" sudah digunakan!` };
   }
 
@@ -968,12 +1028,12 @@ export function updateTeacher(
   const idx = all.findIndex((u) => u.id === teacher.id);
   if (idx < 0) return { success: false, message: "Guru tidak ditemukan!" };
 
-  const cleanUsername = (teacher.username ?? all[idx].username).trim().toLowerCase();
+  const cleanUsername = normalizeUsername(teacher.username ?? all[idx].username);
   if (!cleanUsername) {
     return { success: false, message: "Username tidak boleh kosong!" };
   }
   const dupUsername = all.find(
-    (u, i) => i !== idx && u.username.trim().toLowerCase() === cleanUsername
+    (u, i) => i !== idx && normalizeUsername(u.username) === cleanUsername
   );
   if (dupUsername) {
     return { success: false, message: `Username "${cleanUsername}" sudah digunakan oleh ${dupUsername.nama_user}!` };
@@ -1053,15 +1113,16 @@ export function resetTeacherPassword(
   setStoreData(keys.USERS, all);
   invalidateQueryCache(madrasahId);
 
+  const cleanUname = normalizeUsername(all[idx].username) || all[idx].username;
   syncD1("PUT", "/api/profiles", {
     mode: "reset_password",
     madrasah_id: madrasahId,
     id: all[idx].id,
-    username: all[idx].username,
+    username: cleanUname,
     password: "Lodoyo2026",
   });
 
-  return { success: true, message: `Password @${all[idx].username} (${all[idx].nama_user}) berhasil direset ke "Lodoyo2026"!` };
+  return { success: true, message: `Password @${cleanUname} (${all[idx].nama_user}) berhasil direset ke "Lodoyo2026"!` };
 }
 
 export function resetAllTeachersPassword(
@@ -1223,15 +1284,13 @@ export function saveTeacherAssignments(
       all: true,
     });
   } else if (isD1Configured) {
-    d1Client
-      .del("/api/plotting", { madrasah_id: madrasahId, all: true })
-      .then(() =>
-        d1Client.post("/api/plotting", {
-          madrasah_id: madrasahId,
-          items: assignments,
-        })
-      )
-      .catch(() => {});
+    enqueueD1Write(async () => {
+      await d1Client.del("/api/plotting", { madrasah_id: madrasahId, all: true });
+      await d1Client.post("/api/plotting", {
+        madrasah_id: madrasahId,
+        items: assignments,
+      });
+    });
   }
 }
 
@@ -1359,14 +1418,14 @@ export function resetGuruAssignments(
     return { success: false, removedCount: 0, message: "ID atau username guru tidak valid!" };
   }
 
-  const queryLower = query.toLowerCase();
+  const queryLower = normalizeUsername(query);
   const allUsers = getAllUsers(madrasahId);
   const matchedUser = allUsers.find(
-    (u) => u.id === query || u.username.trim().toLowerCase() === queryLower
+    (u) => u.id === query || normalizeUsername(u.username) === queryLower
   );
 
   const targetId = matchedUser?.id || query;
-  const targetUsername = matchedUser?.username?.trim().toLowerCase();
+  const targetUsername = matchedUser ? normalizeUsername(matchedUser.username) : undefined;
   const displayName = matchedUser?.nama_user || targetId;
 
   const existing = getTeacherAssignments(madrasahId);

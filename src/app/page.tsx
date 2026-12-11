@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import {
   MadrasahId,
@@ -12,6 +12,9 @@ import {
 import {
   initializeLocalStorage,
   hydrateFromD1,
+  refreshFromD1,
+  invalidateQueryCache,
+  normalizeUsername,
   loginUser,
   getAllUsers,
   getAllSiswa,
@@ -51,6 +54,20 @@ const ProfilGuruModal = dynamic(() => import("@/components/guru/ProfilGuruModal"
 const WelcomeGuruModal = dynamic(() => import("@/components/guru/WelcomeGuruModal"), {
   ssr: false,
 });
+
+const LeggerModalCompat = LeggerModal as React.ComponentType<
+  React.ComponentProps<typeof LeggerModal> & {
+    allKelas?: string[];
+    onChangeKelas?: (kelas: string) => void;
+  }
+>;
+
+const CetakRaporModalCompat = CetakRaporModal as React.ComponentType<
+  React.ComponentProps<typeof CetakRaporModal> & {
+    allKelas?: string[];
+    onChangeKelas?: (kelas: string) => void;
+  }
+>;
 
 const SESSION_STORAGE_KEY = "rapor_nusa_session_v1";
 
@@ -119,28 +136,38 @@ function rehydrateUserFromSession(session: PersistedSession): User | null {
   }
 
   const users = getAllUsers(mid);
+  const targetSessionUsername = normalizeUsername(session.username);
   const found =
     users.find(u => u.id === session.userId) ||
-    users.find(u => u.username.toLowerCase() === session.username.toLowerCase());
+    users.find(u => normalizeUsername(u.username) === targetSessionUsername);
   if (!found) return null;
 
+  const cleanUser: User = {
+    ...found,
+    madrasah_id: mid,
+    username: normalizeUsername(found.username) || found.username.trim(),
+  };
+
   // Jaga role admin & kamad agar tidak tertimpa homeroom
-  if (found.role === "admin" || found.role === "kamad") {
-    return { ...found, madrasah_id: mid };
+  if (cleanUser.role === "admin" || cleanUser.role === "kamad") {
+    return cleanUser;
   }
 
   // Re-enrich peran Wali Kelas dari homeroom assignments
-  const myHomerooms = getHomeroomAssignments(mid).filter(h => h.wali_guru_id === found.id);
+  const myHomerooms = getHomeroomAssignments(mid).filter(h => h.wali_guru_id === cleanUser.id);
   if (myHomerooms.length > 0) {
     return {
-      ...found,
-      madrasah_id: mid,
+      ...cleanUser,
       role: "guru_walikelas",
       kelas_diampu: myHomerooms.map(h => h.kelas).join(", "),
     };
   }
 
-  return { ...found, madrasah_id: mid };
+  return {
+    ...cleanUser,
+    role: cleanUser.role === "guru_walikelas" ? "guru" : cleanUser.role,
+    kelas_diampu: cleanUser.role === "guru_walikelas" ? "-" : cleanUser.kelas_diampu,
+  };
 }
 
 function clearSkipAssignModalSessionKeys() {
@@ -210,6 +237,7 @@ export default function HomePage() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
+  const activeModalKelasRef = useRef<string>("");
 
   const refreshLandingSummary = useCallback(() => {
     setLandingSummary({
@@ -321,18 +349,26 @@ export default function HomePage() {
       if (selectedMadrasah && (!detail?.madrasahId || detail.madrasahId === selectedMadrasah)) {
         const opts = getDropdownOptions(selectedMadrasah);
         setDropdowns(opts);
-        setFilterKelas(prev => (prev && opts.kelas.includes(prev) ? prev : opts.kelas[0] || ""));
+        const nextFilterKelas = filterKelas && opts.kelas.includes(filterKelas) ? filterKelas : opts.kelas[0] || "";
+        setFilterKelas(nextFilterKelas);
         setSchoolConfig(getSchoolConfig(selectedMadrasah));
         setAcademicPeriods(getAcademicPeriods(selectedMadrasah));
         const curAct = getActivePeriod(selectedMadrasah);
         setActivePeriodState(curAct);
         setFilterTahun(curAct.tahun);
         setFilterSemester(curAct.semester);
+
+        if ((isLeggerOpen || isCetakRaporOpen) && nextFilterKelas) {
+          invalidateQueryCache(selectedMadrasah);
+          setLeggerData(
+            getLeggerDataByKelas(selectedMadrasah, curAct.tahun, curAct.semester, nextFilterKelas)
+          );
+        }
       }
     };
     window.addEventListener("rapor-d1-hydrated", handleD1Hydrated);
     return () => window.removeEventListener("rapor-d1-hydrated", handleD1Hydrated);
-  }, [selectedMadrasah, refreshLandingSummary]);
+  }, [selectedMadrasah, refreshLandingSummary, filterKelas, isLeggerOpen, isCetakRaporOpen]);
 
   // Shortcut Ctrl+K hanya aktif saat sudah login
   useEffect(() => {
@@ -390,6 +426,12 @@ export default function HomePage() {
       setAcademicPeriods(getAcademicPeriods(selectedMadrasah));
       const cfg = getSchoolConfig(selectedMadrasah);
       setSchoolConfig(cfg);
+      if ((isLeggerOpen || isCetakRaporOpen) && filterKelas && filterKelas !== "Semua") {
+        invalidateQueryCache(selectedMadrasah);
+        setLeggerData(
+          getLeggerDataByKelas(selectedMadrasah, res.period.tahun, res.period.semester, filterKelas)
+        );
+      }
     }
   };
 
@@ -540,6 +582,41 @@ export default function HomePage() {
     setIsSearchOpen(false);
   };
 
+  const loadFreshLeggerForModal = useCallback(
+    (kelasTarget: string) => {
+      if (!selectedMadrasah || !kelasTarget) return;
+      activeModalKelasRef.current = kelasTarget;
+      invalidateQueryCache(selectedMadrasah);
+      const localData = getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, kelasTarget);
+      setLeggerData(localData);
+      setFilterKelas(kelasTarget);
+
+      // Tarik snapshot terbaru dari D1 di latar belakang agar Admin/Wali selalu melihat nilai terkini
+      const reqMid = selectedMadrasah;
+      const reqTahun = filterTahun;
+      const reqSemester = filterSemester;
+      void refreshFromD1(reqMid).then(ok => {
+        if (!ok || activeModalKelasRef.current !== kelasTarget) return;
+        invalidateQueryCache(reqMid);
+        setDropdowns(getDropdownOptions(reqMid));
+        setLeggerData(getLeggerDataByKelas(reqMid, reqTahun, reqSemester, kelasTarget));
+      });
+    },
+    [selectedMadrasah, filterTahun, filterSemester]
+  );
+
+  const handleChangeModalKelas = useCallback(
+    (nextKelas: string) => {
+      if (!selectedMadrasah || !nextKelas) return;
+      activeModalKelasRef.current = nextKelas;
+      setCetakInitialNis(undefined);
+      invalidateQueryCache(selectedMadrasah);
+      setFilterKelas(nextKelas);
+      setLeggerData(getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, nextKelas));
+    },
+    [selectedMadrasah, filterTahun, filterSemester]
+  );
+
   // Buka Modal Legger
   const handleOpenLegger = (targetKelas?: string) => {
     if (!selectedMadrasah) return;
@@ -547,9 +624,7 @@ export default function HomePage() {
     const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
     const k = candidate || fallbackKelas;
     if (!k) return;
-    const data = getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, k);
-    setLeggerData(data);
-    setFilterKelas(k);
+    loadFreshLeggerForModal(k);
     setIsLeggerOpen(true);
   };
 
@@ -560,10 +635,8 @@ export default function HomePage() {
     const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
     const k = candidate || fallbackKelas;
     if (!k) return;
-    const data = getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, k);
-    setLeggerData(data);
-    setFilterKelas(k);
     setCetakInitialNis(targetNis);
+    loadFreshLeggerForModal(k);
     setIsCetakRaporOpen(true);
   };
 
@@ -1019,6 +1092,18 @@ export default function HomePage() {
   const canAccessLeggerAndRapor = isAdmin || isKamad || isTeacherUser;
   const showGuruView = isTeacherUser && dualRoleMode === "guru";
   const showWaliView = isTeacherUser && dualRoleMode === "wali";
+  const modalSelectableKelas =
+    isAdmin || isKamad
+      ? dropdowns.kelas
+      : hasHomeroom && currentUser.kelas_diampu
+        ? (() => {
+            const assigned = currentUser.kelas_diampu
+              .split(",")
+              .map(k => k.trim())
+              .filter(Boolean);
+            return assigned.length > 1 ? assigned : undefined;
+          })()
+        : undefined;
 
   return (
     <div className={`min-h-screen bg-slate-50 flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
@@ -1281,7 +1366,7 @@ export default function HomePage() {
       </main>
 
       {/* MODALS (DI LUAR <main className="no-print"> AGAR CETAK RAPOR & LEGGER BERFUNGSI) */}
-      <LeggerModal
+      <LeggerModalCompat
         isOpen={isLeggerOpen}
         onClose={() => setIsLeggerOpen(false)}
         leggerData={leggerData}
@@ -1289,9 +1374,11 @@ export default function HomePage() {
         semester={filterSemester}
         kelas={filterKelas}
         config={activeCfg}
+        allKelas={modalSelectableKelas}
+        onChangeKelas={modalSelectableKelas ? handleChangeModalKelas : undefined}
       />
 
-      <CetakRaporModal
+      <CetakRaporModalCompat
         isOpen={isCetakRaporOpen}
         onClose={() => {
           setIsCetakRaporOpen(false);
@@ -1304,6 +1391,8 @@ export default function HomePage() {
         config={activeCfg}
         currentUser={currentUser}
         initialNis={cetakInitialNis}
+        allKelas={modalSelectableKelas}
+        onChangeKelas={modalSelectableKelas ? handleChangeModalKelas : undefined}
       />
 
       <SearchModal

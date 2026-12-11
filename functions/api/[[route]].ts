@@ -163,6 +163,10 @@ function makeId(prefix: string): string {
   return `${prefix}-${rand}`;
 }
 
+function normalizeUsername(v: unknown): string {
+  return asStr(v).trim().replace(/^@+/, "").trim().toLowerCase();
+}
+
 function normalizeKelas(kelas: string): string {
   let clean = (kelas || "").trim().replace(/\s+/g, " ").toUpperCase();
   clean = clean.replace(/^10[.\-_\s]?([A-Z0-9]+)$/, "X-$1");
@@ -257,10 +261,11 @@ function mapSchoolConfigRow(row: AnyRecord) {
 }
 
 function mapProfileRow(row: AnyRecord) {
+  const rawUsername = asStr(row.username);
   return {
     id: asStr(row.id),
     madrasah_id: asStr(row.madrasah_id) as MadrasahId,
-    username: asStr(row.username),
+    username: normalizeUsername(rawUsername) || rawUsername.trim(),
     password: row.password !== undefined && row.password !== null ? asStr(row.password) : undefined,
     nama_user: asStr(row.nama_user ?? row.nama_lengkap),
     nip: asStr(row.nip, "-"),
@@ -605,7 +610,7 @@ function buildUpsertSiswaStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
 
 function buildUpsertProfileStmt(db: D1Database, madrasahId: MadrasahId, item: AnyRecord): D1PreparedStatement {
   const id = asStr(item.id) || makeId(`usr-${madrasahId}`);
-  const username = asStr(item.username).trim().toLowerCase();
+  const username = normalizeUsername(item.username);
   const nama = asStr(item.nama_user ?? item.nama_lengkap).trim();
   const password = asStr(item.password, "Lodoyo2026");
   const nip = asStr(item.nip, "-");
@@ -1468,8 +1473,8 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
       binds.push(role);
     }
     if (username) {
-      clauses.push("LOWER(username) = ?");
-      binds.push(username.trim().toLowerCase());
+      clauses.push("LTRIM(LOWER(TRIM(username)), '@') = ?");
+      binds.push(normalizeUsername(username));
     }
     if (id) {
       clauses.push("id = ?");
@@ -1491,7 +1496,7 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
     if (body.mode === "reset_all_passwords") {
       const nextPw = asStr(body.password, "Lodoyo2026");
       await db
-        .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE madrasah_id = ? AND role != 'admin'")
+        .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
         .bind(nextPw, mid)
         .run();
       return ok({ reset: true }, "Seluruh kata sandi guru berhasil direset.");
@@ -1500,7 +1505,7 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
-      if (!asStr(item.username).trim() || !asStr(item.nama_user ?? item.nama_lengkap).trim()) continue;
+      if (!normalizeUsername(item.username) || !asStr(item.nama_user ?? item.nama_lengkap).trim()) continue;
       stmts.push(buildUpsertProfileStmt(db, mid, item));
     }
     if (stmts.length === 0) return fail("Data profil/guru (username & nama_user) tidak lengkap.");
@@ -1510,7 +1515,7 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
 
   if (request.method === "PUT" || request.method === "PATCH") {
     const id = asStr(body.id);
-    const username = asStr(body.username).trim().toLowerCase();
+    const username = normalizeUsername(body.username);
     if (!id && !username) return fail("id atau username wajib diisi.");
 
     if (body.mode === "reset_password") {
@@ -1522,7 +1527,7 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
           .run();
       } else {
         await db
-          .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE LOWER(username) = ? AND madrasah_id = ?")
+          .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE LTRIM(LOWER(TRIM(username)), '@') = ? AND madrasah_id = ?")
           .bind(nextPw, username, mid)
           .run();
       }
@@ -1537,50 +1542,67 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
         .first<AnyRecord>();
       if (existing) {
         const merged = { ...mapProfileRow(existing), ...body, id };
-        await db
-          .prepare(
-            `UPDATE profiles SET
-               username = ?,
-               password = ?,
-               nama_user = ?,
-               nip = ?,
-               jenis_kelamin = ?,
-               role = ?,
-               kelas_diampu = ?,
-               ttd_url = ?,
-               is_super_admin = ?,
-               gelar_depan = ?,
-               gelar_belakang = ?,
-               tempat_lahir = ?,
-               tanggal_lahir = ?,
-               alamat = ?,
-               no_wa = ?,
-               email = ?,
-               updated_at = datetime('now')
-             WHERE id = ? AND madrasah_id = ?`
-          )
-          .bind(
-            asStr(merged.username).trim().toLowerCase(),
-            asStr(merged.password ?? existing.password ?? "Lodoyo2026"),
-            asStr(merged.nama_user),
-            asStr(merged.nip, "-"),
-            asStr(merged.jenis_kelamin, "L"),
-            asStr(merged.role, "guru"),
-            asStr(merged.kelas_diampu, "-"),
-            asNullableStr(merged.ttd_url),
-            asBoolInt(merged.is_super_admin, 0),
-            asNullableStr(merged.gelar_depan),
-            asNullableStr(merged.gelar_belakang),
-            asNullableStr(merged.tempat_lahir),
-            asNullableStr(merged.tanggal_lahir),
-            asNullableStr(merged.alamat),
-            asNullableStr(merged.no_wa),
-            asNullableStr(merged.email),
-            id,
-            mid
-          )
-          .run();
-        return ok({ id }, "Profil berhasil diperbarui.");
+        const cleanUsername = normalizeUsername(merged.username) || normalizeUsername(existing.username);
+        const cleanNama = asStr(merged.nama_user).trim() || asStr(existing.nama_user).trim();
+        const updateStmts: D1PreparedStatement[] = [
+          db
+            .prepare(
+              `UPDATE profiles SET
+                 username = ?,
+                 password = ?,
+                 nama_user = ?,
+                 nip = ?,
+                 jenis_kelamin = ?,
+                 role = ?,
+                 kelas_diampu = ?,
+                 ttd_url = ?,
+                 is_super_admin = ?,
+                 gelar_depan = ?,
+                 gelar_belakang = ?,
+                 tempat_lahir = ?,
+                 tanggal_lahir = ?,
+                 alamat = ?,
+                 no_wa = ?,
+                 email = ?,
+                 updated_at = datetime('now')
+               WHERE id = ? AND madrasah_id = ?`
+            )
+            .bind(
+              cleanUsername,
+              asStr(merged.password ?? existing.password ?? "Lodoyo2026"),
+              cleanNama,
+              asStr(merged.nip, "-"),
+              asStr(merged.jenis_kelamin, "L"),
+              asStr(merged.role, "guru"),
+              asStr(merged.kelas_diampu, "-"),
+              asNullableStr(merged.ttd_url),
+              asBoolInt(merged.is_super_admin, 0),
+              asNullableStr(merged.gelar_depan),
+              asNullableStr(merged.gelar_belakang),
+              asNullableStr(merged.tempat_lahir),
+              asNullableStr(merged.tanggal_lahir),
+              asNullableStr(merged.alamat),
+              asNullableStr(merged.no_wa),
+              asNullableStr(merged.email),
+              id,
+              mid
+            ),
+        ];
+
+        // Sinkronkan nama guru pada classes & teacher_assignments bila nama_user berubah
+        if (cleanNama && cleanNama !== asStr(existing.nama_user).trim()) {
+          updateStmts.push(
+            db
+              .prepare("UPDATE classes SET wali_guru_nama = ?, updated_at = datetime('now') WHERE wali_kelas_id = ? AND madrasah_id = ?")
+              .bind(cleanNama, id, mid),
+            db
+              .prepare("UPDATE teacher_assignments SET guru_nama = ? WHERE guru_id = ? AND madrasah_id = ?")
+              .bind(cleanNama, id, mid)
+          );
+        }
+
+        await runBatchChunked(db, updateStmts);
+        return ok({ id, username: cleanUsername }, "Profil berhasil diperbarui.");
       }
     }
 
@@ -1720,21 +1742,57 @@ async function handleHomerooms(request: Request, db: D1Database, url: URL): Prom
 
   if (request.method === "POST" || request.method === "PUT") {
     if (Array.isArray(body.items) && body.items.length === 0) {
-      await db
-        .prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = NULL WHERE madrasah_id = ?")
-        .bind(mid)
-        .run();
+      await db.batch([
+        db.prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = NULL WHERE madrasah_id = ?").bind(mid),
+        db
+          .prepare("UPDATE profiles SET kelas_diampu = '-', updated_at = datetime('now') WHERE madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
+          .bind(mid),
+      ]);
       return ok({ count: 0, cleared_all: true }, "Seluruh penugasan wali kelas dikosongkan.");
     }
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
+    const affectedTeacherIds = new Set<string>();
+
     for (const item of items) {
       const k = asStr(item.kelas ?? item.nama_kelas).trim();
       if (!k) continue;
+      const normK = normalizeKelas(k);
+      const prevRow = await db
+        .prepare("SELECT wali_kelas_id FROM classes WHERE madrasah_id = ? AND UPPER(nama_kelas) = ? LIMIT 1")
+        .bind(mid, normK)
+        .first<{ wali_kelas_id?: string | null }>();
+      if (prevRow?.wali_kelas_id) affectedTeacherIds.add(asStr(prevRow.wali_kelas_id));
+      const nextWaliId = asNullableStr(item.wali_guru_id ?? item.wali_kelas_id);
+      if (nextWaliId) affectedTeacherIds.add(nextWaliId);
       stmts.push(buildUpsertHomeroomStmt(db, mid, item));
     }
     if (stmts.length === 0) return fail("Data kelas/wali kelas (kelas) wajib diisi.");
     await runBatchChunked(db, stmts);
+
+    // Sinkronkan profiles.kelas_diampu untuk guru yang terdampak agar konsisten dengan tabel classes
+    if (affectedTeacherIds.size > 0) {
+      const profileSyncStmts: D1PreparedStatement[] = [];
+      for (const guruId of affectedTeacherIds) {
+        const assignedClasses = await db
+          .prepare("SELECT nama_kelas FROM classes WHERE madrasah_id = ? AND wali_kelas_id = ? ORDER BY tingkat ASC, nama_kelas ASC")
+          .bind(mid, guruId)
+          .all<{ nama_kelas: string }>();
+        const kelasJoined =
+          assignedClasses.results.length > 0
+            ? assignedClasses.results.map((r) => normalizeKelas(asStr(r.nama_kelas))).join(", ")
+            : "-";
+        profileSyncStmts.push(
+          db
+            .prepare("UPDATE profiles SET kelas_diampu = ?, updated_at = datetime('now') WHERE id = ? AND madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
+            .bind(kelasJoined, guruId, mid)
+        );
+      }
+      if (profileSyncStmts.length > 0) {
+        await runBatchChunked(db, profileSyncStmts);
+      }
+    }
+
     return ok({ count: stmts.length }, "Penugasan wali kelas berhasil disimpan.");
   }
 
