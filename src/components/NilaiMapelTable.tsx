@@ -25,7 +25,8 @@ import {
   RotateCcw,
   RefreshCw,
   X,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Search,
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
 import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
@@ -290,6 +291,17 @@ export default function NilaiMapelTable({
   const [viewMode, setViewMode] = useState<"lengkap" | "ringkas">("lengkap");
   // Toggle Kolom Isian Self Report Harian (agar tabel tetap ramping saat entri angka)
   const [showSelfReport, setShowSelfReport] = useState(false);
+  const [studentSearch, setStudentSearch] = useState("");
+
+  const filteredData = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return data;
+    return data.filter(
+      item =>
+        item.nama_siswa.toLowerCase().includes(q) ||
+        item.nis.toLowerCase().includes(q)
+    );
+  }, [data, studentSearch]);
 
   // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "unsaved" | "error">("idle");
@@ -1051,33 +1063,54 @@ export default function NilaiMapelTable({
         </div>
       </div>
 
-      {/* Baris Kontrol Meja Kerja: Mode Tampilan + Progres Pengisian + Indikator Simpan */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        {/* Sisi Kiri: Sakelar Mode Tampilan (Segmented Control) */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-slate-600 hidden sm:inline">Tampilan:</span>
-          <div className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200">
+      {/* Baris Kontrol Meja Kerja: Pencarian Siswa + Mode Tampilan + Progres & Simpan */}
+      <div className="ui-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        {/* Sisi Kiri: Search Siswa + Segmented View Mode */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-44 sm:w-52">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+            <input
+              type="search"
+              value={studentSearch}
+              onChange={e => setStudentSearch(e.target.value)}
+              placeholder="Cari nama atau NIS..."
+              aria-label="Cari siswa berdasarkan nama atau NIS"
+              className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200/90 bg-slate-50/60 focus:bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 transition-colors"
+            />
+            {studentSearch && (
+              <button
+                type="button"
+                onClick={() => setStudentSearch("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                aria-label="Hapus pencarian"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="inline-flex bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/70">
             <button
               type="button"
               onClick={() => handleToggleViewMode("lengkap")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
                 viewMode === "lengkap"
-                  ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                  ? "bg-white text-emerald-800 font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200/80"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Mode Lengkap (KMA 1503)
+              Lengkap
             </button>
             <button
               type="button"
               onClick={() => handleToggleViewMode("ringkas")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
                 viewMode === "ringkas"
-                  ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
+                  ? "bg-white text-emerald-800 font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200/80"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Mode Ringkas (Nilai Akhir)
+              Ringkas
             </button>
           </div>
 
@@ -1118,16 +1151,16 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => setShowSelfReport(prev => !prev)}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs ${
+              aria-pressed={showSelfReport}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 ${
                 showSelfReport
-                  ? "bg-emerald-100 text-emerald-900 border-emerald-300"
-                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300 font-semibold"
+                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
               title="Tampilkan atau sembunyikan kolom catatan mandiri (Self Report) pada nilai harian"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-              <span className="hidden sm:inline">Self Report:</span>
-              <span>{showSelfReport ? "Tampil" : "Ringkas"}</span>
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+              <span>Self Report</span>
             </button>
           )}
         </div>
@@ -1209,10 +1242,16 @@ export default function NilaiMapelTable({
       </div>
 
       {/* Grid Tabel Siswa & Nilai dengan Sticky Columns (NIS & Nama Siswa Terkunci) */}
-      <div id="section-tabel-nilai" className="relative overflow-x-auto rounded-xl border border-slate-200 shadow-sm bg-white custom-scrollbar max-h-[70vh]">
-        <table className="w-full text-xs text-left border-collapse">
+      <div
+        id="section-tabel-nilai"
+        role="region"
+        tabIndex={0}
+        aria-label={`Tabel penilaian siswa kelas ${kelas}`}
+        className="relative overflow-x-auto rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white custom-scrollbar max-h-[68vh]"
+      >
+        <table className="w-full text-[13px] text-left border-collapse">
           {/* Header Tabel Sticky Top */}
-          <thead className="sticky top-0 z-20 bg-slate-50 text-slate-800 font-bold uppercase border-b border-slate-200">
+          <thead className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
             <tr>
               {/* Kolom 1: NIS (Sticky Left 0) */}
               <th
@@ -1376,8 +1415,27 @@ export default function NilaiMapelTable({
           </thead>
 
           {/* Body Tabel Siswa dengan Zebra Rows Halus & Highlight Hover */}
-          <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
-            {data.map((item, idx) => {
+          <tbody className="divide-y divide-slate-100 text-slate-800">
+            {filteredData.length === 0 ? (
+              <tr>
+                <td colSpan={14} className="py-10 px-4 text-center">
+                  <p className="text-sm font-semibold text-slate-700">
+                    Tidak ada siswa yang cocok dengan &ldquo;{studentSearch}&rdquo;
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Periksa kembali ejaan nama atau nomor induk siswa.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setStudentSearch("")}
+                    className="btn-secondary mt-3 h-8 px-3 text-xs"
+                  >
+                    Tampilkan Semua Siswa
+                  </button>
+                </td>
+              </tr>
+            ) : (
+              filteredData.map((item, idx) => {
               const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
               const na = calc.nilaiAkhirOlahan;
               const naMurni = calc.nilaiAkhirMurni;
@@ -1760,13 +1818,13 @@ export default function NilaiMapelTable({
                   </td>
                 </tr>
               );
-            })}
+            }))}
           </tbody>
         </table>
       </div>
 
-      {/* FLOATING ACTION BAR DI BAGIAN BAWAH LAYAR */}
-      <div id="section-kirim-nilai" className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 sm:px-8 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3">
+      {/* STICKY ACTION BAR DI DALAM WORKSPACE (Tidak menutupi sidebar kiri) */}
+      <div id="section-kirim-nilai" className="sticky bottom-3 z-30 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-3">
         {/* Sisi Kiri: Status Simpan & Statistik Siswa */}
         <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700">
           <div className="flex items-center gap-2">

@@ -1413,18 +1413,18 @@ export default function GuruDashboard({
     return `${base} — ○ Belum`;
   };
 
-  // Grouping Hierarki Sidebar Ruang Guru (100% selaras dengan 5 Langkah)
+  // Grouping Hierarki Sidebar Ruang Guru (Hallmark-aligned 4 Kategori)
   const guruSidebarGroups: SidebarGroup[] = useMemo(
     () => [
       {
-        title: "Alur Penilaian (5 Langkah)",
+        title: "Penilaian Akademik",
         items: [
           {
             id: "step_1",
-            label: "1. Pilih Kelas & Mapel",
+            label: "Pilih Kelas & Mapel",
             icon: ClipboardList,
             badge: selectedKelas || undefined,
-            badgeColor: "bg-emerald-100 text-emerald-800",
+            badgeColor: "bg-slate-100 text-slate-600",
             isActive: tipePenilaian === "mapel" && activeStep === 1,
             onClick: () => {
               if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
@@ -1434,7 +1434,7 @@ export default function GuruDashboard({
           },
           {
             id: "step_2",
-            label: "2. Atur Bobot Penilaian",
+            label: "Bobot Penilaian",
             icon: Sliders,
             badge: `${formatWeightPct(bobot.bobot_formatif)}/${formatWeightPct(bobot.bobot_sts)}/${formatWeightPct(bobot.bobot_sas)}%`,
             isActive: tipePenilaian === "mapel" && activeStep === 2,
@@ -1446,14 +1446,14 @@ export default function GuruDashboard({
           },
           {
             id: "step_3",
-            label: "3. Input Nilai (PH1–PH6)",
+            label: "Input Nilai PH1–PH6",
             icon: BookOpen,
             badge: `${classStats.graded}/${classStats.total}`,
             badgeColor:
               stepStatus.step3
                 ? "bg-emerald-100 text-emerald-800"
                 : stepStatus.step3Partial
-                  ? "bg-amber-100 text-amber-800"
+                  ? "bg-amber-50 text-amber-700"
                   : "bg-slate-100 text-slate-600",
             isActive: tipePenilaian === "mapel" && activeStep === 3,
             onClick: () => {
@@ -1464,7 +1464,7 @@ export default function GuruDashboard({
           },
           {
             id: "step_4",
-            label: "4. Capaian Kompetensi",
+            label: "Capaian Kompetensi",
             icon: Sparkles,
             badge: `${classStats.capaianFilled}/${classStats.total}`,
             badgeColor:
@@ -1480,12 +1480,12 @@ export default function GuruDashboard({
           },
           {
             id: "step_5",
-            label: "5. Finalisasi & Kirim",
+            label: "Finalisasi & Kirim",
             icon: Send,
-            badge: statusKirim.is_sent ? "Terkirim" : "Draf",
+            badge: statusKirim.is_sent ? "Terkirim" : "Draft",
             badgeColor: statusKirim.is_sent
               ? "bg-emerald-100 text-emerald-800"
-              : "bg-amber-100 text-amber-800",
+              : "bg-amber-50 text-amber-700",
             isActive: tipePenilaian === "mapel" && activeStep === 5,
             onClick: () => {
               if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
@@ -1496,30 +1496,30 @@ export default function GuruDashboard({
         ],
       },
       {
-        title: "Tugas Mengajar & Ekskul",
+        title: "Tugas Mengajar",
         items: [
           ...(currentUser.role !== "admin" && !currentUser.is_super_admin
             ? [
                 {
                   id: "atur_tugas_mengajar",
-                  label: "Atur Tugas Mengajar",
+                  label: "Tugas Mengajar",
                   icon: Layers,
                   badge: hasOfficialAssignments
-                    ? `${exactAssignedPairs.length} Tugas`
-                    : "Belum Diatur",
+                    ? `${exactAssignedPairs.length}`
+                    : "Belum",
                   badgeColor: hasOfficialAssignments
                     ? "bg-emerald-100 text-emerald-800"
-                    : "bg-amber-100 text-amber-800",
+                    : "bg-amber-50 text-amber-700",
                   onClick: () => setIsSessionModalOpen(true),
                 },
               ]
             : []),
           {
             id: "ekskul",
-            label: "Nilai Ekstrakurikuler",
+            label: "Ekstrakurikuler",
             icon: Trophy,
-            badge: selectedNamaEkskul || undefined,
-            badgeColor: "bg-teal-100 text-teal-800",
+            badge: selectedNamaEkskul ? "Aktif" : undefined,
+            badgeColor: "bg-teal-50 text-teal-700",
             isActive: tipePenilaian === "ekskul",
             onClick: () => {
               if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
@@ -1530,24 +1530,24 @@ export default function GuruDashboard({
         ],
       },
       {
-        title: "Target & Berkas Excel",
+        title: "Data & Import",
         items: [
           {
             id: "kktp",
-            label: isEffectiveLocked ? "Lihat KKTP & TP (Terkunci)" : "Kriteria KKTP & TP",
+            label: isEffectiveLocked ? "KKTP & TP (Kunci)" : "KKTP & TP",
             icon: Target,
             badge: `KKM ${activeKkm}`,
-            badgeColor: "bg-amber-100 text-amber-800",
+            badgeColor: "bg-slate-100 text-slate-600",
             onClick: handleOpenKKTPModal,
           },
           {
             id: "import_excel",
-            label: isEffectiveLocked ? "Impor Excel (Terkunci)" : "Impor Nilai Excel / RDM",
+            label: isEffectiveLocked ? "Import (Kunci)" : "Import Excel",
             icon: Upload,
-            badge: isEffectiveLocked ? "Terkunci" : "PH1–PH6",
+            badge: isEffectiveLocked ? "Kunci" : "PH1–PH6",
             badgeColor: isEffectiveLocked
-              ? "bg-amber-100 text-amber-800"
-              : "bg-emerald-100 text-emerald-800",
+              ? "bg-amber-50 text-amber-700"
+              : "bg-emerald-50 text-emerald-700",
             onClick: () => {
               if (isEffectiveLocked) {
                 setNotification({
@@ -1561,24 +1561,24 @@ export default function GuruDashboard({
           },
           {
             id: "history_import",
-            label: "Riwayat & Urungkan Impor",
+            label: "Riwayat Import",
             icon: History,
             onClick: () => setIsHistoryModalOpen(true),
           },
         ],
       },
       {
-        title: "Profil & Bantuan",
+        title: "Akun & Bantuan",
         items: [
           {
             id: "profil_guru",
-            label: "Profil & Kata Sandi",
+            label: "Profil & Sandi",
             icon: UserCog,
             onClick: () => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true)),
           },
           {
             id: "panduan_guru",
-            label: "Panduan Pengisian Rapor",
+            label: "Panduan",
             icon: HelpCircle,
             onClick: () => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true)),
           },
@@ -1635,18 +1635,18 @@ export default function GuruDashboard({
   );
 
   const STEPS_META = [
-    { num: 1, title: "Pilih Kelas & Mapel", done: stepStatus.step1 },
-    { num: 2, title: "Atur Bobot", done: stepStatus.step2 },
-    { num: 3, title: "Input Nilai (PH1–PH6)", done: stepStatus.step3 },
-    { num: 4, title: "Capaian Kompetensi", done: stepStatus.step4 },
-    { num: 5, title: "Finalisasi & Kirim", done: stepStatus.step5 },
+    { num: 1, title: "Kelas & Mapel", done: stepStatus.step1 },
+    { num: 2, title: "Bobot", done: stepStatus.step2 },
+    { num: 3, title: "Nilai PH1–PH6", done: stepStatus.step3 },
+    { num: 4, title: "Capaian", done: stepStatus.step4 },
+    { num: 5, title: "Finalisasi", done: stepStatus.step5 },
   ];
 
   return (
-    <div className="flex w-full min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-4.5rem)]">
+    <div className="flex w-full min-h-[calc(100vh-3.5rem)] bg-[#f8fafc]">
       {/* SIDEBAR RUANG GURU */}
       <DashboardSidebar
-        roleTitle="RUANG GURU"
+        roleTitle="Ruang Guru"
         config={config}
         currentUser={currentUser}
         groups={guruSidebarGroups}
@@ -1657,311 +1657,255 @@ export default function GuruDashboard({
       />
 
       {/* WORKSPACE AREA GURU */}
-      <div className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 space-y-5 overflow-x-hidden">
-        {/* Top Banner Info Guru */}
-        <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center space-x-3.5">
-            <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
-              <img
-                src={config.logo_url || (config.id === "mts" ? "/logo-mts.png" : "/logo-ma.png")}
-                alt={config.id === "mts" ? "Logo MTs" : "Logo MA"}
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                  Pendidik &bull; {config.jenjang}
+      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4 overflow-x-hidden">
+        {/* 1. CONTEXTUAL PAGE HEADER (Ringkas, tanpa duplikasi Topbar) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
+                {tipePenilaian === "mapel"
+                  ? activeMapelObj?.nama || selectedKodeMapel || "Penilaian Mata Pelajaran"
+                  : `Ekstrakurikuler: ${selectedNamaEkskul || "Bakat & Minat"}`}
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+                <BookOpen className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                <span>Kelas {selectedKelas}</span>
+              </span>
+              {tipePenilaian === "mapel" && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 tabular-nums">
+                  KKM {activeKkm}
                 </span>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-700 text-white shadow-2xs">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>
-                    Aktif: {activeMapelObj?.nama || selectedKodeMapel} (Kelas {selectedKelas})
-                  </span>
-                </div>
-                {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+              <span>{currentUser.nama_user}</span>
+              <span className="text-slate-300">&bull;</span>
+              <span className="tabular-nums">
+                {hasOfficialAssignments
+                  ? `${exactAssignedPairs.length} tugas (${assignedMapels.length} mapel, ${availableMapelKelas.length} rombel)`
+                  : `${availableMapelKelas.length} rombel`}
+              </span>
+              {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+                <>
+                  <span className="text-slate-300">&bull;</span>
                   <button
                     type="button"
                     onClick={() => setIsSessionModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100 transition cursor-pointer"
-                    title="Tambah atau ubah daftar kelas dan mata pelajaran yang Anda ampu"
+                    className="text-emerald-700 hover:text-emerald-900 font-medium hover:underline cursor-pointer"
                   >
-                    <Layers className="w-3 h-3 text-teal-700" />
-                    <span>
-                      Atur / Ubah Tugas Mengajar
-                      {hasOfficialAssignments ? ` (${exactAssignedPairs.length})` : ""}
-                    </span>
+                    Atur tugas mengajar
                   </button>
-                )}
-              </div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
-                {currentUser.nama_user}
-              </h2>
-              <p className="text-xs text-slate-500 font-medium">
-                {config.nama_madrasah} &bull;{" "}
-                {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`} &bull;{" "}
-                {hasOfficialAssignments
-                  ? `${exactAssignedPairs.length} Tugas Mengajar (${assignedMapels.length} Mapel, ${availableMapelKelas.length} Rombel)`
-                  : `Akses ${availableMapelKelas.length} Rombel`}
-              </p>
-            </div>
+                </>
+              )}
+            </p>
           </div>
 
-          {/* Action: Panduan, Profil & Switch to Wali */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
-              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200"
-              title="Panduan Petunjuk Penggunaan Aplikasi Step-by-Step"
+              className="btn-secondary h-8 px-3 text-xs gap-1.5"
+              title="Panduan Penggunaan"
             >
-              <HelpCircle className="w-4 h-4 text-amber-700" />
+              <HelpCircle className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
               <span>Panduan</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
-              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-              title="Ubah Biodata & Kata Sandi Guru"
-            >
-              <UserCog className="w-4 h-4 text-slate-600" />
-              <span>Profil &amp; Sandi</span>
             </button>
 
             {onSwitchToWali && (
               <button
                 type="button"
                 onClick={onSwitchToWali}
-                className="btn-secondary px-3.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100 shadow-2xs transition"
-                title="Pindah ke Halaman Pengelolaan Wali Kelas"
+                className="btn-secondary h-8 px-3 text-xs gap-1.5 bg-teal-50/70 text-teal-800 border-teal-200 hover:bg-teal-50"
+                title="Pindah ke Ruang Wali Kelas"
               >
-                <UserCheck className="w-4 h-4 text-teal-700" />
-                <span>Buka Ruang Wali Kelas</span>
+                <UserCheck className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span className="hidden xs:inline">Ruang Wali</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Banner Pemberitahuan Kelengkapan Email & Nomor WhatsApp Guru */}
+        {/* 2. CONTEXTUAL ALERT COMPACT (Email & WhatsApp) */}
         {(!currentUser.email?.trim() || !currentUser.no_wa?.trim()) && (
-          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <h4 className="text-xs font-bold text-amber-950 uppercase">
-                  Pemberitahuan: Lengkapi Alamat Email &amp; Nomor WhatsApp Anda
-                </h4>
-                <p className="text-xs text-amber-900 font-normal leading-relaxed mt-0.5">
-                  Bapak/Ibu belum melengkapi{" "}
-                  {!currentUser.email?.trim() ? <strong>Email</strong> : ""}
-                  {!currentUser.email?.trim() && !currentUser.no_wa?.trim() ? " dan " : ""}
-                  {!currentUser.no_wa?.trim() ? <strong>Nomor WhatsApp</strong> : ""}. Lengkapi
-                  data ini agar Anda dapat login memakai Email atau WhatsApp.
-                </p>
-              </div>
+          <div
+            role="status"
+            className="px-3.5 py-2.5 rounded-lg bg-amber-50/80 border border-amber-200/80 flex flex-wrap items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+              <p className="text-xs text-amber-900 leading-snug">
+                <span className="font-semibold">Lengkapi profil:</span>{" "}
+                {!currentUser.email?.trim() ? "Alamat Email" : ""}
+                {!currentUser.email?.trim() && !currentUser.no_wa?.trim() ? " dan " : ""}
+                {!currentUser.no_wa?.trim() ? "Nomor WhatsApp" : ""} belum diisi untuk kemudahan login.
+              </p>
             </div>
             <button
               type="button"
               onClick={() => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true))}
-              className="btn-secondary bg-white hover:bg-amber-100 text-amber-950 px-3.5 py-1.5 text-xs font-semibold shrink-0 border-amber-300 shadow-sm"
+              className="px-2.5 py-1 rounded-md bg-white hover:bg-amber-100/70 text-amber-900 border border-amber-300/80 text-xs font-semibold transition shrink-0"
             >
-              Isi Sekarang &rarr;
+              Lengkapi Sekarang
             </button>
           </div>
         )}
 
-        {/* Nav Tabs Mode Penilaian (Intrakurikuler vs Ekstrakurikuler) */}
-        <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
-          <button
-            type="button"
-            onClick={() => {
-              if (tipePenilaian !== "mapel" && confirmIfDirty()) {
-                setTipePenilaian("mapel");
-              }
-            }}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
-              tipePenilaian === "mapel"
-                ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>1. Nilai Mata Pelajaran (Intrakurikuler)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
-                setTipePenilaian("ekskul");
-              }
-            }}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-2 ${
-              tipePenilaian === "ekskul"
-                ? "bg-white text-emerald-700 shadow-sm border border-slate-200"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Trophy className="w-4 h-4" />
-            <span>2. Nilai Ekstrakurikuler (Bakat &amp; Minat)</span>
-          </button>
-        </div>
-
         {/* ================= SECTION 1: NILAI MATA PELAJARAN (ALUR 5 LANGKAH) ================= */}
         {tipePenilaian === "mapel" && (
           <div className="space-y-4">
-            {/* RINGKASAN PROGRES KESELURUHAN KELAS & MAPEL REAL-TIME */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* 3. COMPACT PROGRESS OVERVIEW STRIP (< 3 detik pemindaian) */}
+            <div className="ui-card px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4 sm:gap-6 flex-wrap">
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
-                    <ClipboardList className="w-4 h-4 text-emerald-600" />
-                    <span>
-                      Ringkasan Progres Penilaian Real-Time{" "}
-                      {hasOfficialAssignments
-                        ? "(Tugas Resmi Anda)"
-                        : `(Mapel ${activeMapelObj?.nama || selectedKodeMapel})`}
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    {hasOfficialAssignments ? "Total Tugas" : "Total Rombel"}
+                  </span>
+                  <span className="text-base font-bold text-slate-900 tabular-nums mt-0.5 block">
+                    {overallSummary.total}
+                  </span>
+                </div>
+
+                <div className="h-7 w-px bg-slate-200/80 hidden sm:block" aria-hidden="true" />
+
+                <div className="flex items-center gap-4 text-xs tabular-nums">
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">Selesai</span>
+                    <span className="text-sm font-bold text-emerald-700 mt-0.5 block">
+                      {overallSummary.lengkap}
                     </span>
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Status diperbarui otomatis setiap kali nilai disimpan, diimpor, atau dikirim ke
-                    Wali Kelas.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Selesai: {overallSummary.lengkap}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Sebagian: {overallSummary.sebagian}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                    <span>Belum Diisi: {overallSummary.belum}</span>
-                  </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">Sebagian</span>
+                    <span className="text-sm font-bold text-amber-700 mt-0.5 block">
+                      {overallSummary.sebagian}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">Belum</span>
+                    <span className="text-sm font-bold text-slate-500 mt-0.5 block">
+                      {overallSummary.belum}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="text-slate-600">
-                    Progres Keseluruhan:{" "}
-                    <strong className="text-slate-900">
-                      {overallSummary.lengkap} dari {overallSummary.total}
-                    </strong>{" "}
-                    {hasOfficialAssignments ? "kombinasi kelas–mapel" : "rombongan belajar"} selesai
-                    {overallSummary.terkirim > 0
-                      ? ` (${overallSummary.terkirim} sudah terkirim ke Wali Kelas)`
-                      : ""}
-                  </span>
-                  <span className="font-mono font-bold text-emerald-700">
-                    {overallSummary.percent}%
-                  </span>
+              {/* Refined Progress Bar + Real-time Status */}
+              <div className="flex items-center gap-3 min-w-[200px] flex-1 sm:flex-initial sm:w-64">
+                <div className="flex-1">
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <span className="font-medium text-slate-500">
+                      Progres Real-Time
+                      {overallSummary.terkirim > 0 ? ` (${overallSummary.terkirim} terkirim)` : ""}
+                    </span>
+                    <span className="font-semibold text-emerald-700 tabular-nums">
+                      {overallSummary.percent}%
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                      style={{ width: `${overallSummary.percent}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
-                  <div
-                    className="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                    style={{ width: `${overallSummary.percent}%` }}
-                  />
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
+                    statusKirim.is_sent
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                      : "bg-slate-100 text-slate-600 border border-slate-200/70"
+                  }`}
+                >
+                  {statusKirim.is_sent ? "Terkirim" : "Draft"}
+                </span>
+              </div>
+            </div>
+
+            {/* 4. REFINED 5-STEP WORKFLOW STEPPER (Compact & Anti-Clip) */}
+            <div className="ui-card px-3 py-2 sticky top-14 z-20 bg-white/95 backdrop-blur-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex-1 min-w-0 overflow-x-auto scrollbar-thin">
+                  <ol className="flex items-center gap-1 min-w-max py-0.5">
+                    {STEPS_META.map((st, idx) => {
+                      const isActive = activeStep === st.num;
+                      return (
+                        <React.Fragment key={st.num}>
+                          <li>
+                            <button
+                              type="button"
+                              onClick={() => handleSetStep(st.num)}
+                              aria-current={isActive ? "step" : undefined}
+                              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                                isActive
+                                  ? "bg-emerald-50 text-emerald-900 font-semibold ring-1 ring-emerald-200"
+                                  : st.done
+                                    ? "text-slate-700 hover:bg-slate-50 font-medium"
+                                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-50 font-medium"
+                              }`}
+                            >
+                              <span
+                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-semibold tabular-nums shrink-0 ${
+                                  isActive
+                                    ? "bg-emerald-600 text-white"
+                                    : st.done
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-slate-100 text-slate-500"
+                                }`}
+                              >
+                                {st.done && !isActive ? (
+                                  <Check className="w-3 h-3" aria-hidden="true" />
+                                ) : (
+                                  st.num
+                                )}
+                              </span>
+                              <span>{st.title}</span>
+                            </button>
+                          </li>
+                          {idx < STEPS_META.length - 1 && (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden="true" />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </ol>
+                </div>
+
+                {/* Consistent Step Navigation Controls (Always visible, never clipped) */}
+                <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-slate-100">
+                  <button
+                    type="button"
+                    disabled={activeStep <= 1}
+                    onClick={() => handleSetStep(activeStep - 1)}
+                    aria-label="Langkah sebelumnya"
+                    className="h-7 px-2 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden lg:inline">Kembali</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeStep >= 5}
+                    onClick={() => handleSetStep(activeStep + 1)}
+                    aria-label="Langkah berikutnya"
+                    className="h-7 px-2 rounded-md text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors"
+                  >
+                    <span className="hidden lg:inline">Lanjut</span>
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* STEPPER HORIZONTAL 5 LANGKAH BERURUTAN & INTUITIF */}
-            <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm sticky top-16 z-20">
-              <div className="flex items-center justify-between gap-1 overflow-x-auto pb-0.5">
-                {STEPS_META.map((st, idx) => {
-                  const isActive = activeStep === st.num;
-                  return (
-                    <React.Fragment key={st.num}>
-                      <button
-                        type="button"
-                        onClick={() => handleSetStep(st.num)}
-                        className={`flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold transition shrink-0 ${
-                          isActive
-                            ? "bg-emerald-50 text-emerald-900 border border-emerald-300 shadow-xs"
-                            : "text-slate-600 hover:bg-slate-50 border border-transparent"
-                        }`}
-                      >
-                        <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                            isActive
-                              ? "bg-emerald-600 text-white"
-                              : st.done
-                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                : "bg-slate-200 text-slate-700"
-                          }`}
-                        >
-                          {st.done && !isActive ? <Check className="w-3 h-3" /> : st.num}
-                        </span>
-                        <span className="whitespace-nowrap">
-                          {st.num}. {st.title}
-                        </span>
-                      </button>
-                      {idx < STEPS_META.length - 1 && (
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-
-              {/* Petunjuk Kontekstual + Navigasi Kembali/Lanjut */}
-              <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
-                <div className="flex items-center gap-1.5">
-                  <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>
-                    {activeStep === 1 &&
-                      "Langkah 1 dari 5 — Pilih Kelas dan Mata Pelajaran yang akan dinilai berdasarkan indikator progres real-time."}
-                    {activeStep === 2 &&
-                      "Langkah 2 dari 5 — Atur bobot Formatif (PH1–PH6), STS, dan SAS (mendukung preset Proporsional Berimbang 33.33% / 33.33% / 33.34%)."}
-                    {activeStep === 3 &&
-                      "Langkah 3 dari 5 — Input nilai harian (PH1–PH6), STS, dan SAS secara langsung atau impor lewat berkas Excel."}
-                    {activeStep === 4 &&
-                      "Langkah 4 dari 5 — Tinjau narasi Capaian Kompetensi otomatis untuk rapor, sunting manual bila perlu, atau generate ulang."}
-                    {activeStep === 5 &&
-                      "Langkah 5 dari 5 — Periksa kesiapan akhir kelas, amankan Kunci Upload, dan kirim nilai resmi ke Wali Kelas."}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {activeStep > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleSetStep(activeStep - 1)}
-                      className="text-slate-500 hover:text-slate-800 font-semibold inline-flex items-center gap-1"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                      <span>Kembali</span>
-                    </button>
-                  )}
-                  {activeStep < 5 && (
-                    <button
-                      type="button"
-                      onClick={() => handleSetStep(activeStep + 1)}
-                      className="text-emerald-700 hover:text-emerald-900 font-semibold inline-flex items-center gap-1"
-                    >
-                      <span>Lanjut</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* BAR KONTROL CEPAT (KELAS, MAPEL, BOBOT & EXCEL) */}
+            {/* 5. BAR KONTROL CEPAT (KELAS, MAPEL, BOBOT & EXCEL) */}
             <div
               id="panel-pilih-kelas"
-              className="card-retro p-4 bg-white border border-slate-200 rounded-xl space-y-3 shadow-sm"
+              className="ui-card p-4 space-y-3"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {/* Quick Selector Rombel */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Rombel (Kelas):
+                    <label htmlFor="guru-select-kelas" className="text-xs font-medium text-slate-600">
+                      Rombongan Belajar
                     </label>
                     <HelpTooltip
                       title="Rombongan Belajar"
@@ -1969,12 +1913,13 @@ export default function GuruDashboard({
                     />
                   </div>
                   <select
+                    id="guru-select-kelas"
                     ref={kelasSelectRef}
                     value={selectedKelas}
                     onChange={(e) => {
                       if (confirmIfDirty()) setSelectedKelas(e.target.value);
                     }}
-                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-sm focus:border-emerald-500 focus:bg-white focus:outline-none transition"
+                    className="ui-select font-semibold"
                   >
                     {availableMapelKelas.map((k) => (
                       <option key={k} value={k}>
@@ -1987,8 +1932,8 @@ export default function GuruDashboard({
                 {/* Quick Selector Mata Pelajaran */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Mata Pelajaran:
+                    <label htmlFor="guru-select-mapel" className="text-xs font-medium text-slate-600">
+                      Mata Pelajaran
                     </label>
                     <HelpTooltip
                       title="Mata Pelajaran KMA 1503"
@@ -1996,11 +1941,12 @@ export default function GuruDashboard({
                     />
                   </div>
                   <select
+                    id="guru-select-mapel"
                     value={selectedKodeMapel}
                     onChange={(e) => {
                       if (confirmIfDirty()) setSelectedKodeMapel(e.target.value);
                     }}
-                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none transition"
+                    className="ui-select"
                   >
                     {availableMapel.map((m) => (
                       <option key={m.kode} value={m.kode}>
@@ -2012,11 +1958,11 @@ export default function GuruDashboard({
 
                 {/* Periode Aktif */}
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Semester &amp; Tahun:
+                  <label className="text-xs font-medium text-slate-600 block mb-1">
+                    Semester &amp; Tahun
                   </label>
-                  <div className="flex items-center text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 shadow-sm">
-                    <Calendar className="w-4 h-4 mr-1.5 text-emerald-600 shrink-0" />
+                  <div className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/80 text-[13px] font-medium text-slate-700 flex items-center gap-2">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                     <span className="truncate">
                       {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
                     </span>
@@ -2026,8 +1972,8 @@ export default function GuruDashboard({
                 {/* Tombol Cepat Atur Bobot */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Bobot Aktif:
+                    <label className="text-xs font-medium text-slate-600">
+                      Bobot Aktif
                     </label>
                     <HelpTooltip
                       title="Bobot Penilaian"
@@ -2040,7 +1986,7 @@ export default function GuruDashboard({
                     onClick={() => {
                       if (!isEffectiveLocked) setIsBobotOpen(true);
                     }}
-                    className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-semibold flex items-center justify-between shadow-sm transition group disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="w-full h-9 px-3 rounded-lg bg-white hover:bg-emerald-50/50 border border-slate-200 hover:border-emerald-300 text-[13px] font-medium text-slate-700 flex items-center justify-between transition-colors group disabled:opacity-60 disabled:cursor-not-allowed"
                     title={
                       isEffectiveLocked
                         ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"

@@ -1,17 +1,30 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
+});
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#006e14",
+  themeColor: "#047857",
 };
 
 export const metadata: Metadata = {
-  title: "PORTAL RAPOR INTERNAL NUSALODOYO - MTs & MA",
-  description: "Portal Rapor Internal Nusa Lodoyo Terintegrasi KMA 1503 Tahun 2025 • MTs Ma'arif NU 2 Sutojayan & MA Ma'arif Nurus Salam",
-  applicationName: "Portal Rapor Nusalodoyo",
+  title: "Rapor Nusa — Sistem Penilaian Akademik MTs & MA",
+  description: "Sistem Penilaian & Rapor Akademik Terpadu KMA 1503 Tahun 2025 • MTs Ma'arif NU 2 Sutojayan & MA Ma'arif Nurus Salam",
+  applicationName: "Rapor Nusa",
   authors: [{ name: "LP Ma'arif NU Sutojayan Blitar" }],
   generator: "Next.js 14",
   keywords: ["rapor madrasah", "kurikulum merdeka", "kma 1503", "mts maarif nu 2 sutojayan", "ma maarif nurus salam", "rdm kemenag"],
@@ -32,8 +45,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id">
-      <body>{children}</body>
+    <html lang="id" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="font-sans bg-[#f8fafc] text-slate-900 antialiased selection:bg-emerald-600 selection:text-white">
+        {children}
+      </body>
     </html>
   );
 }

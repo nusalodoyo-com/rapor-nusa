@@ -3,98 +3,156 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    scroll-behavior: smooth;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-800 antialiased font-sans selection:bg-emerald-500 selection:text-white;
-    font-size: 15px;
+    @apply bg-[#f8fafc] text-slate-900 antialiased font-sans selection:bg-emerald-600 selection:text-white;
+    font-size: 14px;
     line-height: 1.5;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-emerald-600/35 ring-offset-1;
   }
 }
 
 /* =====================================================================
-   MODERN CLEAN MADRASAH DESIGN SYSTEM TOKENS
+   RAPOR NUSA — ACADEMIC SAAS DESIGN SYSTEM TOKENS (HALLMARK-ALIGNED)
    ===================================================================== */
 :root {
-  --brand-primary: #059669; /* Emerald 600 */
+  --brand-primary: #059669;       /* Emerald 600 */
   --brand-primary-hover: #047857; /* Emerald 700 */
-  --brand-light: #ecfdf5; /* Emerald 50 */
-  --brand-border: #a7f3d0; /* Emerald 200 */
+  --brand-deep: #065f46;          /* Emerald 800 */
+  --brand-light: #ecfdf5;         /* Emerald 50 */
+  --brand-border: #a7f3d0;        /* Emerald 200 */
+
+  --surface-canvas: #f8fafc;      /* Slate 50 */
   --surface-card: #ffffff;
-  --surface-muted: #f8fafc; /* Slate 50 */
-  --border-subtle: #e2e8f0; /* Slate 200 (1px) */
-  --border-hover: #cbd5e1; /* Slate 300 */
-  --text-primary: #1e293b; /* Slate 800 */
-  --text-secondary: #475569; /* Slate 600 */
-  --text-muted: #64748b; /* Slate 500 */
+  --surface-muted: #f1f5f9;       /* Slate 100 */
+
+  --border-subtle: #e2e8f0;       /* Slate 200 (1px) */
+  --border-hover: #cbd5e1;        /* Slate 300 */
+
+  --text-primary: #0f172a;        /* Slate 900 */
+  --text-secondary: #475569;      /* Slate 600 */
+  --text-muted: #64748b;          /* Slate 500 */
+
+  --status-success-bg: #ecfdf5;
+  --status-success-text: #065f46;
+  --status-warning-bg: #fffbeb;
+  --status-warning-text: #92400e;
+  --status-error-bg: #fef2f2;
+  --status-error-text: #991b1b;
+  --status-info-bg: #eff6ff;
+  --status-info-text: #1e40af;
 }
 
-/* Subtle, Calm Background Pattern (Non-fatiguing) */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 .retro-grid-pattern {
   background-color: #f8fafc;
-  background-size: 32px 32px;
-  background-image: 
-    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
 }
 
 .retro-dark-grid {
-  background-color: #064e3b; /* Deep Madrasah Emerald */
-  background-size: 32px 32px;
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-color: #064e3b;
+  background-size: 28px 28px;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
 }
 
 /* =====================================================================
-   HARMONIZED BUTTON & CARD COMPONENT CLASSES
-   (Mapped to Modern Clean Madrasah, fully replacing neo-brutalisme)
+   UNIFIED COMPONENT CLASSES (REFINED ACADEMIC SAAS)
    ===================================================================== */
+.ui-card {
+  @apply bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)];
+}
+
+.ui-input {
+  @apply w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-800 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-slate-50 disabled:text-slate-400;
+}
+
+.ui-select {
+  @apply w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-800 transition-colors hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-slate-50 disabled:text-slate-400 cursor-pointer;
+}
+
 .btn-retro {
-  @apply inline-flex items-center justify-center font-semibold text-xs rounded-lg transition-colors duration-150 border border-slate-200 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed select-none;
-  min-height: 40px;
+  @apply inline-flex items-center justify-center font-semibold text-[13px] rounded-lg transition-all duration-150 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30 disabled:opacity-50 disabled:cursor-not-allowed select-none;
+  min-height: 36px;
 }
 
 .btn-retro-primary {
-  @apply btn-retro bg-emerald-600 hover:bg-emerald-700 text-white border-transparent shadow-sm;
+  @apply btn-retro bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white border-transparent;
 }
 
 .btn-retro-yellow {
-  @apply btn-retro bg-amber-500 hover:bg-amber-600 text-white border-transparent shadow-sm;
+  @apply btn-retro bg-amber-500 hover:bg-amber-600 text-white border-transparent;
 }
 
 .btn-retro-white {
-  @apply btn-retro bg-white hover:bg-slate-50 text-slate-700 border-slate-200 shadow-sm;
+  @apply btn-retro bg-white hover:bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300;
 }
 
 .card-retro {
-  @apply bg-white border border-slate-200 rounded-xl shadow-sm transition-shadow;
+  @apply bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors;
 }
 
 .card-retro-lg {
-  @apply bg-white border border-slate-200 rounded-2xl shadow-sm;
+  @apply bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)];
 }
 
 .badge-retro {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold tracking-normal border border-transparent shadow-none;
+  @apply inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium tracking-normal border border-transparent;
 }
 
-/* Modern Clean Helper Classes */
 .btn-primary {
-  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50 disabled:cursor-not-allowed;
-  min-height: 40px;
+  @apply inline-flex items-center justify-center font-semibold text-[13px] px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-[0_1px_2px_rgba(5,150,105,0.2)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35 disabled:opacity-50 disabled:cursor-not-allowed select-none;
+  min-height: 36px;
 }
 
 .btn-secondary {
-  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50 disabled:cursor-not-allowed;
-  min-height: 40px;
+  @apply inline-flex items-center justify-center font-medium text-[13px] px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 border border-slate-200 hover:border-slate-300 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30 disabled:opacity-50 disabled:cursor-not-allowed select-none;
+  min-height: 36px;
 }
 
 .btn-outline-danger {
-  @apply inline-flex items-center justify-center font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-200 shadow-sm transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-red-500/30;
-  min-height: 40px;
+  @apply inline-flex items-center justify-center font-medium text-[13px] px-3 py-2 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-200 hover:border-red-300 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/30 select-none;
+  min-height: 36px;
 }
 
 .focus-ring {
-  @apply focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600;
+  @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30 focus-visible:border-emerald-600;
+}
+
+.custom-scrollbar::-webkit-scrollbar,
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track,
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb,
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.55);
 }
 
 /* Sticky Column Styling for Tables */
