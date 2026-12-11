@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { LeggerResponse, SchoolConfig, User, SiswaLegger, NilaiP5RAItem } from "@/types";
-import { Printer, X, Upload, BookOpen, FileText, Heart, Layers } from "lucide-react";
+import { Printer, X, Upload, BookOpen, FileText, Heart, Layers, Info } from "lucide-react";
 import KopMadrasah from "./KopMadrasah";
 import RaporMtsTemplate from "./rapor/RaporMtsTemplate";
 import RaporMaTemplate from "./rapor/RaporMaTemplate";
@@ -23,6 +23,8 @@ interface Props {
   config: SchoolConfig;
   currentUser: User | null;
   initialNis?: string;
+  allKelas?: string[];
+  onChangeKelas?: (kelas: string) => void;
 }
 
 const PANCA_CINTA_DIMENSI = [
@@ -43,6 +45,8 @@ export default function CetakRaporModal({
   config,
   currentUser,
   initialNis,
+  allKelas,
+  onChangeKelas,
 }: Props) {
   const [selectedNis, setSelectedNis] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"rapor" | "cover" | "p5ra">("rapor");
@@ -104,6 +108,30 @@ export default function CetakRaporModal({
     return map;
   }, [p5List]);
 
+  // Hitung jumlah mapel yang sudah memiliki nilai di kelas terpilih untuk info transparansi sumber data
+  const { gradedMapelCount, totalMapelCount } = useMemo(() => {
+    if (!leggerData || !leggerData.success) {
+      return { gradedMapelCount: 0, totalMapelCount: 0 };
+    }
+    const mapels = leggerData.mapel || [];
+    const students = leggerData.siswa || [];
+    let graded = 0;
+    for (const m of mapels) {
+      const hasAny = students.some((s) => {
+        const det = s.mapelDetails?.[m.kode_mapel];
+        return (
+          (s.scores?.[m.kode_mapel] ?? 0) > 0 ||
+          (det?.nilai_akhir ?? 0) > 0 ||
+          (det?.lm ?? 0) > 0 ||
+          (det?.sts ?? 0) > 0 ||
+          (det?.sas ?? 0) > 0
+        );
+      });
+      if (hasAny) graded++;
+    }
+    return { gradedMapelCount: graded, totalMapelCount: mapels.length };
+  }, [leggerData]);
+
   // Pulihkan state setelah batch print selesai
   useEffect(() => {
     if (!isBatchPrinting) return;
@@ -114,7 +142,55 @@ export default function CetakRaporModal({
     return () => window.removeEventListener("afterprint", handleAfterPrint);
   }, [isBatchPrinting]);
 
-  if (!isOpen || !leggerData || !leggerData.success) return null;
+  if (!isOpen) return null;
+
+  const canSwitchKelas = Boolean(allKelas && allKelas.length > 0 && onChangeKelas);
+  const hasLegger = Boolean(leggerData && leggerData.success && leggerData.siswa.length > 0);
+
+  if (!hasLegger || !leggerData) {
+    const semEmptyLabel = semester === "1" ? "Gasal" : "Genap";
+    return (
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Cetak Rapor ({config.jenjang} &bull; Kelas {kelas || "-"})
+            </h3>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-secondary p-1.5 text-slate-500 hover:text-slate-800"
+              title="Tutup"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {canSwitchKelas && allKelas && onChangeKelas && (
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
+                Pilih Kelas:
+              </label>
+              <select
+                value={kelas}
+                onChange={(e) => onChangeKelas(e.target.value)}
+                className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
+              >
+                {allKelas.map((k) => (
+                  <option key={k} value={k}>
+                    Kelas {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+            {leggerData?.message ||
+              `Belum ada data siswa pada kelas ${kelas || "-"} untuk periode ${semEmptyLabel} ${tahun}.`}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const currentSiswa =
     leggerData.siswa.find((s) => s.nis === selectedNis) || leggerData.siswa[0];
@@ -532,25 +608,71 @@ export default function CetakRaporModal({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:static print:bg-white print:overflow-visible print:block">
       <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[96vh] flex flex-col overflow-hidden print:border-none print:shadow-none print:m-0 print:p-0 print:max-w-none print:max-h-none print:overflow-visible print:block animate-in fade-in zoom-in-95">
         {/* Modal Controls Bar (Hidden during print) */}
-        <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50 no-print space-y-3">
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50 no-print space-y-2.5">
+          {/* 1-Line Data Source Info Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-950">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Info className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0" />
+              <span>
+                Data rapor ditarik otomatis dari{" "}
+                <strong>nilai mapel tersimpan/terkirim guru</strong> +{" "}
+                <strong>presensi &amp; catatan wali kelas</strong> ({semLabel} {tahun}).
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold flex-shrink-0 border tabular-nums ${
+                gradedMapelCount === 0
+                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                  : gradedMapelCount < totalMapelCount
+                  ? "bg-white text-slate-700 border-slate-300"
+                  : "bg-emerald-100 text-emerald-900 border-emerald-300"
+              }`}
+            >
+              {gradedMapelCount === 0
+                ? `0 / ${totalMapelCount} mapel bernilai (tampil "-" bila guru belum input)`
+                : `${gradedMapelCount} / ${totalMapelCount} mapel sudah bernilai`}
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Student Selector */}
-            <div className="flex-1 min-w-[220px] max-w-md">
-              <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
-                Pilih Siswa ({config.jenjang} &bull; Kelas {kelas}):
-              </label>
-              <select
-                value={currentSiswa?.nis || ""}
-                onChange={(e) => setSelectedNis(e.target.value)}
-                className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
-              >
-                {leggerData.siswa.map((s, idx) => (
-                  <option key={s.nis} value={s.nis}>
-                    {idx + 1}. {s.nama} (NIS: {s.nis}) —{" "}
-                    {s.ranking > 0 ? `Ranking ${s.ranking}` : "Belum Bernilai"}
-                  </option>
-                ))}
-              </select>
+            {/* Class & Student Selector */}
+            <div className="flex flex-wrap items-end gap-2.5 flex-1 min-w-[220px]">
+              {canSwitchKelas && allKelas && onChangeKelas && (
+                <div className="w-36 flex-shrink-0">
+                  <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
+                    Kelas:
+                  </label>
+                  <select
+                    value={kelas}
+                    onChange={(e) => onChangeKelas(e.target.value)}
+                    className="w-full text-xs py-1.5 px-2.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
+                  >
+                    {allKelas.map((k) => (
+                      <option key={k} value={k}>
+                        Kelas {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex-1 min-w-[200px] max-w-md">
+                <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
+                  Pilih Siswa ({config.jenjang} &bull; Kelas {kelas}):
+                </label>
+                <select
+                  value={currentSiswa?.nis || ""}
+                  onChange={(e) => setSelectedNis(e.target.value)}
+                  className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
+                >
+                  {leggerData.siswa.map((s, idx) => (
+                    <option key={s.nis} value={s.nis}>
+                      {idx + 1}. {s.nama} (NIS: {s.nis}) —{" "}
+                      {s.ranking > 0 ? `Ranking ${s.ranking}` : "Belum Bernilai"}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {/* Action Buttons: Cetak 1 Siswa & Batch Print */}

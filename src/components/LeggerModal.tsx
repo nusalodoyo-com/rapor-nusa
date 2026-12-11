@@ -4,7 +4,8 @@ import React, { useMemo, useRef, useState } from "react";
 import { LeggerResponse, SchoolConfig } from "@/types";
 import { downloadLeggerExcel } from "@/lib/excel/excelHandler";
 import { getWaliKelasByKelas } from "@/lib/storage";
-import { FileSpreadsheet, Loader2, Printer, X } from "lucide-react";
+import { getStandardKKM, isLanguageDevMapel } from "@/lib/grading";
+import { FileSpreadsheet, Info, Loader2, Printer, X } from "lucide-react";
 
 interface Props {
   isOpen: boolean;
@@ -14,6 +15,8 @@ interface Props {
   semester: string;
   kelas: string;
   config: SchoolConfig;
+  allKelas?: string[];
+  onChangeKelas?: (kelas: string) => void;
 }
 
 export default function LeggerModal({
@@ -24,6 +27,8 @@ export default function LeggerModal({
   semester,
   kelas,
   config,
+  allKelas,
+  onChangeKelas,
 }: Props) {
   const printAreaRef = useRef<HTMLDivElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -33,9 +38,72 @@ export default function LeggerModal({
     return getWaliKelasByKelas(config.id, kelas);
   }, [isOpen, config.id, kelas]);
 
-  if (!isOpen || !leggerData || !leggerData.success) return null;
+  // Pastikan EDP/ADP selalu dikecualikan dari kolom Leger utama
+  const leggerMapel = useMemo(() => {
+    if (!leggerData?.mapel) return [];
+    return leggerData.mapel.filter((m) => !isLanguageDevMapel(m.kode_mapel, m.nama_mapel));
+  }, [leggerData]);
 
+  const gradedMapelCount = useMemo(() => {
+    if (!leggerData?.success || leggerMapel.length === 0) return 0;
+    const students = leggerData.siswa || [];
+    let graded = 0;
+    for (const m of leggerMapel) {
+      const hasAny = students.some((s) => (s.scores?.[m.kode_mapel] ?? 0) > 0);
+      if (hasAny) graded++;
+    }
+    return graded;
+  }, [leggerData, leggerMapel]);
+
+  if (!isOpen) return null;
+
+  const canSwitchKelas = Boolean(allKelas && allKelas.length > 0 && onChangeKelas);
   const semLabel = semester === "1" ? "Gasal" : "Genap";
+
+  if (!leggerData || !leggerData.success) {
+    return (
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Legger Nilai ({config.jenjang} &bull; Kelas {kelas || "-"})
+            </h3>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-secondary p-1.5 text-slate-500 hover:text-slate-800"
+              title="Tutup"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {canSwitchKelas && allKelas && onChangeKelas && (
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
+                Pilih Kelas:
+              </label>
+              <select
+                value={kelas}
+                onChange={(e) => onChangeKelas(e.target.value)}
+                className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
+              >
+                {allKelas.map((k) => (
+                  <option key={k} value={k}>
+                    Kelas {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+            {leggerData?.message ||
+              `Belum ada data siswa pada kelas ${kelas || "-"} untuk periode ${semLabel} ${tahun}.`}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const cleanTahun = tahun.replace("/", "-");
   const tanggalTtd =
     config.tanggal_rapor ||
@@ -70,51 +138,94 @@ export default function LeggerModal({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:static print:bg-white print:overflow-visible print:block">
       <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-7xl max-h-[96vh] flex flex-col overflow-hidden print:border-none print:shadow-none print:m-0 print:p-0 print:max-w-none print:max-h-none print:overflow-visible print:block animate-in fade-in zoom-in-95">
         {/* Modal Header Clean */}
-        <div className="flex flex-wrap items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 no-print gap-3">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 uppercase">
-              <span>📊 Legger Nilai &amp; Peringkat Siswa:</span>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                Kelas {kelas} ({config.jenjang})
-              </span>
-            </h3>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
-              {config.nama_madrasah} &bull; Tahun {tahun} &bull; Semester{" "}
-              {semester === "1" ? "Gasal (1)" : "Genap (2)"}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrintLegger}
-              className="btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-              title="Cetak Legger dalam orientasi Landscape A4"
-            >
-              <Printer className="w-4 h-4 text-emerald-600" />
-              <span>Cetak Legger (Landscape)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadExcel}
-              disabled={isDownloading}
-              className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50"
-              title="Unduh file Legger dalam format Microsoft Excel (.xlsx)"
-            >
-              {isDownloading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4" />
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 no-print space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 uppercase">
+                  <span>📊 Legger Nilai &amp; Peringkat Siswa:</span>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Kelas {kelas} ({config.jenjang})
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 font-medium mt-0.5">
+                  {config.nama_madrasah} &bull; Tahun {tahun} &bull; Semester{" "}
+                  {semester === "1" ? "Gasal (1)" : "Genap (2)"}
+                </p>
+              </div>
+              {canSwitchKelas && allKelas && onChangeKelas && (
+                <select
+                  value={kelas}
+                  onChange={(e) => onChangeKelas(e.target.value)}
+                  aria-label="Pilih Kelas Legger"
+                  className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
+                >
+                  {allKelas.map((k) => (
+                    <option key={k} value={k}>
+                      Kelas {k}
+                    </option>
+                  ))}
+                </select>
               )}
-              <span>{isDownloading ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-secondary p-2 text-slate-500 hover:text-slate-800"
-              title="Tutup"
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrintLegger}
+                className="btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                title="Cetak Legger dalam orientasi Landscape A4"
+              >
+                <Printer className="w-4 h-4 text-emerald-600" />
+                <span>Cetak Legger (Landscape)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadExcel}
+                disabled={isDownloading}
+                className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50"
+                title="Unduh file Legger dalam format Microsoft Excel (.xlsx)"
+              >
+                {isDownloading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-4 h-4" />
+                )}
+                <span>{isDownloading ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn-secondary p-2 text-slate-500 hover:text-slate-800"
+                title="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* 1-Line Data Source Info Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-950">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Info className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0" />
+              <span>
+                Data Leger ditarik otomatis dari <strong>Nilai Akhir (NA)</strong> guru mapel +{" "}
+                <strong>presensi &amp; keputusan wali kelas</strong> ({semLabel} {tahun})
+                {config.id === "ma" ? " • EDP/ADP dikecualikan dari peringkat Leger." : "."}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold flex-shrink-0 border tabular-nums ${
+                gradedMapelCount === 0
+                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                  : gradedMapelCount < leggerMapel.length
+                  ? "bg-white text-slate-700 border-slate-300"
+                  : "bg-emerald-100 text-emerald-900 border-emerald-300"
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
+              {gradedMapelCount === 0
+                ? `0 / ${leggerMapel.length} mapel bernilai (tampil "-" bila guru belum input)`
+                : `${gradedMapelCount} / ${leggerMapel.length} mapel sudah bernilai`}
+            </span>
           </div>
         </div>
 
@@ -169,7 +280,7 @@ export default function LeggerModal({
                       Nama Siswa
                     </th>
                     <th
-                      colSpan={leggerData.mapel.length}
+                      colSpan={leggerMapel.length}
                       className="border border-slate-900 py-1 px-1 bg-emerald-50 text-emerald-950 font-extrabold"
                     >
                       Nilai Capaian Hasil Belajar (Nilai Akhir)
@@ -203,7 +314,7 @@ export default function LeggerModal({
                     </th>
                   </tr>
                   <tr className="bg-slate-50 border-b border-slate-900 font-bold">
-                    {leggerData.mapel.map((m) => (
+                    {leggerMapel.map((m) => (
                       <th
                         key={m.kode_mapel}
                         className="border border-slate-900 py-1 px-0.5 w-8 text-[8px]"
@@ -230,10 +341,11 @@ export default function LeggerModal({
                         <td className="border border-slate-900 py-1 px-2 text-left font-semibold text-slate-800">
                           {s.nama}
                         </td>
-                        {leggerData.mapel.map((m) => {
+                        {leggerMapel.map((m) => {
                           const score = s.scores[m.kode_mapel] || 0;
                           const det = s.mapelDetails[m.kode_mapel];
-                          const kkmEfektif = det?.kkm_efektif ?? m.kkm ?? 75;
+                          const kkmEfektif =
+                            det?.kkm_efektif ?? m.kkm ?? getStandardKKM(m.kode_mapel, m.nama_mapel);
                           const isUnderKkm = score > 0 && score < kkmEfektif;
                           return (
                             <td
@@ -290,7 +402,7 @@ export default function LeggerModal({
                     >
                       Rata-Rata Nilai Kelas
                     </td>
-                    {leggerData.mapel.map((m) => {
+                    {leggerMapel.map((m) => {
                       const avg = leggerData.classAverageMapel?.[m.kode_mapel] || 0;
                       return (
                         <td key={m.kode_mapel} className="border border-slate-900 py-1 px-0.5 font-mono">

@@ -2,7 +2,7 @@
 
 import React from "react";
 import { SiswaLegger, SchoolConfig, Mapel, MapelDetail } from "@/types";
-import { getFaseFromKelas, getTingkatFromKelas } from "@/lib/grading";
+import { getFaseFromKelas, getStandardKKM, getTingkatFromKelas } from "@/lib/grading";
 import KopMadrasah from "@/components/KopMadrasah";
 
 interface Props {
@@ -100,7 +100,7 @@ export default function RaporMtsTemplate({
     const rawNa = det?.nilai_akhir ?? siswa.scores[m.kode_mapel] ?? 0;
     const naVal = rawNa > 0 ? rawNa : "-";
     const predVal = rawNa > 0 ? det?.predikat || "-" : "-";
-    const kkm = det?.kkm_efektif ?? m.kkm ?? 75;
+    const kkm = det?.kkm_efektif ?? m.kkm ?? getStandardKKM(m.kode_mapel, m.nama_mapel);
     const isUnderKkm = rawNa > 0 && rawNa < kkm;
     const capaian = formatCapaianKompetensi(det);
 
@@ -199,37 +199,44 @@ export default function RaporMtsTemplate({
         <table className="w-full text-[8pt] border border-slate-900 border-collapse table-fixed leading-tight">
           <colgroup>
             <col style={{ width: "6.5mm" }} />
-            <col style={{ width: "42mm" }} />
+            <col style={{ width: "41mm" }} />
             <col style={{ width: "9mm" }} />
             <col style={{ width: "9mm" }} />
             <col style={{ width: "9mm" }} />
-            <col style={{ width: "10.5mm" }} />
+            <col style={{ width: "11.5mm" }} />
             <col style={{ width: "9.5mm" }} />
-            <col style={{ width: "9mm" }} />
+            <col style={{ width: "9.5mm" }} />
             <col />
           </colgroup>
           <thead>
             <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center">
-              <th className="border border-slate-900 py-1 px-1" rowSpan={2}>
+              <th className="border border-slate-900 py-1 px-1 whitespace-nowrap" rowSpan={2}>
                 No
               </th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>
                 Mata Pelajaran
               </th>
-              <th className="border border-slate-900 py-0.5 px-1 text-center" colSpan={6}>
-                Capaian Nilai (Transparansi Murni &amp; Olahan)
+              <th
+                className="border border-slate-900 py-0.5 px-1 text-center whitespace-nowrap"
+                colSpan={6}
+              >
+                Capaian Nilai
               </th>
               <th className="border border-slate-900 py-1 px-2 text-left" rowSpan={2}>
                 Capaian Kompetensi
               </th>
             </tr>
             <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[7pt]">
-              <th className="border border-slate-900 py-0.5 px-0.5">LM</th>
-              <th className="border border-slate-900 py-0.5 px-0.5">STS</th>
-              <th className="border border-slate-900 py-0.5 px-0.5">SAS</th>
-              <th className="border border-slate-900 py-0.5 px-0.5 bg-slate-100">Murni</th>
-              <th className="border border-slate-900 py-0.5 px-0.5 bg-emerald-100/80">NA</th>
-              <th className="border border-slate-900 py-0.5 px-0.5">Pred</th>
+              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">LM</th>
+              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">STS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">SAS</th>
+              <th className="border border-slate-900 py-0.5 px-0.5 bg-slate-100 whitespace-nowrap">
+                Murni
+              </th>
+              <th className="border border-slate-900 py-0.5 px-0.5 bg-emerald-100/80 whitespace-nowrap">
+                NA
+              </th>
+              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">Pred</th>
             </tr>
           </thead>
           <tbody>
@@ -351,14 +358,29 @@ export default function RaporMtsTemplate({
           </tbody>
         </table>
 
-        {/* Footnote Transparansi Nilai */}
-        <div className="text-[7pt] text-slate-600 mt-1 space-y-0.5 italic leading-snug">
-          <p>
-            <strong className="not-italic">Keterangan:</strong> LM = Rerata Penilaian Harian Murni,
-            STS = Sumatif Tengah Semester, SAS = Sumatif Akhir Semester, Murni = Nilai Akhir Murni
-            sesuai bobot, NA = Nilai Akhir Rapor (Olahan), Pred = Predikat (A: 90–100, B: 80–89,
-            C: ≥KKM/70, D: &lt;KKM).
-          </p>
+        {/* Keterangan Kolom Nilai */}
+        <div className="mt-1.5 border border-slate-300 bg-slate-50/70 px-2.5 py-1.5 text-[7pt] text-slate-700 leading-snug break-inside-avoid">
+          <div className="font-bold text-slate-900 mb-0.5">Keterangan Kolom Nilai:</div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
+            <span>
+              &bull; <strong>LM</strong> = Rata-rata Nilai Harian (PH1–PH6)
+            </span>
+            <span>
+              &bull; <strong>Murni</strong> = Nilai akhir asli hasil bobot sebelum penyesuaian KKM
+            </span>
+            <span>
+              &bull; <strong>STS</strong> = Sumatif Tengah Semester (UTS)
+            </span>
+            <span>
+              &bull; <strong>NA</strong> = Nilai Akhir Rapor (setelah penyesuaian KKM bila diperlukan)
+            </span>
+            <span>
+              &bull; <strong>SAS</strong> = Sumatif Akhir Semester (UAS)
+            </span>
+            <span>
+              &bull; <strong>Pred</strong> = Predikat capaian nilai (A, B, C, D)
+            </span>
+          </div>
         </div>
       </div>
 
@@ -475,8 +497,8 @@ export default function RaporMtsTemplate({
         </div>
       </div>
 
-      {/* ================= 6. E. KEPUTUSAN KENAIKAN / KELULUSAN (KHUSUS SEMESTER GENAP) ================= */}
-      {isGenap && (
+      {/* ================= 6. E. KEPUTUSAN KENAIKAN / KELULUSAN (KHUSUS SEMESTER GENAP SAS) ================= */}
+      {isGenap && mode !== "sts" && (
         <div className="my-2 break-inside-avoid">
           <h5 className="text-[8.5pt] font-black text-slate-900 uppercase tracking-wide leading-none mb-1">
             E. {isTingkatAkhir ? "KEPUTUSAN KELULUSAN" : "KEPUTUSAN KENAIKAN KELAS"}
