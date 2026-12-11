@@ -309,13 +309,13 @@ export default function SessionLockModal({
                 <Layers className="w-5 h-5 text-emerald-200" />
               </div>
               <div>
-                <h3 className="text-base sm:text-lg font-black tracking-tight">
-                  Konfigurasi Tugas Mengajar (Kelas &amp; Mata Pelajaran)
+                <h3 className="text-base sm:text-lg font-bold tracking-tight">
+                  Pilih Tugas Mengajar (Mapel &amp; Kelas)
                 </h3>
                 <p className="text-xs text-emerald-100 font-medium mt-0.5 leading-snug">
-                  Halo, <strong>{currentUser.nama_user}</strong>! Pilih semua mata pelajaran dan
-                  kelas yang Anda ampu — Anda bebas memilih lebih dari satu kelas &amp; mapel
-                  sekaligus.
+                  Halo, <strong>{currentUser.nama_user}</strong>! Klik mata pelajaran di kiri, lalu
+                  centang semua kelas yang Anda ajar di kanan. Bisa pilih lebih dari satu mapel &amp;
+                  kelas.
                 </p>
               </div>
             </div>
@@ -342,11 +342,11 @@ export default function SessionLockModal({
               <div className="md:col-span-5 flex flex-col border border-slate-200 rounded-xl bg-slate-50/60 overflow-hidden">
                 <div className="p-3 border-b border-slate-200 bg-white space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-800 uppercase flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                       <BookOpen className="w-4 h-4 text-emerald-700" />
                       <span>1. Pilih Mata Pelajaran</span>
                     </span>
-                    <span className="text-[10px] font-semibold text-slate-500">
+                    <span className="text-[11px] font-medium text-slate-500 tabular-nums">
                       {allMapel.length} mapel
                     </span>
                   </div>
@@ -422,7 +422,7 @@ export default function SessionLockModal({
                 <div className="p-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-xs font-bold text-slate-800 uppercase flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-teal-700 shrink-0" />
                         <span className="truncate">
                           2. Pilih Kelas untuk{" "}
@@ -431,7 +431,7 @@ export default function SessionLockModal({
                           </span>
                         </span>
                       </span>
-                      <span className="text-[11px] text-slate-500 block mt-0.5">
+                      <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
                         KKM {activeKKM} &bull; {activeMapelSelectedCount} kelas terpilih untuk mapel
                         ini
                       </span>
@@ -472,13 +472,29 @@ export default function SessionLockModal({
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => toggleKelasBatchForActiveMapel(allKelas)}
-                      className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition"
-                    >
-                      Pilih Semua ({allKelas.length})
-                    </button>
+                    {(() => {
+                      const allClassesSelected =
+                        Boolean(activeMapelObj) &&
+                        allKelas.length > 0 &&
+                        allKelas.every((k) =>
+                          selectedKeySet.has(makePairKey(activeMapelObj!.kode, k))
+                        );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => toggleKelasBatchForActiveMapel(allKelas)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition ${
+                            allClassesSelected
+                              ? "bg-emerald-600 text-white border-emerald-600"
+                              : "bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100"
+                          }`}
+                        >
+                          {allClassesSelected
+                            ? `✓ Semua Terpilih (${allKelas.length})`
+                            : `Pilih Semua (${allKelas.length})`}
+                        </button>
+                      );
+                    })()}
                     {activeMapelSelectedCount > 0 && (
                       <button
                         type="button"
@@ -503,8 +519,6 @@ export default function SessionLockModal({
                         const isChecked =
                           Boolean(activeMapelObj) &&
                           selectedKeySet.has(makePairKey(activeMapelObj!.kode, k));
-                        const isCurrentContext =
-                          currentKelas && isSameKelas(k, currentKelas);
 
                         return (
                           <button
@@ -517,10 +531,7 @@ export default function SessionLockModal({
                                 : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-slate-50"
                             }`}
                           >
-                            <span className="truncate">
-                              Kelas {k}
-                              {isCurrentContext && !isChecked ? "" : ""}
-                            </span>
+                            <span className="truncate">Kelas {k}</span>
                             <span
                               className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
                                 isChecked
@@ -600,10 +611,9 @@ export default function SessionLockModal({
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Pilihan ini tersimpan sebagai penugasan mengajar Anda dan langsung tampil pada
-                indikator keterhubungan guru di Admin Madrasah dan Wali Kelas. Anda bebas berpindah
-                antar kelas &amp; mapel dan mengubah daftar ini kapan saja.
+              <p className="text-[11px] text-slate-500 leading-snug">
+                Daftar ini menyaring tampilan kelas &amp; mapel Anda dan otomatis terhubung ke Wali
+                Kelas. Bisa diubah kapan saja.
               </p>
             </div>
 

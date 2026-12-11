@@ -571,17 +571,29 @@ export default function NilaiMapelTable({
 
   // Tombol Lompat ke Siswa yang Belum Terisi
   const handleJumpToUnfilled = () => {
-    if (progressStats.firstUnfilledNis) {
+    if (!progressStats.firstUnfilledNis) return;
+    const focusTarget = (nis: string) => {
       const targetInput =
-        inputRefs.current[`${progressStats.firstUnfilledNis}-h1`] ||
-        inputRefs.current[`${progressStats.firstUnfilledNis}-na`] ||
-        inputRefs.current[`${progressStats.firstUnfilledNis}-sts`];
+        inputRefs.current[`${nis}-h1`] ||
+        inputRefs.current[`${nis}-na`] ||
+        inputRefs.current[`${nis}-sts`];
 
       if (targetInput) {
         targetInput.scrollIntoView({ behavior: "smooth", block: "center" });
         targetInput.focus();
         targetInput.select();
+        return true;
       }
+      return false;
+    };
+
+    if (!focusTarget(progressStats.firstUnfilledNis) && studentSearch.trim()) {
+      setStudentSearch("");
+      setTimeout(() => {
+        if (progressStats.firstUnfilledNis) {
+          focusTarget(progressStats.firstUnfilledNis);
+        }
+      }, 60);
     }
   };
 
@@ -802,11 +814,11 @@ export default function NilaiMapelTable({
     setKktpConfig(def);
   };
 
-  // Navigasi vertikal antar siswa di kolom yang sama
+  // Navigasi vertikal antar siswa di kolom yang sama (mengikuti hasil filter aktif)
   const navigateVertical = (currentIndex: number, columnKey: string, direction: "up" | "down") => {
     const targetIndex = direction === "down" ? currentIndex + 1 : currentIndex - 1;
-    if (targetIndex >= 0 && targetIndex < data.length) {
-      const targetNis = data[targetIndex].nis;
+    if (targetIndex >= 0 && targetIndex < filteredData.length) {
+      const targetNis = filteredData[targetIndex].nis;
       const targetInput = inputRefs.current[`${targetNis}-${columnKey}`];
       if (targetInput) {
         targetInput.focus();
@@ -834,18 +846,26 @@ export default function NilaiMapelTable({
     <div className="space-y-4 pb-28">
       {/* Banner Lock jika ReadOnly */}
       {readOnly && (
-        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs font-semibold text-amber-900 shadow-sm">
+        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-amber-900 shadow-sm">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-amber-700 shrink-0" />
             <span>
-              Nilai telah dikirim ke Wali Kelas dan dalam status terkunci. Untuk mengubah nilai, klik <strong>Buka Kunci Nilai</strong> pada panel di atas.
+              {statusKirim?.is_sent ? (
+                <>
+                  Nilai telah dikirim ke Wali Kelas dan dalam status terkunci. Untuk mengubah nilai, klik <strong>Buka Kunci</strong>.
+                </>
+              ) : (
+                <>
+                  Pengisian nilai sedang dikunci sementara (Kunci Upload aktif). Buka kunci di <strong>Langkah 5: Finalisasi</strong> untuk mengedit kembali.
+                </>
+              )}
             </span>
           </div>
-          {onBatalKirim && (
+          {statusKirim?.is_sent && onBatalKirim && (
             <button
               type="button"
               onClick={onBatalKirim}
-              className="px-3 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-sm"
+              className="px-3 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-semibold transition flex items-center gap-1 shadow-sm"
             >
               <Unlock className="w-3.5 h-3.5" />
               <span>Buka Kunci</span>
@@ -1241,6 +1261,21 @@ export default function NilaiMapelTable({
         </div>
       </div>
 
+      {/* Legenda 1-baris: Murni vs NA/Olahan & Tips Navigasi Keyboard */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-1.5 rounded-lg bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-600">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+          <span>
+            <strong className="text-slate-800">NA / Olahan</strong> = nilai rapor (disesuaikan KKM <span className="tabular-nums font-semibold">{activeKkm}</span>)
+            <span className="mx-1.5 text-slate-300">&bull;</span>
+            <strong className="text-slate-800">Murni</strong> = nilai asli hasil bobot
+          </span>
+        </div>
+        <span className="text-slate-500 shrink-0">
+          Tips: tekan <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">Enter</kbd> / <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">&uarr;&darr;</kbd> pindah baris cepat
+        </span>
+      </div>
+
       {/* Grid Tabel Siswa & Nilai dengan Sticky Columns (NIS & Nama Siswa Terkunci) */}
       <div
         id="section-tabel-nilai"
@@ -1418,7 +1453,10 @@ export default function NilaiMapelTable({
           <tbody className="divide-y divide-slate-100 text-slate-800">
             {filteredData.length === 0 ? (
               <tr>
-                <td colSpan={14} className="py-10 px-4 text-center">
+                <td
+                  colSpan={viewMode === "ringkas" ? 5 : isLanguageDevProgram ? 11 : 13}
+                  className="py-10 px-4 text-center"
+                >
                   <p className="text-sm font-semibold text-slate-700">
                     Tidak ada siswa yang cocok dengan &ldquo;{studentSearch}&rdquo;
                   </p>
@@ -1700,12 +1738,12 @@ export default function NilaiMapelTable({
                         onNavigateUp={() => navigateVertical(idx, "na", "up")}
                       />
                     ) : (
-                      <div className="flex flex-col items-center">
-                        <span className="text-xs font-black text-slate-900" title={`Nilai Olahan (Rapor): ${na}`}>
+                      <div className="flex flex-col items-center tabular-nums">
+                        <span className="text-xs font-bold text-slate-900" title={`Nilai Olahan (Rapor): ${na}`}>
                           {na}
                         </span>
                         {calc.hasScore && naMurni !== na && (
-                          <span className="text-[10px] font-semibold text-slate-400" title={`Nilai Murni Asli: ${naMurni}`}>
+                          <span className="text-[10px] font-medium text-slate-500" title={`Nilai Murni Asli: ${naMurni}`}>
                             Murni: {naMurni}
                           </span>
                         )}

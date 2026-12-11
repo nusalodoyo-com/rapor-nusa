@@ -193,6 +193,16 @@ export default function KelolaBobotModal({
     [formatif, sts, sas]
   );
 
+  // Tutup modal saat menekan tombol Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const totalRounded = Math.round(((Number(formatif) || 0) + (Number(sts) || 0) + (Number(sas) || 0)) * 100) / 100;
@@ -318,7 +328,11 @@ export default function KelolaBobotModal({
     key === "formatif" ? formatif : key === "sts" ? sts : sas;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+    >
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
@@ -366,21 +380,25 @@ export default function KelolaBobotModal({
         </div>
 
         {/* Body Modal Form */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5 overflow-y-auto">
-          {readOnly && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-start gap-2">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto">
+          {readOnly ? (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-medium flex items-start gap-2">
               <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <span>
                 Nilai pada kelas ini sedang terkunci / sudah dikirim ke Wali Kelas. Pengaturan bobot hanya dapat ditinjau (mode baca).
               </span>
             </div>
+          ) : (
+            <p className="text-xs text-slate-600 leading-snug">
+              Tentukan porsi tiap penilaian hingga total tepat <strong>100%</strong>. Nilai Akhir (NA) siswa otomatis dihitung ulang setelah disimpan.
+            </p>
           )}
 
           {/* 1. Quick Presets (termasuk Proporsional Berimbang Dinamis) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-black uppercase text-slate-500 tracking-wider">
-                Pilih Preset Cepat Standar
+              <label className="text-xs font-semibold text-slate-700">
+                Pilih Pola Bobot Cepat
               </label>
               <span className="text-[11px] text-slate-400 font-medium">
                 Klik kartu untuk menerapkan
@@ -450,11 +468,11 @@ export default function KelolaBobotModal({
             <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200 text-[11px] text-teal-950 flex items-start gap-2">
               <Info className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
-                <strong>Proporsional Berimbang:</strong>{" "}
-                <span className="font-mono font-bold">
-                  100% &divide; {activeList.length} komponen aktif ({activeNamesLabel}) = {activeShareSummary} (Total 100%)
+                <strong>Bagi Rata Otomatis:</strong>{" "}
+                <span className="font-mono font-bold tabular-nums">
+                  100% &divide; {activeList.length} komponen ({activeNamesLabel}) = {activeShareSummary}
                 </span>
-                . Aktif/nonaktifkan komponen di bawah sesuai penilaian yang digunakan.
+                . Hapus centang komponen di bawah jika tidak dipakai (misal tanpa STS).
               </div>
             </div>
           </div>
@@ -572,8 +590,9 @@ export default function KelolaBobotModal({
                         step="0.01"
                         disabled={readOnly || !isActive}
                         value={val}
+                        onFocus={e => e.target.select()}
                         onChange={e => handleManualValueChange(comp.key, parseFloat(e.target.value))}
-                        className={`w-20 py-1 px-2 text-right text-xs font-black text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${comp.focusClass}`}
+                        className={`w-20 py-1 px-2 text-right text-xs font-bold tabular-nums text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${comp.focusClass}`}
                       />
                       <span className="text-xs font-bold text-slate-600">%</span>
                     </div>

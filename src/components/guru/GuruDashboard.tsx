@@ -595,12 +595,24 @@ export default function GuruDashboard({
       if ((activeStep === 3 || activeStep === 4) && step !== activeStep && !confirmIfDirty()) {
         return;
       }
+      // Sinkronkan dataNilai terbaru dari storage saat meninggalkan Langkah 3
+      // agar hasil auto-save senyap langsung terbaca di Langkah 4 & Langkah 5
+      if (activeStep === 3 && step !== 3 && selectedKelas && selectedKodeMapel) {
+        const fresh = getNilaiByKelasMapel(
+          madrasahId,
+          tahun,
+          semester,
+          selectedKelas,
+          selectedKodeMapel
+        );
+        setDataNilai(fresh);
+      }
       setActiveStep(step);
       if (typeof window !== "undefined") {
         localStorage.setItem("rapor_guru_active_step_v2", String(step));
       }
     },
-    [activeStep, confirmIfDirty]
+    [activeStep, confirmIfDirty, madrasahId, tahun, semester, selectedKelas, selectedKodeMapel]
   );
 
   // Tutup dropdown Excel saat klik di luar
@@ -1635,12 +1647,38 @@ export default function GuruDashboard({
   );
 
   const STEPS_META = [
-    { num: 1, title: "Kelas & Mapel", done: stepStatus.step1 },
-    { num: 2, title: "Bobot", done: stepStatus.step2 },
-    { num: 3, title: "Nilai PH1–PH6", done: stepStatus.step3 },
-    { num: 4, title: "Capaian", done: stepStatus.step4 },
-    { num: 5, title: "Finalisasi", done: stepStatus.step5 },
+    {
+      num: 1,
+      title: "Kelas & Mapel",
+      done: stepStatus.step1,
+      guide: "Pilih mata pelajaran dan rombongan belajar yang ingin dinilai, lalu klik Lanjut.",
+    },
+    {
+      num: 2,
+      title: "Bobot",
+      done: stepStatus.step2,
+      guide: "Atur porsi bobot Formatif, STS, dan SAS (total 100%) atau pakai preset standar.",
+    },
+    {
+      num: 3,
+      title: "Nilai PH1–PH6",
+      done: stepStatus.step3,
+      guide: "Isi nilai harian (PH1–PH6), STS, dan SAS di tabel atau impor Excel — progres tersimpan otomatis.",
+    },
+    {
+      num: 4,
+      title: "Capaian",
+      done: stepStatus.step4,
+      guide: "Periksa deskripsi capaian kompetensi otomatis; sunting manual bila perlu lalu klik Simpan.",
+    },
+    {
+      num: 5,
+      title: "Finalisasi",
+      done: stepStatus.step5,
+      guide: "Cek ringkasan nilai lalu klik Kirim Nilai ke Wali Kelas agar masuk ke Legger & Rapor.",
+    },
   ];
+  const currentStepMeta = STEPS_META.find((s) => s.num === activeStep) || STEPS_META[2];
 
   return (
     <div className="flex w-full min-h-[calc(100vh-3.5rem)] bg-[#f8fafc]">
@@ -1893,6 +1931,13 @@ export default function GuruDashboard({
                   </button>
                 </div>
               </div>
+              <p className="mt-1.5 pt-1.5 border-t border-slate-100 text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  <strong className="text-slate-700 font-semibold">Langkah {currentStepMeta.num}:</strong>{" "}
+                  {currentStepMeta.guide}
+                </span>
+              </p>
             </div>
 
             {/* 5. BAR KONTROL CEPAT (KELAS, MAPEL, BOBOT & EXCEL) */}
@@ -3072,42 +3117,42 @@ export default function GuruDashboard({
                   </div>
 
                   {/* 5 Kartu Statistik Kesiapan Kelas */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 tabular-nums">
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
-                      <span className="text-[11px] font-semibold text-slate-500 block">
+                      <span className="text-[11px] font-medium text-slate-500 block">
                         Total Siswa
                       </span>
-                      <span className="text-xl font-black text-slate-900">{classStats.total}</span>
+                      <span className="text-xl font-bold text-slate-900">{classStats.total}</span>
                     </div>
                     <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
-                      <span className="text-[11px] font-semibold text-emerald-800 block">
+                      <span className="text-[11px] font-medium text-emerald-800 block">
                         Nilai Terisi
                       </span>
-                      <span className="text-xl font-black text-emerald-950">
+                      <span className="text-xl font-bold text-emerald-950">
                         {classStats.graded} / {classStats.total}
                       </span>
                     </div>
                     <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-center">
-                      <span className="text-[11px] font-semibold text-blue-800 block">
+                      <span className="text-[11px] font-medium text-blue-800 block">
                         Deskripsi Terisi
                       </span>
-                      <span className="text-xl font-black text-blue-950">
+                      <span className="text-xl font-bold text-blue-950">
                         {classStats.capaianFilled} / {classStats.total}
                       </span>
                     </div>
                     <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-center">
-                      <span className="text-[11px] font-semibold text-teal-800 block">
+                      <span className="text-[11px] font-medium text-teal-800 block">
                         Rata-Rata Olahan
                       </span>
-                      <span className="text-xl font-black text-teal-950">
+                      <span className="text-xl font-bold text-teal-950">
                         {classStats.avgOlahan || "-"}
                       </span>
                     </div>
                     <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-center">
-                      <span className="text-[11px] font-semibold text-purple-800 block">
+                      <span className="text-[11px] font-medium text-purple-800 block">
                         Rata-Rata Murni
                       </span>
-                      <span className="text-xl font-black text-purple-950">
+                      <span className="text-xl font-bold text-purple-950">
                         {classStats.avgMurni || "-"}
                       </span>
                     </div>
@@ -3133,18 +3178,18 @@ export default function GuruDashboard({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Lock className="w-4 h-4 text-slate-700" />
-                          <h4 className="text-xs font-bold text-slate-900 uppercase">
+                          <h4 className="text-xs font-semibold text-slate-900">
                             Kunci Upload Template
                           </h4>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                             isUploadLockedState
                               ? "bg-amber-100 text-amber-800 border border-amber-200"
                               : "bg-emerald-100 text-emerald-800 border border-emerald-200"
                           }`}
                         >
-                          {isUploadLockedState ? "TERKUNCI" : "TERBUKA"}
+                          {isUploadLockedState ? "Terkunci" : "Terbuka"}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 leading-snug">
@@ -3179,18 +3224,18 @@ export default function GuruDashboard({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Send className="w-4 h-4 text-emerald-700" />
-                          <h4 className="text-xs font-bold text-slate-900 uppercase">
+                          <h4 className="text-xs font-semibold text-slate-900">
                             Pengesahan &amp; Kirim ke Wali Kelas
                           </h4>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                             statusKirim.is_sent
                               ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
                               : "bg-slate-200 text-slate-700"
                           }`}
                         >
-                          {statusKirim.is_sent ? "TERKIRIM KE WALI" : "DRAF GURU"}
+                          {statusKirim.is_sent ? "Terkirim" : "Draf"}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 leading-snug">
@@ -3202,7 +3247,7 @@ export default function GuruDashboard({
                         <button
                           type="button"
                           onClick={handleBatalKirim}
-                          className="w-full py-2 px-3 text-xs font-bold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1.5"
+                          className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1.5"
                         >
                           <Unlock className="w-3.5 h-3.5" />
                           <span>Batalkan Kirim (Buka Kunci Edit)</span>
@@ -3210,8 +3255,9 @@ export default function GuruDashboard({
                       ) : (
                         <button
                           type="button"
+                          disabled={classStats.total === 0}
                           onClick={() => handleKirimNilai()}
-                          className="w-full btn-primary py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                          className="w-full btn-primary py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>Kirim Nilai ke Wali Kelas Sekarang</span>

@@ -456,7 +456,7 @@ export default function WaliDashboard({
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Top Banner Wali Kelas — Modern Clean Style + Class Selector */}
-      <div className="card-retro bg-white p-5 sm:p-6 border border-slate-200 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="ui-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
           <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
             <img
@@ -562,16 +562,16 @@ export default function WaliDashboard({
       </div>
 
       {/* CHECKLIST PERSIAPAN RAPOR BERURUTAN */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
+      <div className="ui-card p-4 space-y-3">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Checklist Kesiapan Pembagian Rapor Kelas {activeKelas || "-"}
+            <h3 className="text-sm font-semibold text-slate-900">
+              Checklist Kesiapan Rapor Kelas {activeKelas || "-"}
             </h3>
           </div>
           <span
-            className={`text-xs font-semibold ${
+            className={`text-xs font-semibold tabular-nums ${
               isRaporSiapLengkap ? "text-emerald-700" : "text-slate-500"
             }`}
           >
@@ -580,6 +580,14 @@ export default function WaliDashboard({
               : `${mapelTerkirim}/${totalMapel} Mapel Terkirim`}
           </span>
         </div>
+
+        {/* Info singkat 1-baris alur data rapor otomatis */}
+        <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
+          <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+          <span>
+            Data Legger &amp; Rapor otomatis ditarik dari nilai guru mapel ditambah presensi, catatan, P5RA, dan ekskul wali kelas.
+          </span>
+        </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Item 1: Rekap Nilai Mapel */}
@@ -593,19 +601,19 @@ export default function WaliDashboard({
           >
             <div>
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Langkah 1</span>
+                <span className="text-[11px] font-medium text-slate-500">Langkah 1</span>
                 {isMapelReady ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 ) : (
                   <Clock className="w-4 h-4 text-amber-500" />
                 )}
               </div>
-              <h4 className="text-xs font-bold text-slate-900">Rekap Nilai Mapel</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <h4 className="text-xs font-semibold text-slate-900">Rekap Nilai Mapel</h4>
+              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                 {mapelTerkirim} dari {totalMapel} mapel terkirim ({persenTerkirim}%)
               </p>
             </div>
-            <span className="text-[10px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
+            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
               <span>Buka Status</span>
               <ChevronRight className="w-3 h-3" />
             </span>
@@ -622,21 +630,21 @@ export default function WaliDashboard({
           >
             <div>
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Langkah 2</span>
+                <span className="text-[11px] font-medium text-slate-500">Langkah 2</span>
                 {presensiReviewed && dataWali.length > 0 ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 ) : (
                   <Clock className="w-4 h-4 text-amber-500" />
                 )}
               </div>
-              <h4 className="text-xs font-bold text-slate-900">Presensi Siswa</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <h4 className="text-xs font-semibold text-slate-900">Presensi Siswa</h4>
+              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                 {presensiReviewed
                   ? `Tersimpan (S:${totalSakit} • I:${totalIzin} • A:${totalAlpha})`
                   : `${dataWali.length} siswa menunggu verifikasi S/I/A`}
               </p>
             </div>
-            <span className="text-[10px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
+            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
               <span>Isi Presensi</span>
               <ChevronRight className="w-3 h-3" />
             </span>
@@ -653,19 +661,19 @@ export default function WaliDashboard({
           >
             <div>
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Langkah 3</span>
+                <span className="text-[11px] font-medium text-slate-500">Langkah 3</span>
                 {isCatatanReady ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 ) : (
                   <Clock className="w-4 h-4 text-amber-500" />
                 )}
               </div>
-              <h4 className="text-xs font-bold text-slate-900">Catatan Wali Kelas</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <h4 className="text-xs font-semibold text-slate-900">Catatan Wali Kelas</h4>
+              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                 {catatanFilledCount} dari {dataWali.length} catatan terisi
               </p>
             </div>
-            <span className="text-[10px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
+            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
               <span>Tulis Catatan</span>
               <ChevronRight className="w-3 h-3" />
             </span>
@@ -678,15 +686,15 @@ export default function WaliDashboard({
           >
             <div>
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-bold text-emerald-800 uppercase">Langkah 4</span>
+                <span className="text-[11px] font-semibold text-emerald-700">Langkah 4</span>
                 <Printer className="w-4 h-4 text-emerald-700" />
               </div>
-              <h4 className="text-xs font-bold text-emerald-950">Cetak Rapor &amp; Legger</h4>
+              <h4 className="text-xs font-semibold text-emerald-950">Cetak Rapor &amp; Legger</h4>
               <p className="text-[11px] text-emerald-800 mt-0.5">
                 Format resmi A4 KMA 1503/2025 (Individu &amp; Batch)
               </p>
             </div>
-            <span className="text-[10px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
+            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
               <span>Buka Menu Cetak</span>
               <ChevronRight className="w-3 h-3" />
             </span>
@@ -816,19 +824,18 @@ export default function WaliDashboard({
       {activeTab === "monitoring" && (
         <div className="space-y-4">
           {/* PANEL KHUSUS: GURU TERHUBUNG & MENGAJAR DI KELAS */}
-          <div className="card-retro p-5 space-y-3.5 bg-white border border-slate-200 rounded-xl shadow-sm">
+          <div className="ui-card p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
                   <Link2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+                  <h3 className="text-sm font-semibold text-slate-900">
                     Guru Terhubung &amp; Mengajar di Kelas {activeKelas || "-"}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Daftar guru yang telah memilih atau diplot mengampu mata pelajaran di kelas ini
-                    untuk koordinasi cepat.
+                    Daftar guru pengampu di kelas ini untuk koordinasi cepat.
                   </p>
                 </div>
               </div>
@@ -926,18 +933,17 @@ export default function WaliDashboard({
           </div>
 
           {/* TABEL MONITORING MAPEL, GURU PENGAMPU & PROGRES NILAI */}
-          <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+          <div className="ui-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
               <div>
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+                <h3 className="text-sm font-semibold text-slate-900">
                   Status Pengiriman &amp; Progres Nilai Mata Pelajaran (KMA 1503/2025)
                 </h3>
                 <p className="text-xs text-slate-500 font-normal">
-                  Pantau keterhubungan guru pengampu, progres siswa ternilai, dan status pengiriman
-                  final untuk Kelas {activeKelas} ({semester === "1" ? "Gasal" : "Genap"} {tahun}).
+                  Pantau guru pengampu, progres siswa ternilai, dan status pengiriman untuk Kelas {activeKelas} ({semester === "1" ? "Gasal" : "Genap"} {tahun}).
                 </p>
               </div>
-              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold tabular-nums bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {mapelTerkirim} dari {totalMapel} Mapel Terkirim
               </span>
             </div>
@@ -1112,10 +1118,10 @@ export default function WaliDashboard({
 
       {/* TAB 2: PRESENSI SISWA (S/I/A) */}
       {activeTab === "presensi" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+        <div className="ui-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
             <div>
-              <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Rekap Kehadiran Siswa Semester Ini
               </h3>
               <p className="text-xs text-slate-500 font-normal">
@@ -1171,8 +1177,15 @@ export default function WaliDashboard({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {dataWali.map((row) => (
+              <tbody className="divide-y divide-slate-100 font-medium tabular-nums">
+                {dataWali.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 px-4 text-center text-xs text-slate-500">
+                      Belum ada data peserta didik pada Kelas {activeKelas || "-"}.
+                    </td>
+                  </tr>
+                ) : (
+                  dataWali.map((row) => (
                   <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-2.5 px-3 text-center font-mono text-slate-600">
                       {row.nis}
@@ -1184,6 +1197,7 @@ export default function WaliDashboard({
                       <input
                         type="number"
                         min={0}
+                        placeholder="0"
                         value={row.sakit || ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
@@ -1191,13 +1205,14 @@ export default function WaliDashboard({
                             prev.map((r) => (r.nis === row.nis ? { ...r, sakit: val } : r))
                           );
                         }}
-                        className="w-16 text-center font-bold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
                       />
                     </td>
                     <td className="p-1.5 text-center bg-teal-50/20">
                       <input
                         type="number"
                         min={0}
+                        placeholder="0"
                         value={row.izin || ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
@@ -1205,13 +1220,14 @@ export default function WaliDashboard({
                             prev.map((r) => (r.nis === row.nis ? { ...r, izin: val } : r))
                           );
                         }}
-                        className="w-16 text-center font-bold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                       />
                     </td>
                     <td className="p-1.5 text-center bg-rose-50/20">
                       <input
                         type="number"
                         min={0}
+                        placeholder="0"
                         value={row.tanpa_keterangan || ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
@@ -1221,11 +1237,12 @@ export default function WaliDashboard({
                             )
                           );
                         }}
-                        className="w-16 text-center font-bold py-1.5 rounded-lg border border-rose-200 bg-white text-rose-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-600"
+                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-rose-200 bg-white text-rose-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-600"
                       />
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1234,10 +1251,10 @@ export default function WaliDashboard({
 
       {/* TAB 3: CATATAN WALI KELAS & KEPUTUSAN */}
       {activeTab === "catatan" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+        <div className="ui-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
             <div>
-              <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Catatan Perkembangan Karakter &amp;{" "}
                 {isTingkatAkhir ? "Keputusan Kelulusan" : "Keputusan Kenaikan Kelas"}
               </h3>
@@ -1311,7 +1328,14 @@ export default function WaliDashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {dataWali.map((row) => (
+                {dataWali.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 px-4 text-center text-xs text-slate-500">
+                      Belum ada data peserta didik pada Kelas {activeKelas || "-"}.
+                    </td>
+                  </tr>
+                ) : (
+                  dataWali.map((row) => (
                   <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-2.5 px-3 text-center font-mono text-slate-600">
                       {row.nis}
@@ -1369,7 +1393,8 @@ export default function WaliDashboard({
                       </select>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1378,12 +1403,12 @@ export default function WaliDashboard({
 
       {/* TAB 4: KOKURIKULER P5RA (KBC - PANCA CINTA KMA 1503/2025) */}
       {activeTab === "p5ra" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+        <div className="ui-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Heart className="w-5 h-5 text-red-600" />
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+                <Heart className="w-4 h-4 text-red-600" />
+                <h3 className="text-sm font-semibold text-slate-900">
                   Kokurikuler P5RA Terintegrasi KBC (Kurikulum Berbasis Cinta)
                 </h3>
               </div>
@@ -1419,7 +1444,14 @@ export default function WaliDashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {dataP5RA.map((row) => (
+                {dataP5RA.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 px-4 text-center text-xs text-slate-500">
+                      Belum ada data peserta didik P5RA pada Kelas {activeKelas || "-"}.
+                    </td>
+                  </tr>
+                ) : (
+                  dataP5RA.map((row) => (
                   <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-2.5 px-3 text-center font-mono text-slate-600">
                       {row.nis}
@@ -1491,7 +1523,8 @@ export default function WaliDashboard({
                       />
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1500,10 +1533,10 @@ export default function WaliDashboard({
 
       {/* TAB 5: EKSTRAKURIKULER (SELEKSI SISWA & EXCEL) */}
       {activeTab === "ekskul" && (
-        <div className="card-retro p-5 space-y-4 bg-white border border-slate-200 rounded-xl shadow-sm">
+        <div className="ui-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">
             <div>
-              <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Penilaian Kegiatan Ekstrakurikuler
               </h3>
               <p className="text-xs text-slate-500 font-normal">
@@ -1513,7 +1546,7 @@ export default function WaliDashboard({
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-slate-800 uppercase">
+              <label className="text-xs font-semibold text-slate-700">
                 Ekstrakurikuler:
               </label>
               <select
