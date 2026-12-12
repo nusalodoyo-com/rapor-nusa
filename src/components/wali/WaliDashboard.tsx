@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   MadrasahId,
   User,
@@ -8,6 +8,7 @@ import {
   RaporWaliItem,
   NilaiP5RAItem,
   NilaiEkskulItem,
+  LeggerResponse,
 } from "@/types";
 import {
   getRaporWaliByKelas,
@@ -27,18 +28,34 @@ import {
 import { getTingkatFromKelas, isSameKelas } from "@/lib/grading";
 import { downloadExcelWali, parseExcelUpload } from "@/lib/excel/excelHandler";
 import NilaiEkskulTable from "@/components/NilaiEkskulTable";
+import RaporWaliTable, { type AutoSaveStatus } from "@/components/RaporWaliTable";
+import CetakRaporModal from "@/components/CetakRaporModal";
+import {
+  Button,
+  Badge,
+  Card,
+  CardHeader,
+  ProgressBar,
+  EmptyState,
+  Toast,
+  ConfirmDialog,
+  Tabs,
+  Breadcrumb,
+  Stepper,
+  type StepItem,
+  type BadgeTone,
+} from "@/components/ui";
 import {
   ClipboardCheck,
   Award,
   Heart,
   CheckCircle2,
   Clock,
-  AlertCircle,
   FileText,
   Printer,
   BarChart3,
   Calendar,
-  Check,
+  ChevronLeft,
   ChevronRight,
   Save,
   FileSpreadsheet,
@@ -46,11 +63,15 @@ import {
   Info,
   GraduationCap,
   Users,
-  Phone,
   RefreshCw,
   AlertTriangle,
-  Link2,
   Trophy,
+  BellRing,
+  Eye,
+  BookOpen,
+  Sparkles,
+  Check,
+  Loader2,
 } from "lucide-react";
 
 interface Props {
@@ -80,10 +101,21 @@ interface MonitoringRow {
   status_progres: "lengkap" | "sebagian" | "kosong";
 }
 
-function clampNonNegativeInt(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.floor(n);
+type WizardStepId = 1 | 2 | 3 | 4;
+type SupportSubTab = "absensi" | "sikap" | "ekskul" | "catatan" | "prestasi";
+
+interface ToastState {
+  tone: BadgeTone;
+  title: string;
+  description?: string;
+}
+
+interface PendingConfirm {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  tone: "danger" | "warning" | "primary";
+  onConfirm: () => void;
 }
 
 function safeNonNegNum(val: unknown, fallback = 0): number {
@@ -94,6 +126,17 @@ function safeNonNegNum(val: unknown, fallback = 0): number {
 function formatTopTenRank(rank?: number | null): string {
   const n = Number(rank);
   return Number.isFinite(n) && n >= 1 && n <= 10 ? String(Math.floor(n)) : "-";
+}
+
+function formatCurrentTime(): string {
+  try {
+    return new Date().toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
 }
 
 const VALID_KEPUTUSAN: RaporWaliItem["keputusan"][] = [
@@ -124,6 +167,13 @@ function normalizeKeputusan(
   return match;
 }
 
+const STEP_LABELS: Record<WizardStepId, string> = {
+  1: "Pantau Kelengkapan",
+  2: "Data Pendukung",
+  3: "Pratinjau Rapor",
+  4: "Cetak & Leger",
+};
+
 export default function WaliDashboard({
   madrasahId,
   currentUser,
@@ -140,7 +190,7 @@ export default function WaliDashboard({
 }: Props) {
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
-  // Resolusi kelas binaan utama (termasuk dukungan X-A..X-D dan fallback normalisasi)
+  // Resolusi kelas binaan utama
   const preferredKelas = useMemo(() => {
     const raw = (currentUser.kelas_diampu || "").trim();
     if (raw && raw !== "-" && raw.toLowerCase() !== "semua") {
@@ -152,46 +202,72 @@ export default function WaliDashboard({
     return sortedKelas[0] || "";
   }, [currentUser.kelas_diampu, sortedKelas]);
 
-  // Daftar kelas yang bisa dipilih di Ruang Wali Kelas (mendukung akses fleksibel + kelas binaan)
   const selectableClasses = useMemo(() => {
     if (sortedKelas.length > 0) return sortedKelas;
     return preferredKelas ? [preferredKelas] : [];
   }, [sortedKelas, preferredKelas]);
 
   const [activeKelas, setActiveKelas] = useState(preferredKelas);
-  const [activeTab, setActiveTab] = useState<
-    "monitoring" | "presensi" | "catatan" | "p5ra" | "ekskul"
-  >("monitoring");
+  const [activeStep, setActiveStep] = useState<WizardStepId>(1);
+  const [supportTab, setSupportTab] = useState<SupportSubTab>("absensi");
 
   const tahun = propTahun || "2026/2027";
   const semester = propSemester || "1";
   const isSemesterGenap = semester === "2";
   const tingkatKelas = getTingkatFromKelas(activeKelas);
   const isTingkatAkhir = tingkatKelas === 9 || tingkatKelas === 12;
+  const periodDisplay =
+    activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`;
 
-  // Tab 1: Monitoring Status Kirim + Progres Siswa Ternilai + Keterhubungan Guru
+  // Step 1: Monitoring
   const [rekapKirim, setRekapKirim] = useState<MonitoringRow[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
   const [monitoringFilter, setMonitoringFilter] = useState<
-    "all" | "connected" | "unconnected"
+    "all" | "incomplete" | "connected" | "unconnected"
   >("all");
 
-  // Tab 2 & 3: Presensi & Catatan Wali
+  // Step 2: Data Pendukung
   const [dataWali, setDataWali] = useState<RaporWaliItem[]>([]);
   const [presensiReviewed, setPresensiReviewed] = useState(false);
+  const [waliAutoSaveStatus, setWaliAutoSaveStatus] =
+    useState<AutoSaveStatus>("idle");
+  const [waliLastSavedAt, setWaliLastSavedAt] = useState<string | null>(null);
 
-  // Tab 4: P5RA (KBC)
   const [dataP5RA, setDataP5RA] = useState<NilaiP5RAItem[]>([]);
+  const [p5raAutoSaveStatus, setP5raAutoSaveStatus] =
+    useState<AutoSaveStatus>("idle");
+  const p5raTableRef = useRef<HTMLTableElement | null>(null);
+  const p5raTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Tab 5: Ekstrakurikuler
   const [selectedEkskul, setSelectedEkskul] = useState(allEkskul[0] || "");
   const [dataEkskul, setDataEkskul] = useState<NilaiEkskulItem[]>([]);
 
+  // Step 3 & 4: Pratinjau & Cetak 1 Siswa
+  const [previewStudentIndex, setPreviewStudentIndex] = useState(0);
+  const [previewReviewed, setPreviewReviewed] = useState(false);
+  const [selectedSinglePrintNis, setSelectedSinglePrintNis] = useState("");
+  const [singleModalOpen, setSingleModalOpen] = useState(false);
+  const [singleModalNis, setSingleModalNis] = useState<string | undefined>(
+    undefined
+  );
+
+  // Global UI states
   const [isSaving, setIsSaving] = useState(false);
-  const [notification, setNotification] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [confirmState, setConfirmState] = useState<PendingConfirm | null>(null);
+
+  const showToast = useCallback(
+    (tone: BadgeTone, title: string, description?: string) => {
+      setToast({ tone, title, description });
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (p5raTimerRef.current) clearTimeout(p5raTimerRef.current);
+    };
+  }, []);
 
   // Sinkronkan activeKelas saat madrasahId / currentUser / daftar kelas berubah
   useEffect(() => {
@@ -221,8 +297,12 @@ export default function WaliDashboard({
       return;
     }
 
-    // 1. Rekap status kirim (terisolasi periode) + progres siswa ternilai dari Matriks
-    const rekapRaw = getRekapKirimNilaiKelas(madrasahId, activeKelas, tahun, semester);
+    const rekapRaw = getRekapKirimNilaiKelas(
+      madrasahId,
+      activeKelas,
+      tahun,
+      semester
+    );
     const matriks = getMatriksNilaiMadrasah(madrasahId, tahun, semester);
     const kelasMatriks = matriks.list_kelas.find((k) =>
       isSameKelas(k.kelas, activeKelas)
@@ -247,10 +327,9 @@ export default function WaliDashboard({
     });
     setRekapKirim(rows);
 
-    // 2. Data Presensi & Catatan Wali
     const rw = getRaporWaliByKelas(madrasahId, tahun, semester, activeKelas);
     setDataWali(rw);
-    const hasAnyPresensiOrCatatan = rw.some(
+    const hasAnyWaliData = rw.some(
       (r) =>
         r.sakit > 0 ||
         r.izin > 0 ||
@@ -258,53 +337,19 @@ export default function WaliDashboard({
         Boolean(r.catatan_wali?.trim()) ||
         (r.keputusan && r.keputusan !== "-")
     );
-    setPresensiReviewed(hasAnyPresensiOrCatatan);
+    setPresensiReviewed(hasAnyWaliData);
+    setWaliAutoSaveStatus("idle");
+    setWaliLastSavedAt(null);
 
-    // 3. Data P5RA (terisolasi periode)
     const p5 = getNilaiP5RA(madrasahId, activeKelas, tahun, semester);
     setDataP5RA(p5);
+    setP5raAutoSaveStatus("idle");
+
+    setPreviewStudentIndex(0);
+    setSelectedSinglePrintNis(rw[0]?.nis || "");
   }, [madrasahId, activeKelas, tahun, semester, allMapel, refreshTick]);
 
-  // Laporan keterhubungan guru pengampu untuk kelas aktif (sinkron saat ganti kelas / periode / refresh)
-  const connectedTeachersReport = useMemo<ClassConnectedTeachersReport | null>(() => {
-    if (!activeKelas) return null;
-    return getClassConnectedTeachers(madrasahId, activeKelas, tahun, semester);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
-
-  // Pratinjau Peringkat Kelas (khusus Top 1–10; di luar 10 besar ditampilkan "-")
-  const classRankingPreview = useMemo(() => {
-    if (!activeKelas) return [];
-    const legger = getLeggerDataByKelas(madrasahId, tahun, semester, activeKelas);
-    if (!legger.success || !Array.isArray(legger.siswa)) return [];
-    return [...legger.siswa]
-      .filter((s) => Number.isFinite(Number(s.averageScore)) && Number(s.averageScore) > 0)
-      .sort((a, b) => {
-        const ra = Number(a.ranking);
-        const rb = Number(b.ranking);
-        const aTop = Number.isFinite(ra) && ra >= 1 && ra <= 10;
-        const bTop = Number.isFinite(rb) && rb >= 1 && rb <= 10;
-        if (aTop && bTop) return ra - rb;
-        if (aTop) return -1;
-        if (bTop) return 1;
-        return safeNonNegNum(b.averageScore) - safeNonNegNum(a.averageScore);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
-
-  const handleRefreshMonitoring = () => {
-    invalidateQueryCache(madrasahId);
-    setRefreshTick((t) => t + 1);
-  };
-
-  const filteredConnectedItems = useMemo(() => {
-    const items = connectedTeachersReport?.items || [];
-    if (monitoringFilter === "connected") return items.filter((i) => i.is_connected);
-    if (monitoringFilter === "unconnected") return items.filter((i) => !i.is_connected);
-    return items;
-  }, [connectedTeachersReport, monitoringFilter]);
-
-  // Muat data Ekskul secara terpisah agar pergantian ekskul tidak mereset draf Presensi/Catatan/P5RA
+  // Muat data Ekskul secara terpisah
   useEffect(() => {
     if (!activeKelas || !selectedEkskul) {
       setDataEkskul([]);
@@ -320,50 +365,234 @@ export default function WaliDashboard({
     setDataEkskul(eks);
   }, [madrasahId, activeKelas, tahun, semester, selectedEkskul]);
 
-  // Simpan Presensi & Catatan Wali
-  const handleSaveWali = () => {
-    setIsSaving(true);
-    const sanitized: RaporWaliItem[] = dataWali.map((row) => ({
-      ...row,
-      sakit: Math.max(0, Math.floor(Number(row.sakit) || 0)),
-      izin: Math.max(0, Math.floor(Number(row.izin) || 0)),
-      tanpa_keterangan: Math.max(0, Math.floor(Number(row.tanpa_keterangan) || 0)),
-      keputusan: isSemesterGenap
-        ? normalizeKeputusan(row.keputusan, true, isTingkatAkhir)
-        : "-",
-    }));
-    const res = simpanRaporWaliBatch(madrasahId, tahun, semester, sanitized);
-    setIsSaving(false);
-    if (res.success) {
-      setDataWali(sanitized);
-      setPresensiReviewed(true);
-      setNotification({ type: "success", message: res.message });
+  // Laporan keterhubungan guru pengampu
+  const connectedTeachersReport =
+    useMemo<ClassConnectedTeachersReport | null>(() => {
+      if (!activeKelas) return null;
+      return getClassConnectedTeachers(madrasahId, activeKelas, tahun, semester);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
+
+  // Data Leger kelas (untuk Pratinjau, Prestasi Top-10, dan Cetak 1 Siswa)
+  const leggerData = useMemo<LeggerResponse | null>(() => {
+    if (!activeKelas) return null;
+    return getLeggerDataByKelas(madrasahId, tahun, semester, activeKelas);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, activeKelas, tahun, semester, refreshTick, waliLastSavedAt]);
+
+  const leggerStudents = useMemo(
+    () => (leggerData?.success && Array.isArray(leggerData.siswa) ? leggerData.siswa : []),
+    [leggerData]
+  );
+
+  // Pratinjau Peringkat Kelas (khusus Top 1–10; di luar 10 besar ditampilkan "-")
+  const classRankingPreview = useMemo(() => {
+    return [...leggerStudents]
+      .filter(
+        (s) =>
+          Number.isFinite(Number(s.averageScore)) && Number(s.averageScore) > 0
+      )
+      .sort((a, b) => {
+        const ra = Number(a.ranking);
+        const rb = Number(b.ranking);
+        const aTop = Number.isFinite(ra) && ra >= 1 && ra <= 10;
+        const bTop = Number.isFinite(rb) && rb >= 1 && rb <= 10;
+        if (aTop && bTop) return ra - rb;
+        if (aTop) return -1;
+        if (bTop) return 1;
+        return safeNonNegNum(b.averageScore) - safeNonNegNum(a.averageScore);
+      });
+  }, [leggerStudents]);
+
+  const handleRefreshMonitoring = () => {
+    invalidateQueryCache(madrasahId);
+    setRefreshTick((t) => t + 1);
+    showToast(
+      "info",
+      "Data kelas diperbarui",
+      `Status nilai dan data Kelas ${activeKelas} telah disegarkan.`
+    );
+  };
+
+  // Item mapel belum selesai untuk tombol 1-klik "Ingatkan"
+  const incompleteConnectedItems = useMemo(() => {
+    const items = connectedTeachersReport?.items || [];
+    return items.filter((item) => !item.is_sent);
+  }, [connectedTeachersReport]);
+
+  const filteredConnectedItems = useMemo(() => {
+    const items = connectedTeachersReport?.items || [];
+    if (monitoringFilter === "incomplete") return items.filter((i) => !i.is_sent);
+    if (monitoringFilter === "connected") return items.filter((i) => i.is_connected);
+    if (monitoringFilter === "unconnected") return items.filter((i) => !i.is_connected);
+    return items;
+  }, [connectedTeachersReport, monitoringFilter]);
+
+  // 1-klik "Ingatkan" guru mapel (buka WhatsApp jika ada nomor + salin pesan + Toast)
+  const handleRemindTeacher = async (item: {
+    nama_mapel: string;
+    kode_mapel: string;
+    siswa_ternilai: number;
+    total_siswa: number;
+    teachers: { guru_nama: string; no_wa?: string }[];
+  }) => {
+    const primaryTeacher = item.teachers[0];
+    const teacherName = primaryTeacher?.guru_nama || "Bapak/Ibu Guru Pengampu";
+    const reminderText = `Assalamu'alaikum ${teacherName}, mohon izin mengingatkan pengiriman nilai mata pelajaran ${item.nama_mapel} untuk Kelas ${activeKelas} (${periodDisplay}). Progres saat ini: ${safeNonNegNum(item.siswa_ternilai)}/${safeNonNegNum(item.total_siswa)} siswa. Terima kasih.`;
+
+    let copied = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(reminderText);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    const waDigits = (primaryTeacher?.no_wa || "").replace(/\D/g, "");
+    if (waDigits.length >= 9) {
+      const intl = waDigits.startsWith("0") ? "62" + waDigits.slice(1) : waDigits;
+      const waUrl = `https://wa.me/${intl}?text=${encodeURIComponent(reminderText)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+      showToast(
+        "success",
+        `Pengingat dibuka untuk ${teacherName}`,
+        copied
+          ? `WhatsApp dibuka untuk mapel ${item.nama_mapel} dan pesan juga disalin.`
+          : `WhatsApp dibuka untuk mapel ${item.nama_mapel} Kelas ${activeKelas}.`
+      );
+      return;
+    }
+
+    if (copied) {
+      showToast(
+        "info",
+        `Pesan pengingat disalin (${item.nama_mapel})`,
+        `Nomor WhatsApp ${teacherName} belum tercatat. Tempel pesan untuk dikirim secara manual.`
+      );
     } else {
-      setNotification({ type: "error", message: res.message });
+      showToast(
+        "warning",
+        `Nomor WhatsApp ${teacherName} belum tersedia`,
+        `Hubungi guru pengampu mapel ${item.nama_mapel} untuk menyelesaikan pengiriman nilai.`
+      );
     }
   };
 
-  // Unduh Template Excel Wali (Presensi, Catatan & Keputusan)
+  // Sanitasi & simpan Presensi/Catatan Wali (dipakai untuk Simpan manual maupun auto-save)
+  const persistWaliData = useCallback(
+    (source: RaporWaliItem[], silent = false) => {
+      const sanitized: RaporWaliItem[] = source.map((row) => ({
+        ...row,
+        sakit: Math.max(0, Math.floor(Number(row.sakit) || 0)),
+        izin: Math.max(0, Math.floor(Number(row.izin) || 0)),
+        tanpa_keterangan: Math.max(
+          0,
+          Math.floor(Number(row.tanpa_keterangan) || 0)
+        ),
+        keputusan: isSemesterGenap
+          ? normalizeKeputusan(row.keputusan, true, isTingkatAkhir)
+          : "-",
+      }));
+
+      if (!silent) setIsSaving(true);
+      setWaliAutoSaveStatus("saving");
+
+      const res = simpanRaporWaliBatch(madrasahId, tahun, semester, sanitized);
+
+      if (!silent) setIsSaving(false);
+
+      if (res.success) {
+        setDataWali(sanitized);
+        setPresensiReviewed(true);
+        setWaliAutoSaveStatus("saved");
+        setWaliLastSavedAt(formatCurrentTime());
+        if (!silent) {
+          showToast("success", "Data wali kelas tersimpan", res.message);
+        }
+      } else {
+        setWaliAutoSaveStatus("error");
+        showToast(
+          "danger",
+          "Gagal menyimpan data wali kelas",
+          `${res.message} Periksa koneksi atau muat ulang lalu coba simpan kembali.`
+        );
+      }
+    },
+    [madrasahId, tahun, semester, isSemesterGenap, isTingkatAkhir, showToast]
+  );
+
+  // Unduh Template Excel Wali
   const handleDownloadExcelWali = async () => {
     if (!activeKelas || dataWali.length === 0) {
-      setNotification({
-        type: "error",
-        message: "Data siswa kelas belum tersedia untuk diunduh.",
-      });
+      showToast(
+        "warning",
+        "Data siswa belum tersedia",
+        "Pilih kelas yang memiliki daftar peserta didik sebelum mengunduh template Excel."
+      );
       return;
     }
     try {
       await downloadExcelWali(activeKelas, dataWali);
-    } catch (err: any) {
-      setNotification({
-        type: "error",
-        message: "Gagal membuat template Excel Wali: " + (err?.message || String(err)),
-      });
+      showToast(
+        "success",
+        "Template Excel berhasil diunduh",
+        `Isi absensi & catatan pada berkas Kelas ${activeKelas}, lalu unggah kembali.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(
+        "danger",
+        "Gagal membuat template Excel",
+        `${msg}. Coba muat ulang halaman lalu unduh kembali.`
+      );
     }
   };
 
-  // Unggah Excel Wali (Presensi, Catatan & Keputusan)
-  const handleUploadExcelWali = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Unggah Excel Wali (dengan ConfirmDialog bila data sudah ada isian)
+  const applyUploadedExcelWali = (
+    imported: NonNullable<Awaited<ReturnType<typeof parseExcelUpload>>["dataWali"]>
+  ) => {
+    const byNis = new Map(
+      imported.map((item) => [String(item.nis || "").trim(), item])
+    );
+    let matchedCount = 0;
+
+    const next = dataWali.map((row) => {
+      const found = byNis.get(row.nis.trim());
+      if (!found) return row;
+      matchedCount++;
+      return {
+        ...row,
+        sakit: Math.max(0, Math.floor(Number(found.sakit) || 0)),
+        izin: Math.max(0, Math.floor(Number(found.izin) || 0)),
+        tanpa_keterangan: Math.max(
+          0,
+          Math.floor(Number(found.tanpa_keterangan) || 0)
+        ),
+        catatan_wali:
+          found.catatan_wali !== undefined
+            ? found.catatan_wali
+            : row.catatan_wali,
+        keputusan: isSemesterGenap
+          ? normalizeKeputusan(found.keputusan, true, isTingkatAkhir)
+          : row.keputusan,
+      };
+    });
+
+    setDataWali(next);
+    setWaliAutoSaveStatus("dirty");
+    showToast(
+      "success",
+      `Berhasil memuat data Excel untuk ${matchedCount} siswa`,
+      "Periksa hasil isian lalu klik tombol Simpan untuk menyimpan permanen."
+    );
+  };
+
+  const handleUploadExcelWali = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -372,73 +601,110 @@ export default function WaliDashboard({
       const parsed = await parseExcelUpload(file, "wali");
       const imported = parsed.dataWali || [];
       if (imported.length === 0) {
-        setNotification({
-          type: "error",
-          message: "File Excel tidak berisi baris data siswa yang valid.",
-        });
+        showToast(
+          "danger",
+          "Berkas Excel tidak memiliki data siswa yang valid",
+          "Pastikan Anda menggunakan template Excel resmi dari tombol Unduh Excel tanpa mengubah kolom NIS."
+        );
         return;
       }
 
-      const byNis = new Map(imported.map((item) => [String(item.nis || "").trim(), item]));
-      let matchedCount = 0;
-
-      setDataWali((prev) =>
-        prev.map((row) => {
-          const found = byNis.get(row.nis.trim());
-          if (!found) return row;
-          matchedCount++;
-          return {
-            ...row,
-            sakit: Math.max(0, Math.floor(Number(found.sakit) || 0)),
-            izin: Math.max(0, Math.floor(Number(found.izin) || 0)),
-            tanpa_keterangan: Math.max(
-              0,
-              Math.floor(Number(found.tanpa_keterangan) || 0)
-            ),
-            catatan_wali:
-              found.catatan_wali !== undefined ? found.catatan_wali : row.catatan_wali,
-            keputusan: isSemesterGenap
-              ? normalizeKeputusan(found.keputusan, true, isTingkatAkhir)
-              : row.keputusan,
-          };
-        })
+      if (presensiReviewed) {
+        setConfirmState({
+          title: "Timpa data absensi dan catatan saat ini?",
+          description: `Berkas "${file.name}" berisi ${imported.length} baris siswa dan akan menimpa isian absensi serta catatan wali Kelas ${activeKelas} yang sudah ada.`,
+          confirmLabel: "Ya, Timpa Data",
+          tone: "warning",
+          onConfirm: () => {
+            setConfirmState(null);
+            applyUploadedExcelWali(imported);
+          },
+        });
+      } else {
+        applyUploadedExcelWali(imported);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(
+        "danger",
+        "Gagal membaca berkas Excel",
+        `${msg}. Pastikan format berkas adalah .xlsx atau .xls yang valid.`
       );
-
-      setNotification({
-        type: "success",
-        message: `Berhasil memuat data Excel untuk ${matchedCount} siswa! Klik tombol Simpan untuk menyimpan permanen.`,
-      });
-    } catch (err: any) {
-      setNotification({
-        type: "error",
-        message: "Gagal membaca file Excel Wali: " + (err?.message || String(err)),
-      });
     }
   };
 
-  // Terapkan Keputusan Massal (Khusus Semester Genap)
-  const handleBulkKeputusan = (val: RaporWaliItem["keputusan"]) => {
-    if (!isSemesterGenap) return;
-    setDataWali((prev) => prev.map((r) => ({ ...r, keputusan: val })));
-    setNotification({
-      type: "success",
-      message: `Keputusan "${val}" diterapkan ke ${dataWali.length} siswa. Klik "Simpan Catatan" untuk menyimpan.`,
+  // Terapkan Keputusan Massal (dengan ConfirmDialog karena menimpa semua siswa)
+  const requestBulkKeputusan = (val: RaporWaliItem["keputusan"]) => {
+    if (!isSemesterGenap || dataWali.length === 0) return;
+    setConfirmState({
+      title: `Terapkan keputusan "${val}" ke seluruh kelas?`,
+      description: `Keputusan untuk seluruh ${dataWali.length} peserta didik di Kelas ${activeKelas} akan diubah menjadi "${val}". Anda tetap dapat mengubah satu per satu sebelum menyimpan.`,
+      confirmLabel: `Terapkan "${val}"`,
+      tone: "primary",
+      onConfirm: () => {
+        setConfirmState(null);
+        const next = dataWali.map((r) => ({ ...r, keputusan: val }));
+        persistWaliData(next, false);
+      },
     });
   };
 
-  // Simpan P5RA (KBC) terisolasi periode
-  const handleSaveP5RA = () => {
-    setIsSaving(true);
-    const res = saveNilaiP5RABatch(madrasahId, dataP5RA, tahun, semester);
-    setIsSaving(false);
-    if (res.success) {
-      setNotification({ type: "success", message: res.message });
-    } else {
-      setNotification({ type: "error", message: res.message });
+  // Simpan P5RA / Sikap (KBC)
+  const persistP5RA = useCallback(
+    (source: NilaiP5RAItem[], silent = false) => {
+      if (!silent) setIsSaving(true);
+      setP5raAutoSaveStatus("saving");
+      const res = saveNilaiP5RABatch(madrasahId, source, tahun, semester);
+      if (!silent) setIsSaving(false);
+      if (res.success) {
+        setP5raAutoSaveStatus("saved");
+        if (!silent) {
+          showToast("success", "Data sikap (P5RA / KBC) tersimpan", res.message);
+        }
+      } else {
+        setP5raAutoSaveStatus("error");
+        showToast(
+          "danger",
+          "Gagal menyimpan data sikap",
+          `${res.message} Silakan coba simpan kembali.`
+        );
+      }
+    },
+    [madrasahId, tahun, semester, showToast]
+  );
+
+  const handleP5RAChange = (next: NilaiP5RAItem[]) => {
+    setDataP5RA(next);
+    setP5raAutoSaveStatus("dirty");
+    if (p5raTimerRef.current) clearTimeout(p5raTimerRef.current);
+    p5raTimerRef.current = setTimeout(() => {
+      persistP5RA(next, true);
+    }, 1200);
+  };
+
+  const handleP5RAKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+    rowIdx: number,
+    colIdx: number
+  ) => {
+    if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (
+        e.currentTarget instanceof HTMLSelectElement &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp")
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const delta = e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey) ? -1 : 1;
+      const targetRow = Math.max(0, Math.min(dataP5RA.length - 1, rowIdx + delta));
+      const el = p5raTableRef.current?.querySelector<HTMLElement>(
+        `[data-p5-row="${targetRow}"][data-p5-col="${colIdx}"]`
+      );
+      el?.focus();
     }
   };
 
-  // Simpan Ekskul: kirim seluruh roster + activeKelas agar uncheck benar-benar terhapus
+  // Simpan Ekskul
   const handleSaveEkskul = (items?: NilaiEkskulItem[]) => {
     if (!selectedEkskul || !activeKelas) return;
     setIsSaving(true);
@@ -453,7 +719,7 @@ export default function WaliDashboard({
     );
     setIsSaving(false);
     if (res.success) {
-      setNotification({ type: "success", message: res.message });
+      showToast("success", `Ekskul ${selectedEkskul} tersimpan`, res.message);
       const updated = getNilaiEkskulByKelas(
         madrasahId,
         tahun,
@@ -462,1225 +728,1672 @@ export default function WaliDashboard({
         selectedEkskul
       );
       setDataEkskul(updated);
+      setRefreshTick((t) => t + 1);
     } else {
-      setNotification({ type: "error", message: res.message });
+      showToast(
+        "danger",
+        "Gagal menyimpan ekstrakurikuler",
+        `${res.message} Periksa data lalu coba simpan kembali.`
+      );
     }
   };
 
-  // Statistik kesiapan rapor
+  // Tambahkan apresiasi prestasi ke Catatan Wali (tanpa ubah skema DB)
+  const handleAppendPrestasiToCatatan = (
+    nis: string,
+    nama: string,
+    rankLabel: string,
+    avgScore: number
+  ) => {
+    const snippet = `Selamat atas capaian Peringkat ${rankLabel} kelas dengan rata-rata ${avgScore.toFixed(1)}. Pertahankan prestasi terbaikmu.`;
+    const next = dataWali.map((r) => {
+      if (r.nis !== nis) return r;
+      const existing = (r.catatan_wali || "").trim();
+      if (existing.includes(`Peringkat ${rankLabel}`)) return r;
+      return {
+        ...r,
+        catatan_wali: existing ? `${existing} ${snippet}` : snippet,
+      };
+    });
+    persistWaliData(next, false);
+    showToast(
+      "success",
+      `Apresiasi prestasi ditambahkan untuk ${nama}`,
+      "Kalimat apresiasi otomatis tersimpan di Catatan Wali dan akan tampil di rapor."
+    );
+  };
+
+  // Statistik kesiapan & penghambat per langkah
   const totalMapel = rekapKirim.length;
   const mapelTerkirim = rekapKirim.filter((r) => r.is_sent).length;
   const persenTerkirim =
     totalMapel > 0 ? Math.round((mapelTerkirim / totalMapel) * 100) : 0;
-  const mapelBelumKirim = rekapKirim.filter((r) => !r.is_sent);
+  const mapelBelumKirimCount = Math.max(0, totalMapel - mapelTerkirim);
 
   const catatanFilledCount = dataWali.filter((d) =>
     Boolean(d.catatan_wali?.trim())
   ).length;
-  const totalSakit = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.sakit), 0);
-  const totalIzin = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.izin), 0);
-  const totalAlpha = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.tanpa_keterangan), 0);
+  const catatanEmptyCount = Math.max(0, dataWali.length - catatanFilledCount);
+  const keputusanEmptyCount = isSemesterGenap
+    ? dataWali.filter((d) => !d.keputusan || d.keputusan === "-").length
+    : 0;
 
-  const isMapelReady = totalMapel > 0 && mapelTerkirim === totalMapel;
-  const isCatatanReady = dataWali.length > 0 && catatanFilledCount === dataWali.length;
-  const isRaporSiapLengkap = isMapelReady && isCatatanReady && presensiReviewed;
+  const isMapelReady = totalMapel > 0 && mapelBelumKirimCount === 0;
+  const isCatatanReady = dataWali.length > 0 && catatanEmptyCount === 0;
+  const step2Blockers =
+    (presensiReviewed ? 0 : dataWali.length > 0 ? 1 : 0) +
+    (catatanEmptyCount > 0 ? 1 : 0) +
+    (keputusanEmptyCount > 0 ? 1 : 0);
+  const isStep2Ready = dataWali.length > 0 && step2Blockers === 0;
+
+  // Siswa tanpa nilai sama sekali di Leger
+  const studentsMissingGradesCount = useMemo(() => {
+    if (leggerStudents.length === 0) return dataWali.length;
+    return leggerStudents.filter(
+      (s) => !Number.isFinite(Number(s.averageScore)) || Number(s.averageScore) <= 0
+    ).length;
+  }, [leggerStudents, dataWali.length]);
+
+  const totalBlockers =
+    mapelBelumKirimCount +
+    (catatanEmptyCount > 0 ? 1 : 0) +
+    (keputusanEmptyCount > 0 ? 1 : 0);
+
+  // Definisi 4 Langkah Wizard Stepper
+  const wizardSteps: StepItem[] = [
+    {
+      id: 1,
+      label: STEP_LABELS[1],
+      status: activeStep === 1 ? "current" : isMapelReady ? "done" : "pending",
+    },
+    {
+      id: 2,
+      label: STEP_LABELS[2],
+      status: activeStep === 2 ? "current" : isStep2Ready ? "done" : "pending",
+    },
+    {
+      id: 3,
+      label: STEP_LABELS[3],
+      status: activeStep === 3 ? "current" : previewReviewed ? "done" : "pending",
+    },
+    {
+      id: 4,
+      label: STEP_LABELS[4],
+      status: activeStep === 4 ? "current" : "pending",
+    },
+  ];
+
+  // Siswa aktif untuk Step 3 (Pratinjau Rapor)
+  const previewStudentList = useMemo(() => {
+    if (leggerStudents.length > 0) return leggerStudents;
+    return dataWali.map((w) => ({
+      nis: w.nis,
+      nama: w.nama_siswa,
+      scores: {} as Record<string, number>,
+      mapelDetails: {},
+      totalScore: 0,
+      averageScore: 0,
+      ranking: 0,
+      ekskul: [] as { nama: string; nilai: string; materi: string }[],
+      sakit: w.sakit,
+      izin: w.izin,
+      alpha: w.tanpa_keterangan,
+      catatan: w.catatan_wali,
+      keputusan: w.keputusan,
+    }));
+  }, [leggerStudents, dataWali]);
+
+  const clampedPreviewIdx = Math.max(
+    0,
+    Math.min(Math.max(0, previewStudentList.length - 1), previewStudentIndex)
+  );
+  const selectedPreviewStudent = previewStudentList[clampedPreviewIdx] || null;
+  const selectedPreviewWaliRow = useMemo(
+    () =>
+      selectedPreviewStudent
+        ? dataWali.find((w) => w.nis === selectedPreviewStudent.nis) || null
+        : null,
+    [dataWali, selectedPreviewStudent]
+  );
+
+  // Daftar kekurangan spesifik untuk siswa yang sedang dipratinjau di Step 3
+  const selectedStudentWarnings = useMemo(() => {
+    if (!selectedPreviewStudent) return [];
+    const warnings: string[] = [];
+    const expectedMapels = leggerData?.mapel || [];
+    const missingMapels = expectedMapels.filter((m) => {
+      const score = selectedPreviewStudent.scores?.[m.kode_mapel];
+      return !Number.isFinite(Number(score)) || Number(score) <= 0;
+    });
+    if (missingMapels.length > 0) {
+      const sample = missingMapels
+        .slice(0, 3)
+        .map((m) => m.nama_mapel)
+        .join(", ");
+      warnings.push(
+        `${missingMapels.length} mata pelajaran belum memiliki nilai (${sample}${
+          missingMapels.length > 3 ? `, +${missingMapels.length - 3} lainnya` : ""
+        }).`
+      );
+    }
+    const catatanVal =
+      selectedPreviewWaliRow?.catatan_wali ??
+      selectedPreviewStudent.catatan ??
+      "";
+    if (!catatanVal.trim()) {
+      warnings.push("Catatan Wali Kelas belum diisi untuk siswa ini.");
+    }
+    const kepVal =
+      selectedPreviewWaliRow?.keputusan ??
+      selectedPreviewStudent.keputusan ??
+      "-";
+    if (isSemesterGenap && (!kepVal || kepVal === "-")) {
+      warnings.push(
+        `Keputusan ${isTingkatAkhir ? "kelulusan" : "kenaikan kelas"} Semester Genap belum ditetapkan.`
+      );
+    }
+    return warnings;
+  }, [
+    selectedPreviewStudent,
+    selectedPreviewWaliRow,
+    leggerData,
+    isSemesterGenap,
+    isTingkatAkhir,
+  ]);
+
+  const openSingleStudentModal = (nis?: string) => {
+    if (!activeKelas) return;
+    setPreviewReviewed(true);
+    setSingleModalNis(nis || selectedPreviewStudent?.nis || dataWali[0]?.nis);
+    setSingleModalOpen(true);
+  };
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* Top Banner Wali Kelas — Modern Clean Style + Class Selector */}
-      <div className="ui-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center space-x-3.5">
-          <div className="w-12 h-12 rounded-xl bg-slate-50 p-1.5 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
-            <img
-              src={config.logo_url || (config.id === "mts" ? "/logo-mts.png" : "/logo-ma.png")}
-              alt={config.id === "mts" ? "Logo MTs" : "Logo MA"}
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">
-                Wali Kelas &bull; {config.jenjang}
-              </span>
-              <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
-                <span className="text-[11px] font-bold text-slate-600">Pilih Kelas:</span>
-                <select
-                  value={activeKelas}
-                  onChange={(e) => setActiveKelas(e.target.value)}
-                  className="text-xs font-bold text-teal-900 bg-white border border-slate-200 rounded px-1.5 py-0.5 outline-none cursor-pointer shadow-2xs focus:border-emerald-600"
-                  title="Pilih Kelas yang Ingin Dikelola"
-                >
-                  {selectableClasses.map((k) => (
+    <div className="space-y-4 sm:space-y-5 min-w-0">
+      {/* 1. Breadcrumb & Contextual Class Header (Ringkas, tanpa duplikasi nama pengguna / banner madrasah) */}
+      <div className="space-y-2.5">
+        <Breadcrumb
+          items={[
+            { label: "Ruang Wali Kelas" },
+            { label: activeKelas ? `Kelas ${activeKelas}` : "Pilih Kelas" },
+            { label: STEP_LABELS[activeStep] },
+          ]}
+        />
+
+        <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-4 py-3 shadow-[var(--mcm-shadow-xs)] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="wali-class-selector"
+                className="text-[13px] font-semibold text-[var(--mcm-text-secondary)] whitespace-nowrap"
+              >
+                Kelas Binaan:
+              </label>
+              <select
+                id="wali-class-selector"
+                value={activeKelas}
+                onChange={(e) => setActiveKelas(e.target.value)}
+                className="min-h-[44px] sm:min-h-[38px] px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-cream)] text-[14px] font-semibold text-[var(--mcm-primary)] focus:outline-none focus:border-[var(--mcm-primary)] cursor-pointer"
+              >
+                {selectableClasses.length === 0 ? (
+                  <option value="">Belum ada kelas</option>
+                ) : (
+                  selectableClasses.map((k) => (
                     <option key={k} value={k}>
                       Kelas {k}
-                      {preferredKelas && isSameKelas(k, preferredKelas) && currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && currentUser.kelas_diampu !== "Semua"
+                      {preferredKelas &&
+                      isSameKelas(k, preferredKelas) &&
+                      currentUser.kelas_diampu &&
+                      currentUser.kelas_diampu !== "-" &&
+                      currentUser.kelas_diampu !== "Semua"
                         ? " (Binaan)"
                         : ""}
                     </option>
-                  ))}
-                </select>
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
-                <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                <span>
-                  {activePeriodLabel || `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`}
-                </span>
-              </span>
-              {connectedTeachersReport && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("monitoring")}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition cursor-pointer ${
-                    connectedTeachersReport.mapel_belum_terhubung === 0 &&
-                    connectedTeachersReport.total_mapel > 0
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                      : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
-                  }`}
-                  title="Klik untuk melihat daftar guru yang terhubung & mengajar di kelas ini"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>
-                    {connectedTeachersReport.unique_teachers.length} Guru Terhubung &bull;{" "}
-                    {connectedTeachersReport.mapel_terhubung}/{connectedTeachersReport.total_mapel}{" "}
-                    Mapel Terampu
-                  </span>
-                </button>
-              )}
+                  ))
+                )}
+              </select>
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
-              {currentUser.nama_user}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              {config.nama_madrasah} &bull; Membina {dataWali.length} Peserta Didik (Kelas{" "}
-              {activeKelas || "-"})
-            </p>
-          </div>
-        </div>
 
-        {/* Action Buttons: Legger, Cetak Rapor, Switch to Guru */}
-        <div className="flex flex-wrap items-center gap-2">
-          {onSwitchToGuru && (
-            <button
-              type="button"
-              onClick={onSwitchToGuru}
-              className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 shadow-2xs transition"
-              title="Kembali ke Ruang Guru Mapel"
+            <Badge
+              tone="info"
+              icon={<Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
             >
-              <GraduationCap className="w-4 h-4 text-emerald-700" />
-              <span>Buka Ruang Guru</span>
-            </button>
-          )}
+              {periodDisplay}
+            </Badge>
 
-          <button
-            type="button"
-            onClick={() => activeKelas && onOpenLegger(activeKelas)}
-            disabled={!activeKelas}
-            className="btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5"
-          >
-            <BarChart3 className="w-4 h-4 text-emerald-600" />
-            <span>Legger &amp; Ranking</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => activeKelas && onOpenCetakRapor(activeKelas)}
-            disabled={!activeKelas}
-            className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Cetak Rapor Digital</span>
-          </button>
-        </div>
-      </div>
-
-      {/* CHECKLIST PERSIAPAN RAPOR BERURUTAN */}
-      <div className="ui-card p-4 space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <ClipboardCheck className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              Checklist Kesiapan Rapor Kelas {activeKelas || "-"}
-            </h3>
-          </div>
-          <span
-            className={`text-xs font-semibold tabular-nums ${
-              isRaporSiapLengkap ? "text-emerald-700" : "text-slate-500"
-            }`}
-          >
-            {isRaporSiapLengkap
-              ? "✓ Rapor Siap Dicetak Lengkap"
-              : `${mapelTerkirim}/${totalMapel} Mapel Terkirim`}
-          </span>
-        </div>
-
-        {/* Info singkat 1-baris alur data rapor otomatis */}
-        <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
-          <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-          <span>
-            Data Legger &amp; Rapor otomatis ditarik dari nilai guru mapel ditambah presensi, catatan, P5RA, dan ekskul wali kelas. Peringkat kelas hanya ditampilkan untuk Peringkat 1–10 (di luar 10 besar tampil &ldquo;-&rdquo;).
-          </span>
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Item 1: Rekap Nilai Mapel */}
-          <div
-            onClick={() => setActiveTab("monitoring")}
-            className={`p-3 rounded-lg border transition cursor-pointer flex flex-col justify-between ${
-              activeTab === "monitoring"
-                ? "border-emerald-300 bg-emerald-50/50 shadow-xs"
-                : "border-slate-200 hover:border-slate-300 bg-slate-50/50"
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium text-slate-500">Langkah 1</span>
-                {isMapelReady ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Clock className="w-4 h-4 text-amber-500" />
-                )}
-              </div>
-              <h4 className="text-xs font-semibold text-slate-900">Rekap Nilai Mapel</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {mapelTerkirim} dari {totalMapel} mapel terkirim ({persenTerkirim}%)
-              </p>
-            </div>
-            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
-              <span>Buka Status</span>
-              <ChevronRight className="w-3 h-3" />
-            </span>
+            <Badge kind="count" tone="neutral">
+              {dataWali.length} Siswa
+            </Badge>
           </div>
 
-          {/* Item 2: Presensi Siswa */}
-          <div
-            onClick={() => setActiveTab("presensi")}
-            className={`p-3 rounded-lg border transition cursor-pointer flex flex-col justify-between ${
-              activeTab === "presensi"
-                ? "border-emerald-300 bg-emerald-50/50 shadow-xs"
-                : "border-slate-200 hover:border-slate-300 bg-slate-50/50"
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium text-slate-500">Langkah 2</span>
-                {presensiReviewed && dataWali.length > 0 ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Clock className="w-4 h-4 text-amber-500" />
-                )}
-              </div>
-              <h4 className="text-xs font-semibold text-slate-900">Presensi Siswa</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {presensiReviewed
-                  ? `Tersimpan (S:${totalSakit} • I:${totalIzin} • A:${totalAlpha})`
-                  : `${dataWali.length} siswa menunggu verifikasi S/I/A`}
-              </p>
-            </div>
-            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
-              <span>Isi Presensi</span>
-              <ChevronRight className="w-3 h-3" />
-            </span>
-          </div>
-
-          {/* Item 3: Catatan Karakter */}
-          <div
-            onClick={() => setActiveTab("catatan")}
-            className={`p-3 rounded-lg border transition cursor-pointer flex flex-col justify-between ${
-              activeTab === "catatan"
-                ? "border-emerald-300 bg-emerald-50/50 shadow-xs"
-                : "border-slate-200 hover:border-slate-300 bg-slate-50/50"
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium text-slate-500">Langkah 3</span>
-                {isCatatanReady ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Clock className="w-4 h-4 text-amber-500" />
-                )}
-              </div>
-              <h4 className="text-xs font-semibold text-slate-900">Catatan Wali Kelas</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {catatanFilledCount} dari {dataWali.length} catatan terisi
-              </p>
-            </div>
-            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
-              <span>Tulis Catatan</span>
-              <ChevronRight className="w-3 h-3" />
-            </span>
-          </div>
-
-          {/* Item 4: Cetak Rapor */}
-          <div
-            onClick={() => activeKelas && onOpenCetakRapor(activeKelas)}
-            className="p-3 rounded-lg border border-slate-200 hover:border-emerald-300 bg-emerald-50/30 transition cursor-pointer flex flex-col justify-between"
-          >
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-semibold text-emerald-700">Langkah 4</span>
-                <Printer className="w-4 h-4 text-emerald-700" />
-              </div>
-              <h4 className="text-xs font-semibold text-emerald-950">Cetak Rapor &amp; Legger</h4>
-              <p className="text-[11px] text-emerald-800 mt-0.5">
-                Format resmi A4 KMA 1503/2025 (Individu &amp; Batch)
-              </p>
-            </div>
-            <span className="text-[11px] text-emerald-700 font-semibold mt-2 inline-flex items-center gap-0.5">
-              <span>Buka Menu Cetak</span>
-              <ChevronRight className="w-3 h-3" />
-            </span>
-          </div>
-        </div>
-
-        {/* Warning jika masih ada mata pelajaran belum kirim */}
-        {mapelBelumKirim.length > 0 && (
-          <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold">Perhatian:</span> Masih ada {mapelBelumKirim.length} mata
-              pelajaran yang belum dikirim oleh guru pengampu pada periode{" "}
-              <strong>
-                {semester === "1" ? "Gasal" : "Genap"} {tahun}
-              </strong>
-              :{" "}
-              <strong>
-                {mapelBelumKirim
-                  .slice(0, 3)
-                  .map((m) => m.nama)
-                  .join(", ")}
-                {mapelBelumKirim.length > 3 ? `, dan ${mapelBelumKirim.length - 3} lainnya` : ""}
-              </strong>
-              .
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Nav Tabs Wali Kelas */}
-      <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200 overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setActiveTab("monitoring")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "monitoring"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <Clock className="w-3.5 h-3.5 text-slate-500" />
-          <span>1. Status Nilai Mapel</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("presensi")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "presensi"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <ClipboardCheck className="w-3.5 h-3.5 text-slate-500" />
-          <span>2. Presensi Siswa (S/I/A)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("catatan")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "catatan"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5 text-slate-500" />
-          <span>3. Catatan Karakter &amp; Keputusan</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("p5ra")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "p5ra"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <Heart className="w-3.5 h-3.5 text-red-600" />
-          <span>4. Kokurikuler P5RA (KBC)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("ekskul")}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === "ekskul"
-              ? "bg-white text-emerald-800 shadow-sm border border-slate-200"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <Award className="w-3.5 h-3.5 text-amber-600" />
-          <span>5. Ekstrakurikuler</span>
-        </button>
-      </div>
-
-      {/* Toast Notification */}
-      {notification && (
-        <div
-          className={`p-3.5 rounded-xl border text-xs font-semibold shadow-sm flex items-center justify-between ${
-            notification.type === "success"
-              ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-              : "bg-red-50 text-red-900 border-red-200"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notification.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleRefreshMonitoring}
+              leftIcon={<RefreshCw className="w-4 h-4" />}
+            >
+              Segarkan Data
+            </Button>
+            {onSwitchToGuru && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onSwitchToGuru}
+                leftIcon={<GraduationCap className="w-4 h-4" />}
+              >
+                Buka Ruang Guru
+              </Button>
             )}
-            <span>{notification.message}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setNotification(null)}
-            className="text-slate-400 hover:text-slate-700 font-bold ml-2"
-          >
-            ✕
-          </button>
         </div>
+      </div>
+
+      {/* Global Toast */}
+      {toast && (
+        <Toast
+          tone={toast.tone}
+          title={toast.title}
+          description={toast.description}
+          onClose={() => setToast(null)}
+        />
       )}
 
-      {/* TAB 1: STATUS MASUKNYA NILAI MAPEL & GURU TERHUBUNG */}
-      {activeTab === "monitoring" && (
-        <div className="space-y-4">
-          {/* PANEL KHUSUS: GURU TERHUBUNG & MENGAJAR DI KELAS */}
-          <div className="ui-card p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
-                  <Link2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Guru Terhubung &amp; Mengajar di Kelas {activeKelas || "-"}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Daftar guru pengampu di kelas ini untuk koordinasi cepat.
-                  </p>
-                </div>
-              </div>
+      {/* 2. 4-Step Wizard (Stepper + Ringkasan Status & Penghambat tiap Langkah) */}
+      <div className="space-y-2.5">
+        <Stepper
+          steps={wizardSteps}
+          onStepClick={(id) => setActiveStep(Number(id) as WizardStepId)}
+          ariaLabel="Tahapan penyelesaian rapor wali kelas"
+        />
 
-              <div className="flex flex-wrap items-center gap-2">
-                {connectedTeachersReport && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>
-                      {connectedTeachersReport.unique_teachers.length} Guru &bull;{" "}
-                      {connectedTeachersReport.mapel_terhubung}/{connectedTeachersReport.total_mapel}{" "}
-                      Mapel Terampu
-                    </span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRefreshMonitoring}
-                  className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-                  title="Muat ulang status keterhubungan guru dan progres nilai"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Segarkan</span>
-                </button>
-              </div>
-            </div>
-
-            {connectedTeachersReport && connectedTeachersReport.unique_teachers.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {connectedTeachersReport.unique_teachers.map((guru) => {
-                  const waDigits = (guru.no_wa || "").replace(/\D/g, "");
-                  const waLink =
-                    waDigits.length >= 9
-                      ? `https://wa.me/${waDigits.startsWith("0") ? "62" + waDigits.slice(1) : waDigits}`
-                      : null;
-
-                  return (
-                    <div
-                      key={guru.guru_id}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:border-emerald-300 hover:bg-emerald-50/20 transition flex flex-col justify-between gap-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                            <h4 className="text-xs font-bold text-slate-900 truncate">
-                              {guru.guru_nama}
-                            </h4>
-                          </div>
-                          <div className="flex flex-wrap gap-1 mt-1.5">
-                            {guru.mapel_list.map((nm) => (
-                              <span
-                                key={nm}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white text-emerald-900 border border-emerald-200"
-                              >
-                                {nm}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      {guru.no_wa && (
-                        <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-500 inline-flex items-center gap-1 font-mono">
-                            <Phone className="w-3 h-3 text-emerald-600" />
-                            <span>{guru.no_wa}</span>
-                          </span>
-                          {waLink && (
-                            <a
-                              href={waLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-emerald-700 hover:text-emerald-900 font-bold underline"
-                            >
-                              Hubungi WA
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold">Belum ada guru mapel yang terhubung</span> di Kelas{" "}
-                  <strong>{activeKelas}</strong>. Guru dapat memilih kelas &amp; mapel ajarnya
-                  secara mandiri di Ruang Guru atau melalui Plotting Admin.
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* TABEL MONITORING MAPEL, GURU PENGAMPU & PROGRES NILAI */}
-          <div className="ui-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Status Pengiriman &amp; Progres Nilai Mata Pelajaran (KMA 1503/2025)
-                </h3>
-                <p className="text-xs text-slate-500 font-normal">
-                  Pantau guru pengampu, progres siswa ternilai, dan status pengiriman untuk Kelas {activeKelas} ({semester === "1" ? "Gasal" : "Genap"} {tahun}).
-                </p>
-              </div>
-              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold tabular-nums bg-emerald-100 text-emerald-800 border border-emerald-200">
-                {mapelTerkirim} dari {totalMapel} Mapel Terkirim
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {/* Status Step 1 */}
+          <button
+            type="button"
+            onClick={() => setActiveStep(1)}
+            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
+              activeStep === 1
+                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
+                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
+                1. Pantau Kelengkapan
               </span>
+              <Badge tone={isMapelReady ? "success" : "warning"}>
+                {isMapelReady ? "Lengkap" : `${mapelBelumKirimCount} Belum`}
+              </Badge>
             </div>
+            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
+              {mapelTerkirim}/{totalMapel} mapel terkirim ({persenTerkirim}%)
+            </p>
+          </button>
 
-            {/* Filter Cepat Status Keterhubungan Guru */}
+          {/* Status Step 2 */}
+          <button
+            type="button"
+            onClick={() => setActiveStep(2)}
+            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
+              activeStep === 2
+                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
+                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
+                2. Data Pendukung
+              </span>
+              <Badge tone={isStep2Ready ? "success" : "warning"}>
+                {isStep2Ready ? "Lengkap" : `${step2Blockers} Perlu Cek`}
+              </Badge>
+            </div>
+            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
+              Catatan {catatanFilledCount}/{dataWali.length} &bull;{" "}
+              {presensiReviewed ? "Absensi dicek" : "Absensi belum dicek"}
+            </p>
+          </button>
+
+          {/* Status Step 3 */}
+          <button
+            type="button"
+            onClick={() => setActiveStep(3)}
+            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
+              activeStep === 3
+                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
+                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
+                3. Pratinjau Rapor
+              </span>
+              <Badge
+                tone={
+                  previewReviewed
+                    ? "success"
+                    : studentsMissingGradesCount > 0
+                    ? "warning"
+                    : "info"
+                }
+              >
+                {previewReviewed
+                  ? "Ditinjau"
+                  : studentsMissingGradesCount > 0
+                  ? `${studentsMissingGradesCount} Kosong`
+                  : "Siap Tinjau"}
+              </Badge>
+            </div>
+            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
+              Periksa rapor {previewStudentList.length} siswa sebelum cetak
+            </p>
+          </button>
+
+          {/* Status Step 4 */}
+          <button
+            type="button"
+            onClick={() => setActiveStep(4)}
+            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
+              activeStep === 4
+                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
+                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
+                4. Cetak &amp; Leger
+              </span>
+              <Badge tone={totalBlockers === 0 ? "success" : "warning"}>
+                {totalBlockers === 0 ? "Siap Cetak" : `${totalBlockers} Catatan`}
+              </Badge>
+            </div>
+            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1">
+              Cetak satuan, massal, atau buka Leger
+            </p>
+          </button>
+        </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* STEP 1: PANTAU KELENGKAPAN                                          */}
+      {/* =================================================================== */}
+      {activeStep === 1 && (
+        <div className="space-y-4">
+          {/* Featured Progress Overview + Daftar Mapel Belum Lengkap dengan 1-Klik Ingatkan */}
+          <Card variant="featured" className="space-y-4">
+            <CardHeader
+              title={`Progres Kelengkapan Nilai Kelas ${activeKelas || "-"}`}
+              description="Pantau pengiriman nilai dari seluruh guru mata pelajaran dan kirim pengingat 1-klik bagi yang belum selesai."
+              action={
+                <Badge tone={isMapelReady ? "success" : "warning"}>
+                  {isMapelReady
+                    ? "Semua Mapel Terkirim"
+                    : `${mapelBelumKirimCount} Mapel Belum Kirim`}
+                </Badge>
+              }
+            />
+
+            <ProgressBar
+              value={persenTerkirim}
+              label="Total Pengiriman Nilai Mata Pelajaran"
+              detail={`${mapelTerkirim} / ${totalMapel} mapel (${persenTerkirim}%)`}
+              tone={
+                persenTerkirim === 100
+                  ? "success"
+                  : persenTerkirim > 0
+                  ? "primary"
+                  : "neutral"
+              }
+            />
+
             {connectedTeachersReport && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMonitoringFilter("all")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    monitoringFilter === "all"
-                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  Semua Mapel ({connectedTeachersReport.total_mapel})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMonitoringFilter("connected")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    monitoringFilter === "connected"
-                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                      : "bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50"
-                  }`}
-                >
-                  ✓ Sudah Ada Guru ({connectedTeachersReport.mapel_terhubung})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMonitoringFilter("unconnected")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    monitoringFilter === "unconnected"
-                      ? "bg-amber-600 text-white border-amber-600 shadow-xs"
-                      : "bg-white text-amber-800 border-amber-200 hover:bg-amber-50"
-                  }`}
-                >
-                  ⚠ Belum Ada Guru ({connectedTeachersReport.mapel_belum_terhubung})
-                </button>
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--mcm-text-secondary)] tabular-nums">
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-[var(--mcm-primary)]" aria-hidden="true" />
+                  <strong>{connectedTeachersReport.unique_teachers.length}</strong> Guru Terhubung
+                </span>
+                <span>&bull;</span>
+                <span>
+                  <strong>
+                    {connectedTeachersReport.mapel_terhubung}/
+                    {connectedTeachersReport.total_mapel}
+                  </strong>{" "}
+                  Mapel Terampu
+                </span>
+                {connectedTeachersReport.mapel_belum_terhubung > 0 && (
+                  <>
+                    <span>&bull;</span>
+                    <span className="text-[var(--mcm-warning-text)] font-semibold">
+                      {connectedTeachersReport.mapel_belum_terhubung} mapel belum ada guru
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                  <tr>
-                    <th className="py-3 px-3 w-10 text-center">No</th>
-                    <th className="py-3 px-3 w-20">Kel.</th>
-                    <th className="py-3 px-3">Mata Pelajaran</th>
-                    <th className="py-3 px-3 min-w-[220px]">
-                      Guru Pengampu &amp; Status Keterhubungan
-                    </th>
-                    <th className="py-3 px-3 text-center w-36">Progres Siswa</th>
-                    <th className="py-3 px-3 text-center w-36">Status Nilai</th>
-                    <th className="py-3 px-3 text-center w-36">Waktu Kirim</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {filteredConnectedItems.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="py-6 px-4 text-center text-xs text-slate-500 italic"
+            {/* Daftar Cepat Mapel Belum Lengkap + 1-Klik "Ingatkan" */}
+            {incompleteConnectedItems.length > 0 ? (
+              <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)]/50 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--mcm-warning-text)]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      Daftar Mata Pelajaran Belum Terkirim ({incompleteConnectedItems.length})
+                    </span>
+                  </div>
+                  <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                    Klik &ldquo;Ingatkan&rdquo; untuk mengirim pesan WA atau menyalin pengingat
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {incompleteConnectedItems.slice(0, 6).map((item) => {
+                    const teacherNames =
+                      item.teachers.length > 0
+                        ? item.teachers.map((t) => t.guru_nama).join(", ")
+                        : "Belum ada guru terhubung";
+
+                    return (
+                      <div
+                        key={item.kode_mapel}
+                        className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3 py-2.5 flex items-center justify-between gap-3"
                       >
-                        Tidak ada mata pelajaran pada kategori filter ini.
-                      </td>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-[var(--mcm-text)] truncate">
+                            {item.nama_mapel}
+                          </p>
+                          <p className="text-[12px] text-[var(--mcm-text-muted)] truncate tabular-nums">
+                            {teacherNames} &bull; {safeNonNegNum(item.siswa_ternilai)}/
+                            {safeNonNegNum(item.total_siswa)} siswa
+                          </p>
+                        </div>
+                        <Button
+                          variant="cream"
+                          size="sm"
+                          onClick={() => handleRemindTeacher(item)}
+                          leftIcon={<BellRing className="w-3.5 h-3.5" />}
+                          className="shrink-0"
+                        >
+                          Ingatkan
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {incompleteConnectedItems.length > 6 && (
+                  <p className="text-[12px] text-[var(--mcm-text-muted)]">
+                    Menampilkan 6 dari {incompleteConnectedItems.length} mapel belum lengkap. Lihat tabel di bawah untuk daftar lengkap.
+                  </p>
+                )}
+              </div>
+            ) : totalMapel > 0 ? (
+              <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-success-border)] bg-[var(--mcm-success-bg)] px-3.5 py-2.5 flex items-center gap-2 text-[13px] font-semibold text-[var(--mcm-success-text)]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Seluruh {totalMapel} mata pelajaran telah dikirim oleh guru pengampu. Anda dapat melanjutkan ke Data Pendukung.
+                </span>
+              </div>
+            ) : null}
+          </Card>
+
+          {/* Tabel Lengkap Status Mapel */}
+          <Card className="space-y-4">
+            <CardHeader
+              title="Rincian Kelengkapan per Mata Pelajaran"
+              description={`Status keterhubungan guru, progres penilaian siswa, dan waktu kirim Kelas ${activeKelas || "-"}.`}
+            />
+
+            {connectedTeachersReport && (
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    {
+                      id: "all",
+                      label: `Semua (${connectedTeachersReport.total_mapel})`,
+                    },
+                    {
+                      id: "incomplete",
+                      label: `Belum Kirim (${incompleteConnectedItems.length})`,
+                    },
+                    {
+                      id: "connected",
+                      label: `Ada Guru (${connectedTeachersReport.mapel_terhubung})`,
+                    },
+                    {
+                      id: "unconnected",
+                      label: `Belum Ada Guru (${connectedTeachersReport.mapel_belum_terhubung})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <Button
+                    key={f.id}
+                    variant={monitoringFilter === f.id ? "cream" : "secondary"}
+                    size="sm"
+                    onClick={() => setMonitoringFilter(f.id)}
+                  >
+                    {f.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+
+            {filteredConnectedItems.length === 0 ? (
+              <EmptyState
+                icon={<BookOpen className="w-5 h-5" />}
+                title="Tidak ada mata pelajaran pada filter ini"
+                description="Ubah filter di atas atau pastikan mata pelajaran telah diatur untuk jenjang ini."
+              />
+            ) : (
+              <div
+                role="region"
+                aria-label={`Tabel kelengkapan nilai mapel Kelas ${activeKelas}`}
+                tabIndex={0}
+                className="w-full overflow-x-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
+              >
+                <table className="w-full text-[13px] text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
+                      <th className="py-3 px-3 w-12 text-center font-semibold">No</th>
+                      <th className="py-3 px-3 min-w-[180px] font-semibold">
+                        Mata Pelajaran
+                      </th>
+                      <th className="py-3 px-3 min-w-[190px] font-semibold">
+                        Guru Pengampu
+                      </th>
+                      <th className="py-3 px-3 min-w-[150px] font-semibold">
+                        Progres Siswa
+                      </th>
+                      <th className="py-3 px-3 text-center w-36 font-semibold">
+                        Status
+                      </th>
+                      <th className="py-3 px-3 text-center w-32 font-semibold">
+                        Aksi
+                      </th>
                     </tr>
-                  ) : (
-                    filteredConnectedItems.map((row, idx) => (
+                  </thead>
+                  <tbody className="divide-y divide-[var(--mcm-border)] tabular-nums">
+                    {filteredConnectedItems.map((row, idx) => (
                       <tr
                         key={row.kode_mapel}
-                        className="hover:bg-slate-50/80 transition-colors"
+                        className="hover:bg-[var(--mcm-cream)]/50 transition-colors"
                       >
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-500">
+                        <td className="py-2.5 px-3 text-center text-[var(--mcm-text-muted)]">
                           {idx + 1}
                         </td>
                         <td className="py-2.5 px-3">
-                          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                            Kel. {row.kelompok}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">
-                          {row.nama_mapel}{" "}
-                          <span className="text-slate-400 font-mono">({row.kode_mapel})</span>
+                          <div className="font-semibold text-[var(--mcm-text)]">
+                            {row.nama_mapel}
+                          </div>
+                          <div className="text-[12px] text-[var(--mcm-text-muted)]">
+                            Kel. {row.kelompok} &bull; {row.kode_mapel}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3">
                           {row.is_connected ? (
-                            <div className="space-y-1">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                <Check className="w-2.5 h-2.5" />
-                                <span>Terhubung</span>
-                              </span>
-                              <div className="space-y-0.5">
-                                {row.teachers.map((t) => (
-                                  <div
-                                    key={t.guru_id}
-                                    className="flex flex-wrap items-center gap-1.5 text-xs text-slate-800"
-                                  >
-                                    <span className="font-semibold">{t.guru_nama}</span>
-                                    {t.no_wa && (
-                                      <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 font-mono bg-slate-100 px-1.5 py-0.2 rounded">
-                                        <Phone className="w-2.5 h-2.5 text-emerald-600" />
-                                        {t.no_wa}
-                                      </span>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
+                            <div className="space-y-0.5">
+                              {row.teachers.map((t) => (
+                                <div
+                                  key={t.guru_id}
+                                  className="font-medium text-[var(--mcm-text)]"
+                                >
+                                  {t.guru_nama}
+                                </div>
+                              ))}
                             </div>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                              <AlertTriangle className="w-3 h-3 text-amber-600" />
-                              <span>Belum Ada Guru Terhubung</span>
-                            </span>
+                            <Badge tone="warning">Belum Ada Guru</Badge>
                           )}
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="flex flex-col items-center gap-1">
-                            <span className="text-[11px] font-mono font-bold text-slate-700">
-                              {safeNonNegNum(row.siswa_ternilai)}/{safeNonNegNum(row.total_siswa)} ({safeNonNegNum(row.percent)}%)
-                            </span>
-                            <div className="w-24 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  safeNonNegNum(row.percent) === 100
-                                    ? "bg-emerald-500"
-                                    : safeNonNegNum(row.percent) > 0
-                                      ? "bg-amber-500"
-                                      : "bg-slate-300"
-                                }`}
-                                style={{ width: `${Math.min(100, safeNonNegNum(row.percent))}%` }}
-                              />
-                            </div>
-                          </div>
+                          <ProgressBar
+                            size="sm"
+                            value={safeNonNegNum(row.percent)}
+                            detail={`${safeNonNegNum(row.siswa_ternilai)}/${safeNonNegNum(row.total_siswa)} (${safeNonNegNum(row.percent)}%)`}
+                            tone={
+                              safeNonNegNum(row.percent) === 100
+                                ? "success"
+                                : safeNonNegNum(row.percent) > 0
+                                ? "warning"
+                                : "neutral"
+                            }
+                          />
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           {row.is_sent ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              <Check className="w-3 h-3 text-emerald-700" />
-                              <span>Terkirim</span>
-                            </span>
+                            <Badge tone="success">Terkirim</Badge>
                           ) : row.status === "lengkap" ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-800 border border-teal-200">
-                              <CheckCircle2 className="w-3 h-3 text-teal-700" />
-                              <span>Lengkap (Draf)</span>
-                            </span>
+                            <Badge tone="info">Draf Lengkap</Badge>
                           ) : row.status === "sebagian" ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                              <Clock className="w-3 h-3 text-blue-700" />
-                              <span>Sebagian</span>
-                            </span>
+                            <Badge tone="warning">Sebagian</Badge>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              <Clock className="w-3 h-3 text-amber-700" />
-                              <span>Menunggu Guru</span>
-                            </span>
+                            <Badge tone="neutral">Belum Mulai</Badge>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-center text-xs text-slate-500 font-mono">
-                          {row.tanggal_kirim || "-"}
+                        <td className="py-2.5 px-3 text-center">
+                          {row.is_sent ? (
+                            <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                              {row.tanggal_kirim || "Selesai"}
+                            </span>
+                          ) : (
+                            <Button
+                              variant="cream"
+                              size="sm"
+                              onClick={() => handleRemindTeacher(row)}
+                              leftIcon={<BellRing className="w-3.5 h-3.5" />}
+                            >
+                              Ingatkan
+                            </Button>
+                          )}
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* PANEL RINGKASAN PERINGKAT KELAS (HANYA PERINGKAT 1–10) */}
-          <div className="ui-card p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
-                  <Trophy className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Pratinjau Peringkat Kelas {activeKelas || "-"} (Peringkat 1–10)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Hanya Peringkat 1–10 yang ditampilkan di Legger &amp; Rapor; siswa di luar 10 besar tampil &ldquo;-&rdquo;.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => activeKelas && onOpenLegger(activeKelas)}
-                disabled={!activeKelas}
-                className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
-              >
-                <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Lihat Legger Lengkap</span>
-              </button>
-            </div>
-
-            {classRankingPreview.length === 0 ? (
-              <p className="text-xs text-slate-500 italic">
-                Belum ada nilai siswa yang masuk untuk menghitung peringkat kelas.
-              </p>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 uppercase">
-                    <tr>
-                      <th className="py-2.5 px-3 w-20 text-center">Peringkat</th>
-                      <th className="py-2.5 px-3 w-24 text-center">NIS</th>
-                      <th className="py-2.5 px-3">Nama Siswa</th>
-                      <th className="py-2.5 px-3 w-28 text-center">Jumlah Nilai</th>
-                      <th className="py-2.5 px-3 w-28 text-center">Rata-Rata</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-medium tabular-nums">
-                    {classRankingPreview.slice(0, 12).map((s) => {
-                      const rankLabel = formatTopTenRank(s.ranking);
-                      const isTop10 = rankLabel !== "-";
-                      const totalScore = safeNonNegNum(s.totalScore);
-                      const avgScore = safeNonNegNum(s.averageScore);
-                      return (
-                        <tr key={s.nis} className="hover:bg-slate-50/80">
-                          <td className="py-2 px-3 text-center">
-                            {isTop10 ? (
-                              <span className="inline-flex items-center justify-center min-w-[26px] px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-                                {rankLabel}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 font-semibold">-</span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-center font-mono text-slate-500">{s.nis}</td>
-                          <td className="py-2 px-3 font-semibold text-slate-900">{s.nama}</td>
-                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-700">
-                            {totalScore > 0 ? totalScore : "-"}
-                          </td>
-                          <td className="py-2 px-3 text-center font-mono font-bold text-emerald-800">
-                            {avgScore > 0 ? avgScore.toFixed(1) : "-"}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
+          </Card>
+
+          {/* Footer Navigasi Step 1 */}
+          <div className="flex justify-end">
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setActiveStep(2)}
+              rightIcon={<ChevronRight className="w-4 h-4" />}
+            >
+              Lanjut ke Data Pendukung
+            </Button>
           </div>
         </div>
       )}
 
-      {/* TAB 2: PRESENSI SISWA (S/I/A) */}
-      {activeTab === "presensi" && (
-        <div className="ui-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Rekap Kehadiran Siswa Semester Ini
-              </h3>
-              <p className="text-xs text-slate-500 font-normal">
-                Input akumulasi hari Sakit (S), Izin (I), dan Alpha (A) untuk Kelas {activeKelas}.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadExcelWali}
-                className="btn-secondary px-3 py-2 text-xs flex items-center gap-1.5"
-                title="Unduh template Excel Presensi, Catatan & Keputusan Wali"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Unduh Excel</span>
-              </button>
-              <label className="btn-secondary px-3 py-2 text-xs flex items-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-slate-600" />
-                <span>Unggah Excel</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleUploadExcelWali}
-                  className="hidden"
+      {/* =================================================================== */}
+      {/* STEP 2: DATA PENDUKUNG (5 SUB-TAB)                                  */}
+      {/* =================================================================== */}
+      {activeStep === 2 && (
+        <div className="space-y-4">
+          <Tabs
+            ariaLabel="Sub-bagian data pendukung rapor"
+            activeId={supportTab}
+            onChange={(id) => setSupportTab(id as SupportSubTab)}
+            items={[
+              {
+                id: "absensi",
+                label: "Absensi",
+                icon: <ClipboardCheck className="w-4 h-4" />,
+                badge: presensiReviewed ? "✓" : dataWali.length,
+                badgeTone: presensiReviewed ? "success" : "warning",
+              },
+              {
+                id: "sikap",
+                label: "Sikap",
+                icon: <Heart className="w-4 h-4" />,
+                badge: dataP5RA.length,
+                badgeTone: "neutral",
+              },
+              {
+                id: "ekskul",
+                label: "Ekskul",
+                icon: <Award className="w-4 h-4" />,
+                badge: allEkskul.length,
+                badgeTone: "neutral",
+              },
+              {
+                id: "catatan",
+                label: "Catatan Wali",
+                icon: <FileText className="w-4 h-4" />,
+                badge: `${catatanFilledCount}/${dataWali.length}`,
+                badgeTone: isCatatanReady ? "success" : "warning",
+              },
+              {
+                id: "prestasi",
+                label: "Prestasi",
+                icon: <Trophy className="w-4 h-4" />,
+                badge: Math.min(10, classRankingPreview.length),
+                badgeTone: "info",
+              },
+            ]}
+          />
+
+          {/* SUB-TAB 1: ABSENSI */}
+          {supportTab === "absensi" && (
+            <Card className="space-y-4">
+              <CardHeader
+                title={`Rekap Absensi Siswa Kelas ${activeKelas || "-"}`}
+                description="Masukkan akumulasi hari Sakit (S), Izin (I), dan Alpha (A). Perubahan tersimpan otomatis setelah berhenti mengetik."
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleDownloadExcelWali}
+                      leftIcon={<FileSpreadsheet className="w-4 h-4" />}
+                    >
+                      Unduh Excel
+                    </Button>
+                    <label className="inline-flex items-center justify-center min-h-[44px] sm:min-h-[36px] px-3 text-[13px] gap-1.5 font-semibold rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] border border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)] cursor-pointer transition-colors">
+                      <Upload className="w-4 h-4" aria-hidden="true" />
+                      <span>Unggah Excel</span>
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls"
+                        onChange={handleUploadExcelWali}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                }
+              />
+
+              <RaporWaliTable
+                mode="absensi"
+                initialData={dataWali}
+                kelas={activeKelas}
+                semester={semester}
+                isSaving={isSaving}
+                autoSaveStatus={waliAutoSaveStatus}
+                lastSavedAt={waliLastSavedAt}
+                onChangeData={(next) => {
+                  setDataWali(next);
+                  setWaliAutoSaveStatus("dirty");
+                }}
+                onAutoSave={(next) => persistWaliData(next, true)}
+                onSave={(next) => persistWaliData(next, false)}
+                onToast={showToast}
+              />
+            </Card>
+          )}
+
+          {/* SUB-TAB 2: SIKAP (P5RA / KBC) */}
+          {supportTab === "sikap" && (
+            <Card className="space-y-4">
+              <CardHeader
+                title="Penilaian Sikap & Kokurikuler P5RA (KBC)"
+                description={`Dimensi Panca Cinta sesuai KMA 1503/2025 untuk periode ${periodDisplay}.`}
+                action={
+                  <div className="flex items-center gap-2">
+                    {p5raAutoSaveStatus === "saving" ? (
+                      <Badge
+                        tone="info"
+                        icon={<Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      >
+                        Menyimpan...
+                      </Badge>
+                    ) : p5raAutoSaveStatus === "saved" ? (
+                      <Badge tone="success">Tersimpan otomatis</Badge>
+                    ) : p5raAutoSaveStatus === "dirty" ? (
+                      <Badge tone="warning">Belum disimpan</Badge>
+                    ) : null}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => persistP5RA(dataP5RA, false)}
+                      loading={isSaving}
+                      leftIcon={<Save className="w-4 h-4" />}
+                    >
+                      Simpan Sikap
+                    </Button>
+                  </div>
+                }
+              />
+
+              {dataP5RA.length === 0 ? (
+                <EmptyState
+                  icon={<Heart className="w-5 h-5" />}
+                  title={`Belum ada data sikap untuk Kelas ${activeKelas || "-"}`}
+                  description="Daftar siswa untuk penilaian P5RA/KBC akan muncul otomatis setelah data siswa kelas tersedia."
                 />
-              </label>
-              <button
-                type="button"
-                onClick={handleSaveWali}
-                disabled={isSaving}
-                className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
-              >
-                <Save className="w-4 h-4" />
-                <span>{isSaving ? "Menyimpan..." : "Simpan Presensi"}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                <tr>
-                  <th className="py-3 px-3 text-center w-24">NIS</th>
-                  <th className="py-3 px-3">Nama Lengkap Siswa</th>
-                  <th className="py-3 px-2 text-center w-28 bg-emerald-50 text-emerald-950">
-                    Sakit (S)
-                  </th>
-                  <th className="py-3 px-2 text-center w-28 bg-teal-50 text-teal-950">
-                    Izin (I)
-                  </th>
-                  <th className="py-3 px-2 text-center w-28 bg-rose-50 text-rose-950">
-                    Alpha (A)
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium tabular-nums">
-                {dataWali.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 px-4 text-center text-xs text-slate-500">
-                      Belum ada data peserta didik pada Kelas {activeKelas || "-"}.
-                    </td>
-                  </tr>
-                ) : (
-                  dataWali.map((row) => (
-                  <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {row.nis}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {row.nama_siswa}
-                    </td>
-                    <td className="p-1.5 text-center bg-emerald-50/20">
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={safeNonNegNum(row.sakit) > 0 ? safeNonNegNum(row.sakit) : ""}
-                        onChange={(e) => {
-                          const val = clampNonNegativeInt(e.target.value);
-                          setDataWali((prev) =>
-                            prev.map((r) => (r.nis === row.nis ? { ...r, sakit: val } : r))
-                          );
-                        }}
-                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                    <td className="p-1.5 text-center bg-teal-50/20">
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={safeNonNegNum(row.izin) > 0 ? safeNonNegNum(row.izin) : ""}
-                        onChange={(e) => {
-                          const val = clampNonNegativeInt(e.target.value);
-                          setDataWali((prev) =>
-                            prev.map((r) => (r.nis === row.nis ? { ...r, izin: val } : r))
-                          );
-                        }}
-                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
-                      />
-                    </td>
-                    <td className="p-1.5 text-center bg-rose-50/20">
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={safeNonNegNum(row.tanpa_keterangan) > 0 ? safeNonNegNum(row.tanpa_keterangan) : ""}
-                        onChange={(e) => {
-                          const val = clampNonNegativeInt(e.target.value);
-                          setDataWali((prev) =>
-                            prev.map((r) =>
-                              r.nis === row.nis ? { ...r, tanpa_keterangan: val } : r
-                            )
-                          );
-                        }}
-                        className="w-16 text-center font-semibold py-1.5 rounded-lg border border-rose-200 bg-white text-rose-900 shadow-xs focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-600"
-                      />
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: CATATAN WALI KELAS & KEPUTUSAN */}
-      {activeTab === "catatan" && (
-        <div className="ui-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Catatan Perkembangan Karakter &amp;{" "}
-                {isTingkatAkhir ? "Keputusan Kelulusan" : "Keputusan Kenaikan Kelas"}
-              </h3>
-              <p className="text-xs text-slate-500 font-normal">
-                Dicetak pada lembar Rapor Siswa Kelas {activeKelas}.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isSemesterGenap && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleBulkKeputusan(isTingkatAkhir ? "Lulus" : "Naik Kelas")
-                  }
-                  className="btn-secondary px-3 py-2 text-xs text-emerald-800 border-emerald-200 hover:bg-emerald-50"
+              ) : (
+                <div
+                  role="region"
+                  aria-label={`Tabel sikap P5RA Kelas ${activeKelas}`}
+                  tabIndex={0}
+                  className="w-full overflow-x-auto max-h-[60vh] overflow-y-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
                 >
-                  ✓ Set Semua {isTingkatAkhir ? "Lulus" : "Naik Kelas"}
-                </button>
+                  <table
+                    ref={p5raTableRef}
+                    className="w-full text-[13px] text-left border-collapse"
+                  >
+                    <thead>
+                      <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
+                        <th className="sticky top-0 left-0 z-20 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[170px] font-semibold border-r border-[var(--mcm-border)]">
+                          Nama Siswa
+                        </th>
+                        <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 w-24 text-center font-semibold">
+                          NIS
+                        </th>
+                        <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[180px] font-semibold">
+                          Tema Projek
+                        </th>
+                        <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[180px] font-semibold">
+                          Dimensi Panca Cinta
+                        </th>
+                        <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 w-40 text-center font-semibold">
+                          Predikat
+                        </th>
+                        <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[240px] font-semibold">
+                          Catatan Deskripsi
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--mcm-border)] tabular-nums">
+                      {dataP5RA.map((row, rowIdx) => (
+                        <tr
+                          key={row.nis}
+                          className="hover:bg-[var(--mcm-cream)]/50 transition-colors"
+                        >
+                          <td className="sticky left-0 z-10 bg-[var(--mcm-surface)] py-2.5 px-3 font-semibold text-[var(--mcm-text)] border-r border-[var(--mcm-border)]">
+                            {row.nama_siswa}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono text-[12px] text-[var(--mcm-text-muted)]">
+                            {row.nis}
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              data-p5-row={rowIdx}
+                              data-p5-col={0}
+                              onKeyDown={(e) => handleP5RAKeyDown(e, rowIdx, 0)}
+                              value={row.tema}
+                              onChange={(e) =>
+                                handleP5RAChange(
+                                  dataP5RA.map((p) =>
+                                    p.nis === row.nis
+                                      ? { ...p, tema: e.target.value }
+                                      : p
+                                  )
+                                )
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <select
+                              data-p5-row={rowIdx}
+                              data-p5-col={1}
+                              onKeyDown={(e) => handleP5RAKeyDown(e, rowIdx, 1)}
+                              value={row.dimensi}
+                              onChange={(e) =>
+                                handleP5RAChange(
+                                  dataP5RA.map((p) =>
+                                    p.nis === row.nis
+                                      ? {
+                                          ...p,
+                                          dimensi:
+                                            e.target.value as NilaiP5RAItem["dimensi"],
+                                        }
+                                      : p
+                                  )
+                                )
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] font-medium focus:outline-none focus:border-[var(--mcm-primary)]"
+                            >
+                              <option value="Cinta Allah & Rasul">
+                                Cinta Allah &amp; Rasul
+                              </option>
+                              <option value="Cinta Ilmu">Cinta Ilmu</option>
+                              <option value="Cinta Lingkungan">
+                                Cinta Lingkungan
+                              </option>
+                              <option value="Cinta Sesama">Cinta Sesama</option>
+                              <option value="Cinta Tanah Air">
+                                Cinta Tanah Air
+                              </option>
+                            </select>
+                          </td>
+                          <td className="p-1.5">
+                            <select
+                              data-p5-row={rowIdx}
+                              data-p5-col={2}
+                              onKeyDown={(e) => handleP5RAKeyDown(e, rowIdx, 2)}
+                              value={row.predikat}
+                              onChange={(e) =>
+                                handleP5RAChange(
+                                  dataP5RA.map((p) =>
+                                    p.nis === row.nis
+                                      ? {
+                                          ...p,
+                                          predikat:
+                                            e.target.value as NilaiP5RAItem["predikat"],
+                                        }
+                                      : p
+                                  )
+                                )
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] font-semibold focus:outline-none focus:border-[var(--mcm-primary)]"
+                            >
+                              <option value="MB">MB (Mulai Berkembang)</option>
+                              <option value="BSh">BSh (Sesuai Harapan)</option>
+                              <option value="BSB">BSB (Sangat Baik)</option>
+                              <option value="SAB">SAB (Sangat Amat Baik)</option>
+                            </select>
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              data-p5-row={rowIdx}
+                              data-p5-col={3}
+                              onKeyDown={(e) => handleP5RAKeyDown(e, rowIdx, 3)}
+                              value={row.deskripsi}
+                              onChange={(e) =>
+                                handleP5RAChange(
+                                  dataP5RA.map((p) =>
+                                    p.nis === row.nis
+                                      ? { ...p, deskripsi: e.target.value }
+                                      : p
+                                  )
+                                )
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
-              <button
-                type="button"
-                onClick={handleDownloadExcelWali}
-                className="btn-secondary px-3 py-2 text-xs flex items-center gap-1.5"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Unduh Excel</span>
-              </button>
-              <label className="btn-secondary px-3 py-2 text-xs flex items-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-slate-600" />
-                <span>Unggah Excel</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleUploadExcelWali}
-                  className="hidden"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={handleSaveWali}
-                disabled={isSaving}
-                className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
-              >
-                <Save className="w-4 h-4" />
-                <span>{isSaving ? "Menyimpan..." : "Simpan Catatan"}</span>
-              </button>
-            </div>
-          </div>
+            </Card>
+          )}
 
-          {!isSemesterGenap && (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-xs flex items-start gap-2">
-              <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>
-                Periode aktif saat ini adalah <strong>Semester Gasal (1)</strong>. Kolom Keputusan
-                Kenaikan Kelas / Kelulusan hanya aktif dan dicetak pada{" "}
-                <strong>Semester Genap (2)</strong>.
-              </span>
+          {/* SUB-TAB 3: EKSKUL */}
+          {supportTab === "ekskul" && (
+            <Card className="space-y-4">
+              <CardHeader
+                title="Penilaian Kegiatan Ekstrakurikuler"
+                description="Centang siswa peserta ekstrakurikuler lalu simpan. Menghapus centang akan mengeluarkan siswa dari daftar ekskul di rapor."
+                action={
+                  allEkskul.length > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="wali-ekskul-select"
+                        className="text-[13px] font-semibold text-[var(--mcm-text-secondary)]"
+                      >
+                        Ekskul:
+                      </label>
+                      <select
+                        id="wali-ekskul-select"
+                        value={selectedEkskul}
+                        onChange={(e) => setSelectedEkskul(e.target.value)}
+                        className="min-h-[44px] sm:min-h-[38px] px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-cream)] text-[13px] font-semibold text-[var(--mcm-primary)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                      >
+                        {allEkskul.map((ek) => (
+                          <option key={ek} value={ek}>
+                            {ek}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null
+                }
+              />
+
+              {allEkskul.length === 0 ? (
+                <EmptyState
+                  icon={<Award className="w-5 h-5" />}
+                  title="Belum ada daftar ekstrakurikuler"
+                  description="Admin Madrasah dapat menambahkan daftar ekstrakurikuler melalui menu pengaturan madrasah."
+                />
+              ) : (
+                <NilaiEkskulTable
+                  initialData={dataEkskul}
+                  onSave={handleSaveEkskul}
+                  isSaving={isSaving}
+                  kelas={activeKelas}
+                  namaEkskul={selectedEkskul}
+                />
+              )}
+            </Card>
+          )}
+
+          {/* SUB-TAB 4: CATATAN WALI */}
+          {supportTab === "catatan" && (
+            <Card className="space-y-4">
+              <CardHeader
+                title={`Catatan Wali Kelas & ${
+                  isTingkatAkhir
+                    ? "Keputusan Kelulusan"
+                    : "Keputusan Kenaikan Kelas"
+                }`}
+                description="Gunakan template kalimat 1-klik di bawah atau tempel langsung dari Excel. Perubahan tersimpan otomatis."
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isSemesterGenap && (
+                      <Button
+                        variant="cream"
+                        size="sm"
+                        onClick={() =>
+                          requestBulkKeputusan(
+                            isTingkatAkhir ? "Lulus" : "Naik Kelas"
+                          )
+                        }
+                        leftIcon={<Check className="w-4 h-4" />}
+                      >
+                        Set Semua {isTingkatAkhir ? "Lulus" : "Naik Kelas"}
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleDownloadExcelWali}
+                      leftIcon={<FileSpreadsheet className="w-4 h-4" />}
+                    >
+                      Unduh Excel
+                    </Button>
+                  </div>
+                }
+              />
+
+              {!isSemesterGenap && (
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2 text-[13px] text-[var(--mcm-info-text)]">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Periode aktif adalah <strong>Semester Gasal (1)</strong>. Kolom
+                    Keputusan Kenaikan/Kelulusan hanya aktif dan dicetak pada{" "}
+                    <strong>Semester Genap (2)</strong>.
+                  </span>
+                </div>
+              )}
+
+              <RaporWaliTable
+                mode="catatan"
+                initialData={dataWali}
+                kelas={activeKelas}
+                semester={semester}
+                isSaving={isSaving}
+                autoSaveStatus={waliAutoSaveStatus}
+                lastSavedAt={waliLastSavedAt}
+                onChangeData={(next) => {
+                  setDataWali(next);
+                  setWaliAutoSaveStatus("dirty");
+                }}
+                onAutoSave={(next) => persistWaliData(next, true)}
+                onSave={(next) => persistWaliData(next, false)}
+                onToast={showToast}
+              />
+            </Card>
+          )}
+
+          {/* SUB-TAB 5: PRESTASI (PERINGKAT 1–10 + APRESIASI KE CATATAN) */}
+          {supportTab === "prestasi" && (
+            <Card className="space-y-4">
+              <CardHeader
+                title={`Ringkasan Prestasi & Peringkat Kelas ${activeKelas || "-"}`}
+                description='Sesuai kebijakan madrasah, hanya Peringkat 1–10 yang ditampilkan di Leger & Rapor; siswa di luar 10 besar tampil "-".'
+              />
+
+              {classRankingPreview.length === 0 ? (
+                <EmptyState
+                  icon={<Trophy className="w-5 h-5" />}
+                  title="Belum ada nilai untuk menghitung prestasi kelas"
+                  description="Peringkat 1–10 akan otomatis dihitung setelah guru mata pelajaran memasukkan nilai siswa."
+                />
+              ) : (
+                <div
+                  role="region"
+                  aria-label={`Tabel prestasi siswa Kelas ${activeKelas}`}
+                  tabIndex={0}
+                  className="w-full overflow-x-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
+                >
+                  <table className="w-full text-[13px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
+                        <th className="py-3 px-3 w-24 text-center font-semibold">
+                          Peringkat
+                        </th>
+                        <th className="py-3 px-3 w-24 text-center font-semibold">
+                          NIS
+                        </th>
+                        <th className="py-3 px-3 min-w-[180px] font-semibold">
+                          Nama Siswa
+                        </th>
+                        <th className="py-3 px-3 w-28 text-center font-semibold">
+                          Jumlah Nilai
+                        </th>
+                        <th className="py-3 px-3 w-28 text-center font-semibold">
+                          Rata-Rata
+                        </th>
+                        <th className="py-3 px-3 w-48 text-center font-semibold">
+                          Apresiasi Rapor
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--mcm-border)] tabular-nums">
+                      {classRankingPreview.slice(0, 12).map((s) => {
+                        const rankLabel = formatTopTenRank(s.ranking);
+                        const isTop10 = rankLabel !== "-";
+                        const totalScore = safeNonNegNum(s.totalScore);
+                        const avgScore = safeNonNegNum(s.averageScore);
+                        return (
+                          <tr
+                            key={s.nis}
+                            className="hover:bg-[var(--mcm-cream)]/50 transition-colors"
+                          >
+                            <td className="py-2.5 px-3 text-center">
+                              {isTop10 ? (
+                                <Badge kind="count" tone="warning">
+                                  {rankLabel}
+                                </Badge>
+                              ) : (
+                                <span className="text-[var(--mcm-text-muted)] font-semibold">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono text-[12px] text-[var(--mcm-text-muted)]">
+                              {s.nis}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-[var(--mcm-text)]">
+                              {s.nama}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-semibold text-[var(--mcm-text-secondary)]">
+                              {totalScore > 0 ? totalScore : "-"}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-bold text-[var(--mcm-primary)]">
+                              {avgScore > 0 ? avgScore.toFixed(1) : "-"}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {isTop10 ? (
+                                <Button
+                                  variant="cream"
+                                  size="sm"
+                                  onClick={() =>
+                                    handleAppendPrestasiToCatatan(
+                                      s.nis,
+                                      s.nama,
+                                      rankLabel,
+                                      avgScore
+                                    )
+                                  }
+                                  leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+                                >
+                                  Catat Prestasi
+                                </Button>
+                              ) : (
+                                <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
+
+          {/* Footer Navigasi Step 2 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setActiveStep(1)}
+              leftIcon={<ChevronLeft className="w-4 h-4" />}
+            >
+              Kembali ke Pantau Kelengkapan
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setActiveStep(3)}
+              rightIcon={<ChevronRight className="w-4 h-4" />}
+            >
+              Lanjut ke Pratinjau Rapor
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* STEP 3: PRATINJAU RAPOR                                             */}
+      {/* =================================================================== */}
+      {activeStep === 3 && (
+        <div className="space-y-4">
+          {/* Banner Peringatan Kelengkapan Sebelum Cetak */}
+          {(mapelBelumKirimCount > 0 ||
+            catatanEmptyCount > 0 ||
+            keputusanEmptyCount > 0 ||
+            selectedStudentWarnings.length > 0) && (
+            <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] p-4 space-y-2.5">
+              <div className="flex items-start gap-2.5 text-[var(--mcm-warning-text)]">
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1 min-w-0">
+                  <p className="text-[14px] font-semibold">
+                    Periksa data yang masih kurang sebelum mencetak rapor
+                  </p>
+                  <ul className="list-disc pl-5 text-[13px] space-y-0.5">
+                    {mapelBelumKirimCount > 0 && (
+                      <li>
+                        Masih ada <strong>{mapelBelumKirimCount} mata pelajaran</strong>{" "}
+                        di Kelas {activeKelas} yang belum dikirim guru pengampu.
+                      </li>
+                    )}
+                    {catatanEmptyCount > 0 && (
+                      <li>
+                        <strong>{catatanEmptyCount} siswa</strong> belum memiliki
+                        Catatan Wali Kelas.
+                      </li>
+                    )}
+                    {keputusanEmptyCount > 0 && (
+                      <li>
+                        <strong>{keputusanEmptyCount} siswa</strong> belum ditetapkan
+                        keputusan {isTingkatAkhir ? "kelulusan" : "kenaikan kelas"}.
+                      </li>
+                    )}
+                    {selectedStudentWarnings.map((w, i) => (
+                      <li key={i}>
+                        Siswa dipilih ({selectedPreviewStudent?.nama}): {w}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pl-7">
+                {mapelBelumKirimCount > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setActiveStep(1)}
+                  >
+                    Cek Mapel Belum Kirim
+                  </Button>
+                )}
+                {(catatanEmptyCount > 0 || keputusanEmptyCount > 0) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSupportTab("catatan");
+                      setActiveStep(2);
+                    }}
+                  >
+                    Lengkapi Catatan Wali
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                <tr>
-                  <th className="py-3 px-3 text-center w-24">NIS</th>
-                  <th className="py-3 px-3 w-48">Nama Lengkap Siswa</th>
-                  <th className="py-3 px-3">Catatan Perkembangan Karakter &amp; Motivasi</th>
-                  <th className="py-3 px-3 text-center w-44">
-                    {isTingkatAkhir ? "Keputusan Kelulusan" : "Keputusan Kenaikan"}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {dataWali.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-8 px-4 text-center text-xs text-slate-500">
-                      Belum ada data peserta didik pada Kelas {activeKelas || "-"}.
-                    </td>
-                  </tr>
-                ) : (
-                  dataWali.map((row) => (
-                  <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {row.nis}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {row.nama_siswa}
-                    </td>
-                    <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={row.catatan_wali || ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDataWali((prev) =>
-                            prev.map((r) =>
-                              r.nis === row.nis ? { ...r, catatan_wali: val } : r
-                            )
-                          );
-                        }}
-                        placeholder="Tuliskan catatan perkembangan karakter & motivasi siswa..."
-                        className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-medium shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                    <td className="p-1.5 text-center">
-                      <select
-                        disabled={!isSemesterGenap}
-                        value={isSemesterGenap ? row.keputusan || "-" : "-"}
-                        onChange={(e) => {
-                          const val = e.target.value as RaporWaliItem["keputusan"];
-                          setDataWali((prev) =>
-                            prev.map((r) =>
-                              r.nis === row.nis ? { ...r, keputusan: val } : r
-                            )
-                          );
-                        }}
-                        title={
-                          isSemesterGenap
-                            ? "Pilih keputusan akhir tahun"
-                            : "Hanya aktif di Semester Genap (2)"
-                        }
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="-">-</option>
-                        {isTingkatAkhir ? (
-                          <>
-                            <option value="Lulus">Lulus</option>
-                            <option value="Tidak Lulus">Tidak Lulus</option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="Naik Kelas">Naik Kelas</option>
-                            <option value="Tinggal Kelas">Tinggal Kelas</option>
-                          </>
-                        )}
-                      </select>
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+          {previewStudentList.length === 0 ? (
+            <EmptyState
+              icon={<Eye className="w-5 h-5" />}
+              title={`Belum ada siswa di Kelas ${activeKelas || "-"}`}
+              description="Pratinjau rapor akan tersedia setelah data peserta didik kelas ini dimasukkan."
+            />
+          ) : (
+            selectedPreviewStudent && (
+              <Card variant="featured" className="space-y-4">
+                {/* Kontrol Pemilih Siswa + Prev / Next */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--mcm-border)]">
+                  <div className="space-y-0.5">
+                    <h3 className="text-[16px] font-semibold text-[var(--mcm-text)]">
+                      Pratinjau Rapor per Siswa
+                    </h3>
+                    <p className="text-[13px] text-[var(--mcm-text-muted)] tabular-nums">
+                      Menampilkan siswa ke-{clampedPreviewIdx + 1} dari{" "}
+                      {previewStudentList.length} siswa di Kelas {activeKelas}.
+                    </p>
+                  </div>
 
-      {/* TAB 4: KOKURIKULER P5RA (KBC - PANCA CINTA KMA 1503/2025) */}
-      {activeTab === "p5ra" && (
-        <div className="ui-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Heart className="w-4 h-4 text-red-600" />
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Kokurikuler P5RA Terintegrasi KBC (Kurikulum Berbasis Cinta)
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 font-normal">
-                Sesuai KMA Nomor 1503 Tahun 2025 untuk periode{" "}
-                <strong>
-                  {semester === "1" ? "Gasal" : "Genap"} {tahun}
-                </strong>
-                .
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleSaveP5RA}
-              disabled={isSaving}
-              className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={clampedPreviewIdx <= 0}
+                      onClick={() =>
+                        setPreviewStudentIndex((idx) => Math.max(0, idx - 1))
+                      }
+                      leftIcon={<ChevronLeft className="w-4 h-4" />}
+                    >
+                      Sebelumnya
+                    </Button>
+
+                    <select
+                      aria-label="Pilih siswa untuk pratinjau rapor"
+                      value={selectedPreviewStudent.nis}
+                      onChange={(e) => {
+                        const foundIdx = previewStudentList.findIndex(
+                          (s) => s.nis === e.target.value
+                        );
+                        if (foundIdx >= 0) setPreviewStudentIndex(foundIdx);
+                      }}
+                      className="min-h-[44px] sm:min-h-[36px] flex-1 sm:flex-none sm:min-w-[220px] px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[13px] font-semibold text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                    >
+                      {previewStudentList.map((s, idx) => (
+                        <option key={s.nis} value={s.nis}>
+                          {idx + 1}. {s.nama} ({s.nis})
+                        </option>
+                      ))}
+                    </select>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={clampedPreviewIdx >= previewStudentList.length - 1}
+                      onClick={() =>
+                        setPreviewStudentIndex((idx) =>
+                          Math.min(previewStudentList.length - 1, idx + 1)
+                        )
+                      }
+                      rightIcon={<ChevronRight className="w-4 h-4" />}
+                    >
+                      Berikutnya
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Ringkasan Rapor Siswa Terpilih */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-cream)] p-3">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                      Rata-Rata Nilai
+                    </span>
+                    <div className="text-[20px] font-bold text-[var(--mcm-primary)] mt-0.5">
+                      {safeNonNegNum(selectedPreviewStudent.averageScore) > 0
+                        ? safeNonNegNum(selectedPreviewStudent.averageScore).toFixed(1)
+                        : "-"}
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                      Peringkat (Top 1–10)
+                    </span>
+                    <div className="text-[20px] font-bold text-[var(--mcm-text)] mt-0.5">
+                      {formatTopTenRank(selectedPreviewStudent.ranking)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                      Kehadiran (S / I / A)
+                    </span>
+                    <div className="text-[18px] font-bold text-[var(--mcm-text)] mt-0.5">
+                      {safeNonNegNum(
+                        selectedPreviewWaliRow?.sakit ??
+                          selectedPreviewStudent.sakit
+                      )}{" "}
+                      /{" "}
+                      {safeNonNegNum(
+                        selectedPreviewWaliRow?.izin ??
+                          selectedPreviewStudent.izin
+                      )}{" "}
+                      /{" "}
+                      {safeNonNegNum(
+                        selectedPreviewWaliRow?.tanpa_keterangan ??
+                          selectedPreviewStudent.alpha
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                      Ekstrakurikuler
+                    </span>
+                    <div className="text-[20px] font-bold text-[var(--mcm-text)] mt-0.5">
+                      {selectedPreviewStudent.ekskul?.length ?? 0} kegiatan
+                    </div>
+                  </div>
+                </div>
+
+                {/* Catatan Wali & Status Siswa */}
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-[var(--mcm-text-secondary)]">
+                      Catatan Wali Kelas untuk {selectedPreviewStudent.nama}
+                    </span>
+                    <Badge
+                      tone={
+                        selectedStudentWarnings.length === 0
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {selectedStudentWarnings.length === 0
+                        ? "Data Siswa Lengkap"
+                        : `${selectedStudentWarnings.length} Perlu Dicek`}
+                    </Badge>
+                  </div>
+                  <p className="text-[13px] text-[var(--mcm-text)] leading-relaxed">
+                    {(
+                      selectedPreviewWaliRow?.catatan_wali ??
+                      selectedPreviewStudent.catatan ??
+                      ""
+                    ).trim() || (
+                      <span className="italic text-[var(--mcm-text-muted)]">
+                        Belum ada catatan wali kelas.
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                {/* Aksi Primer: Buka Pratinjau Cetak Rapor (CetakRaporModal) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                    Format cetak resmi A4 sesuai KMA 1503/2025.
+                  </span>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    onClick={() =>
+                      openSingleStudentModal(selectedPreviewStudent.nis)
+                    }
+                    leftIcon={<Eye className="w-4 h-4" />}
+                  >
+                    Buka Pratinjau Rapor ({selectedPreviewStudent.nama})
+                  </Button>
+                </div>
+              </Card>
+            )
+          )}
+
+          {/* Footer Navigasi Step 3 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setActiveStep(2)}
+              leftIcon={<ChevronLeft className="w-4 h-4" />}
             >
-              <Save className="w-4 h-4" />
-              <span>{isSaving ? "Menyimpan..." : "Simpan P5RA / KBC"}</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200 uppercase">
-                <tr>
-                  <th className="py-3 px-3 text-center w-24">NIS</th>
-                  <th className="py-3 px-3 w-44">Nama Lengkap Siswa</th>
-                  <th className="py-3 px-3 w-44">Tema Projek</th>
-                  <th className="py-3 px-3 w-44">Dimensi Panca Cinta</th>
-                  <th className="py-3 px-3 text-center w-36">Predikat</th>
-                  <th className="py-3 px-3">Catatan Deskripsi Projek</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {dataP5RA.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 px-4 text-center text-xs text-slate-500">
-                      Belum ada data peserta didik P5RA pada Kelas {activeKelas || "-"}.
-                    </td>
-                  </tr>
-                ) : (
-                  dataP5RA.map((row) => (
-                  <tr key={row.nis} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {row.nis}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {row.nama_siswa}
-                    </td>
-                    <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={row.tema}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDataP5RA((prev) =>
-                            prev.map((p) => (p.nis === row.nis ? { ...p, tema: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                    <td className="p-1.5">
-                      <select
-                        value={row.dimensi}
-                        onChange={(e) => {
-                          const val = e.target.value as NilaiP5RAItem["dimensi"];
-                          setDataP5RA((prev) =>
-                            prev.map((p) => (p.nis === row.nis ? { ...p, dimensi: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white font-semibold shadow-xs focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="Cinta Allah & Rasul">Cinta Allah &amp; Rasul</option>
-                        <option value="Cinta Ilmu">Cinta Ilmu</option>
-                        <option value="Cinta Lingkungan">Cinta Lingkungan</option>
-                        <option value="Cinta Sesama">Cinta Sesama</option>
-                        <option value="Cinta Tanah Air">Cinta Tanah Air</option>
-                      </select>
-                    </td>
-                    <td className="p-1.5 text-center">
-                      <select
-                        value={row.predikat}
-                        onChange={(e) => {
-                          const val = e.target.value as NilaiP5RAItem["predikat"];
-                          setDataP5RA((prev) =>
-                            prev.map((p) => (p.nis === row.nis ? { ...p, predikat: val } : p))
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-slate-50 font-bold text-center shadow-xs focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="MB">MB (Mulai Berkembang)</option>
-                        <option value="BSh">BSh (Berkembang Sesuai Harapan)</option>
-                        <option value="BSB">BSB (Berkembang Sangat Baik)</option>
-                        <option value="SAB">SAB (Sangat Amat Berkembang)</option>
-                      </select>
-                    </td>
-                    <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={row.deskripsi}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDataP5RA((prev) =>
-                            prev.map((p) =>
-                              p.nis === row.nis ? { ...p, deskripsi: val } : p
-                            )
-                          );
-                        }}
-                        className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
+              Kembali ke Data Pendukung
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setPreviewReviewed(true);
+                setActiveStep(4);
+              }}
+              rightIcon={<ChevronRight className="w-4 h-4" />}
+            >
+              Lanjut ke Cetak &amp; Leger
+            </Button>
           </div>
         </div>
       )}
 
-      {/* TAB 5: EKSTRAKURIKULER (SELEKSI SISWA & EXCEL) */}
-      {activeTab === "ekskul" && (
-        <div className="ui-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Penilaian Kegiatan Ekstrakurikuler
-              </h3>
-              <p className="text-xs text-slate-500 font-normal">
-                Centang siswa peserta ekskul. Menghapus centang lalu menyimpan akan mengeluarkan
-                siswa tersebut dari daftar ekskul di Rapor Cetak.
-              </p>
+      {/* =================================================================== */}
+      {/* STEP 4: CETAK & LEGER                                               */}
+      {/* =================================================================== */}
+      {activeStep === 4 && (
+        <div className="space-y-4">
+          {/* Status Kesiapan Akhir */}
+          <div
+            className={`rounded-[var(--mcm-radius-md)] border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+              totalBlockers === 0
+                ? "border-[var(--mcm-success-border)] bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)]"
+                : "border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)]"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-[13px] font-semibold">
+              {totalBlockers === 0 ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {totalBlockers === 0
+                  ? `Seluruh data Kelas ${activeKelas} lengkap dan siap dicetak.`
+                  : `Terdapat ${totalBlockers} catatan kelengkapan yang belum tuntas. Anda tetap dapat mencetak draf atau melengkapinya terlebih dahulu.`}
+              </span>
             </div>
-
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-slate-700">
-                Ekstrakurikuler:
-              </label>
-              <select
-                value={selectedEkskul}
-                onChange={(e) => setSelectedEkskul(e.target.value)}
-                className="text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-800 shadow-xs focus:border-emerald-500 focus:outline-none"
+            {totalBlockers > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setActiveStep(1)}
               >
-                {allEkskul.map((e) => (
-                  <option key={e} value={e}>
-                    {e}
-                  </option>
-                ))}
-              </select>
-            </div>
+                Tinjau Kelengkapan
+              </Button>
+            )}
           </div>
 
-          <NilaiEkskulTable
-            initialData={dataEkskul}
-            onSave={handleSaveEkskul}
-            isSaving={isSaving}
-            kelas={activeKelas}
-            namaEkskul={selectedEkskul}
-          />
+          {/* 3 Kartu Aksi Jelas: Cetak 1 Siswa, Cetak Seluruh Kelas (Primary), Buka Leger */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* 1. Cetak 1 Siswa */}
+            <Card className="flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-10 h-10 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] text-[var(--mcm-primary)] flex items-center justify-center">
+                  <FileText className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-[16px] font-semibold text-[var(--mcm-text)]">
+                  Cetak 1 Siswa
+                </h3>
+                <p className="text-[13px] text-[var(--mcm-text-muted)] leading-relaxed">
+                  Pilih satu peserta didik untuk mencetak rapor individu, sampul, atau lembar P5RA.
+                </p>
+
+                <select
+                  aria-label="Pilih siswa untuk dicetak"
+                  value={selectedSinglePrintNis}
+                  onChange={(e) => setSelectedSinglePrintNis(e.target.value)}
+                  disabled={previewStudentList.length === 0}
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[13px] font-medium text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                >
+                  {previewStudentList.length === 0 ? (
+                    <option value="">Belum ada siswa</option>
+                  ) : (
+                    previewStudentList.map((s) => (
+                      <option key={s.nis} value={s.nis}>
+                        {s.nama} ({s.nis})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={!activeKelas || previewStudentList.length === 0}
+                onClick={() => openSingleStudentModal(selectedSinglePrintNis)}
+                leftIcon={<Printer className="w-4 h-4" />}
+                className="w-full"
+              >
+                Cetak Rapor 1 Siswa
+              </Button>
+            </Card>
+
+            {/* 2. Cetak Seluruh Kelas (Featured / Primary CTA) */}
+            <Card variant="featured" className="flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-10 h-10 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] flex items-center justify-center">
+                  <Printer className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-[16px] font-semibold text-[var(--mcm-text)]">
+                  Cetak Seluruh Kelas
+                </h3>
+                <p className="text-[13px] text-[var(--mcm-text-muted)] leading-relaxed tabular-nums">
+                  Cetak rapor sekaligus untuk seluruh{" "}
+                  <strong>{dataWali.length} siswa</strong> di Kelas {activeKelas || "-"}{" "}
+                  dalam format resmi A4 KMA 1503/2025.
+                </p>
+              </div>
+
+              <Button
+                variant="primary"
+                size="md"
+                disabled={!activeKelas}
+                onClick={() => activeKelas && onOpenCetakRapor(activeKelas)}
+                leftIcon={<Printer className="w-4 h-4" />}
+                className="w-full"
+              >
+                Cetak Seluruh Kelas
+              </Button>
+            </Card>
+
+            {/* 3. Buka Leger */}
+            <Card className="flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-10 h-10 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] text-[var(--mcm-primary)] flex items-center justify-center">
+                  <BarChart3 className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-[16px] font-semibold text-[var(--mcm-text)]">
+                  Buka Leger Kelas
+                </h3>
+                <p className="text-[13px] text-[var(--mcm-text-muted)] leading-relaxed">
+                  Lihat rekap nilai seluruh mata pelajaran, rata-rata kelas, serta peringkat 1–10 (di luar 10 besar tampil &ldquo;-&rdquo;).
+                </p>
+              </div>
+
+              <Button
+                variant="cream"
+                size="md"
+                disabled={!activeKelas}
+                onClick={() => activeKelas && onOpenLegger(activeKelas)}
+                leftIcon={<BarChart3 className="w-4 h-4" />}
+                className="w-full"
+              >
+                Buka Leger
+              </Button>
+            </Card>
+          </div>
+
+          {/* Footer Navigasi Step 4 */}
+          <div className="flex justify-start">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setActiveStep(3)}
+              leftIcon={<ChevronLeft className="w-4 h-4" />}
+            >
+              Kembali ke Pratinjau Rapor
+            </Button>
+          </div>
         </div>
       )}
+
+      {/* Modal Pratinjau / Cetak 1 Siswa (menggunakan CetakRaporModal yang sudah ada) */}
+      <CetakRaporModal
+        isOpen={singleModalOpen}
+        onClose={() => setSingleModalOpen(false)}
+        leggerData={leggerData}
+        tahun={tahun}
+        semester={semester}
+        kelas={activeKelas}
+        config={config}
+        currentUser={currentUser}
+        initialNis={singleModalNis}
+        allKelas={selectableClasses}
+        onChangeKelas={(k) => setActiveKelas(k)}
+      />
+
+      {/* Dialog Konfirmasi Aksi Timpa / Massal */}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ""}
+        description={confirmState?.description || ""}
+        confirmLabel={confirmState?.confirmLabel || "Ya, Lanjutkan"}
+        tone={confirmState?.tone || "warning"}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }
