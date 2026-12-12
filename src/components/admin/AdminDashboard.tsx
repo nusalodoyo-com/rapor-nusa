@@ -2376,21 +2376,9 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
 
       {/* WORKSPACE AREA ADMIN */}
       <div className="flex-1 min-w-0 p-4 sm:p-6 space-y-5 overflow-x-hidden">
-        {/* Top Breadcrumb & Mobile Sidebar Trigger */}
+        {/* Top Breadcrumb */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--mcm-border)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            {onOpenMobileSidebar && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onOpenMobileSidebar}
-                className="md:hidden"
-                leftIcon={<Menu className="w-4 h-4" />}
-                aria-label="Buka menu navigasi"
-              >
-                Menu
-              </Button>
-            )}
             <Breadcrumb
               items={[
                 { label: config.jenjang, onClick: () => setActiveTab("visualisasi") },
@@ -2696,42 +2684,43 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
       {activeTab === "pembobotan" && (
         <div className="space-y-5">
           {/* Header & Ringkasan Audit Pembobotan */}
-          <div className="card-retro p-5 bg-white space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-retro-border pb-3">
-              <div>
+          <Card variant="default" className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--mcm-border)] pb-3">
+              <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="badge-retro bg-teal-600 text-white text-[10px]">
-                    AUDIT PEMBOBOTAN ({config.jenjang})
-                  </span>
-                  <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
+                  <Badge kind="status" tone="info" hideDefaultIcon>
+                    Audit Pembobotan ({config.jenjang})
+                  </Badge>
+                  <Badge kind="count" tone="neutral">
                     {effectiveActivePeriod.label}
-                  </span>
+                  </Badge>
                 </div>
-                <h4 className="text-sm sm:text-base font-black text-retro-black uppercase tracking-wider mt-1 flex items-center gap-1.5">
-                  <Sliders className="w-4 h-4 text-emerald-700" />
+                <h4 className="text-[16px] font-semibold text-[var(--mcm-text)] flex items-center gap-1.5">
+                  <Sliders className="w-4 h-4 text-[var(--mcm-primary)]" />
                   <span>Rekap Pembobotan Guru Mapel &amp; Transparansi Rumus Nilai</span>
                 </h4>
-                <p className="text-[11px] text-slate-600 font-bold">
+                <p className="text-[13px] text-[var(--mcm-text-muted)]">
                   Periksa komposisi bobot (Formatif / STS / SAS) setiap kelas &amp; mapel, sekaligus lacak atau simulasikan perhitungan NA hingga Katrol RDM.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="sm"
                   onClick={() => setIsLogikaModalOpen(true)}
-                  className="btn-retro bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-black flex items-center gap-1.5 shadow-retro-sm"
+                  leftIcon={<Info className="w-4 h-4" />}
                 >
-                  <Info className="w-3.5 h-3.5" />
-                  <span>Buka Ringkasan Rumus (Modal)</span>
-                </button>
-                <button
-                  type="button"
+                  Ringkasan Rumus
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => refreshData(true)}
-                  className="btn-retro-white p-2 text-xs"
-                  title="Segarkan Data Pembobotan"
+                  aria-label="Segarkan Data Pembobotan"
+                  leftIcon={<RefreshCw className="w-4 h-4" />}
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-slate-700" />
-                </button>
+                  Segarkan
+                </Button>
               </div>
             </div>
 
@@ -2798,7 +2787,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
             </div>
 
             {/* Filter & Pencarian Rekap Pembobotan */}
-            <div className="flex flex-wrap items-center gap-2.5 bg-retro-cream p-3 rounded-xl border border-slate-200">
+            <div className="flex flex-wrap items-center gap-2.5 bg-[var(--mcm-cream)] p-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-cream-border)]">
               <div className="relative flex-1 min-w-[200px]">
                 <input
                   type="text"
@@ -2848,41 +2837,41 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
             </div>
 
             {/* Tabel Rekap Pembobotan Guru Mapel */}
-            <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[460px] overflow-y-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
+            <div className="overflow-x-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] max-h-[460px] overflow-y-auto">
+              <table className="w-full text-[13px] text-left">
+                <thead className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] sticky top-0 z-10">
                   <tr>
-                    <th className="py-2.5 px-3 w-10 text-center">No</th>
-                    <th className="py-2.5 px-3">Mata Pelajaran</th>
-                    <th className="py-2.5 px-3 w-28">Kelas / Rombel</th>
-                    <th className="py-2.5 px-3">Guru Pengampu</th>
-                    <th className="py-2.5 px-3 text-center">Bobot (Formatif / STS / SAS)</th>
-                    <th className="py-2.5 px-3 w-20 text-center">Total</th>
-                    <th className="py-2.5 px-3 w-32 text-center">Status Validitas</th>
-                    <th className="py-2.5 px-3 w-28 text-center">Lacak Nilai</th>
+                    <th className="py-3 px-3 w-10 text-center font-semibold">No</th>
+                    <th className="py-3 px-3 font-semibold">Mata Pelajaran</th>
+                    <th className="py-3 px-3 w-28 font-semibold">Kelas / Rombel</th>
+                    <th className="py-3 px-3 font-semibold">Guru Pengampu</th>
+                    <th className="py-3 px-3 text-center font-semibold">Bobot (Formatif / STS / SAS)</th>
+                    <th className="py-3 px-3 w-20 text-center font-semibold">Total</th>
+                    <th className="py-3 px-3 w-32 text-center font-semibold">Status Validitas</th>
+                    <th className="py-3 px-3 w-28 text-center font-semibold">Lacak Nilai</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y-2 divide-slate-100 font-bold">
+                <tbody className="divide-y divide-[var(--mcm-border)] bg-[var(--mcm-surface)]">
                   {filteredBobotAuditRows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-500 italic">
+                      <td colSpan={8} className="py-8 text-center text-[var(--mcm-text-muted)] italic">
                         Tidak ada data pembobotan yang cocok dengan filter yang dipilih.
                       </td>
                     </tr>
                   ) : (
                     filteredBobotAuditRows.map((row, idx) => (
-                      <tr key={row.id} className="hover:bg-brand-50/30">
-                        <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
-                        <td className="py-2 px-3">
-                          <div className="font-black text-retro-black">{row.nama_mapel}</div>
-                          <div className="text-[10px] text-slate-500 font-mono">
+                      <tr key={row.id} className="hover:bg-[var(--mcm-cream)]/50 transition-colors">
+                        <td className="py-2.5 px-3 text-center text-[var(--mcm-text-muted)] font-mono tabular-nums">{idx + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-[var(--mcm-text)]">{row.nama_mapel}</div>
+                          <div className="text-[12px] text-[var(--mcm-text-muted)] font-mono tabular-nums">
                             {row.kode_mapel} &bull; KKM {row.kkm}
                           </div>
                         </td>
-                        <td className="py-2 px-3">
-                          <span className="badge-retro bg-slate-100 text-slate-900 border border-slate-300 text-[10px]">
+                        <td className="py-2.5 px-3">
+                          <Badge kind="count" tone="neutral">
                             Kelas {row.kelas}
-                          </span>
+                          </Badge>
                         </td>
                         <td className="py-2 px-3 text-slate-700">
                           {row.guru_nama || <span className="text-slate-400 italic">Belum Ditugaskan</span>}
@@ -2921,16 +2910,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                             </span>
                           )}
                         </td>
-                        <td className="py-2 px-3 text-center">
-                          <button
-                            type="button"
+                        <td className="py-2.5 px-3 text-center">
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             onClick={() => handleLoadRealToSimulator(row.kelas, row.kode_mapel)}
-                            className="px-2 py-1 rounded bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-400 text-[10px] font-black text-emerald-800 transition inline-flex items-center gap-1"
+                            leftIcon={<Calculator className="w-3.5 h-3.5" />}
                             title={`Lacak hitungan nilai siswa ${row.nama_mapel} Kelas ${row.kelas}`}
                           >
-                            <Calculator className="w-3 h-3" />
-                            <span>Lacak</span>
-                          </button>
+                            Lacak
+                          </Button>
                         </td>
                       </tr>
                     ))
@@ -2938,18 +2927,18 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 </tbody>
               </table>
             </div>
-          </div>
+          </Card>
 
           {/* Panel Transparansi Logika & Alur Pengolahan Nilai + Simulasi Interaktif */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Kiri: Transparansi Rumus & Aturan Resmi */}
-            <div className="lg:col-span-5 card-retro p-5 bg-white space-y-4">
-              <div className="border-b-2 border-retro-border pb-3">
-                <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
-                  <Scale className="w-4 h-4 text-emerald-700" />
+            <Card variant="default" className="lg:col-span-5 space-y-4">
+              <div className="border-b border-[var(--mcm-border)] pb-3">
+                <h4 className="text-[15px] font-semibold text-[var(--mcm-text)] flex items-center gap-1.5">
+                  <Scale className="w-4 h-4 text-[var(--mcm-primary)]" />
                   <span>Transparansi Logika &amp; Alur Nilai</span>
                 </h4>
-                <p className="text-[11px] text-slate-600 font-bold">
+                <p className="text-[13px] text-[var(--mcm-text-muted)]">
                   Aturan baku perhitungan nilai rapor dan katrol RDM di {config.nama_madrasah}.
                 </p>
               </div>
@@ -2990,44 +2979,33 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   </p>
                 </div>
               </div>
-            </div>
+            </Card>
 
             {/* Kanan: Simulasi / Lacak Hitungan Nilai Interaktif */}
-            <div className="lg:col-span-7 card-retro p-5 bg-white space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-3">
+            <Card variant="default" className="lg:col-span-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mcm-border)] pb-3">
                 <div>
-                  <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
-                    <Calculator className="w-4 h-4 text-emerald-700" />
+                  <h4 className="text-[15px] font-semibold text-[var(--mcm-text)] flex items-center gap-1.5">
+                    <Calculator className="w-4 h-4 text-[var(--mcm-primary)]" />
                     <span>Simulasi / Lacak Hitungan Nilai</span>
                   </h4>
-                  <p className="text-[11px] text-slate-600 font-bold">
+                  <p className="text-[13px] text-[var(--mcm-text-muted)]">
                     Lacak proses nilai siswa asli atau uji simulasi angka secara bertahap.
                   </p>
                 </div>
-                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setSimMode("real")}
-                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
-                      simMode === "real" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
-                    }`}
-                  >
-                    Data Siswa Asli
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSimMode("manual")}
-                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
-                      simMode === "manual" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
-                    }`}
-                  >
-                    Simulasi Bebas
-                  </button>
-                </div>
+                <Tabs
+                  ariaLabel="Mode simulasi nilai"
+                  activeId={simMode}
+                  onChange={id => setSimMode(id as "real" | "manual")}
+                  items={[
+                    { id: "real", label: "Data Siswa Asli" },
+                    { id: "manual", label: "Simulasi Bebas" },
+                  ]}
+                />
               </div>
 
               {simMode === "real" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-retro-cream p-3 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-[var(--mcm-cream)] p-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-cream-border)]">
                   <div>
                     <label className="text-[10px] font-black uppercase text-slate-600 block mb-1">
                       1. Kelas / Rombel
@@ -3083,7 +3061,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3 bg-retro-cream p-3.5 rounded-xl border border-slate-200">
+                <div className="space-y-3 bg-[var(--mcm-cream)] p-3.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-cream-border)]">
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {[
                       { label: "PH1", val: simPh1, set: setSimPh1 },
@@ -3308,7 +3286,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   </div>
                 </div>
               </div>
-            </div>
+            </Card>
           </div>
         </div>
       )}
@@ -3320,42 +3298,43 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           aria-modal="true"
           className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
         >
-          <div className="card-retro bg-white max-w-2xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
-              <div>
-                <span className="badge-retro bg-emerald-600 text-white text-[10px]">
-                  TRANSPARANSI ALGORITMA PENILAIAN
-                </span>
-                <h3 className="text-base font-black text-retro-black uppercase mt-1">
+          <Card variant="default" className="max-w-2xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--mcm-border)] pb-3">
+              <div className="space-y-1">
+                <Badge kind="status" tone="success" hideDefaultIcon>
+                  Transparansi Algoritma Penilaian
+                </Badge>
+                <h3 className="text-[17px] font-semibold text-[var(--mcm-text)]">
                   Alur &amp; Rumus Pengolahan Nilai Rapor &amp; RDM
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsLogikaModalOpen(false)}
-                className="p-1.5 rounded-lg border-2 border-retro-border bg-slate-100 hover:bg-red-100 font-black text-retro-black"
+                aria-label="Tutup ringkasan rumus"
+                className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 rounded-[var(--mcm-radius-sm)] flex items-center justify-center text-[var(--mcm-text-muted)] hover:bg-[var(--mcm-surface-muted)] hover:text-[var(--mcm-text)] transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="space-y-3 text-xs text-slate-700">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="font-black text-slate-900 mb-1">1. Nilai Akhir (NA) Terbobot</p>
-                <p className="font-mono text-[11px] bg-white p-2 rounded border border-slate-200 mb-1">
+            <div className="space-y-3 text-[13px] text-[var(--mcm-text-secondary)]">
+              <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                <p className="font-semibold text-[var(--mcm-text)] mb-1">1. Nilai Akhir (NA) Terbobot</p>
+                <p className="font-mono text-[12px] bg-[var(--mcm-surface)] p-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] mb-1">
                   NA = ((Rata PH × Bobot Formatif) + (STS × Bobot STS) + (SAS × Bobot SAS)) / 100
                 </p>
                 <p>Hanya menghitung slot PH1–PH6 yang sudah terisi nilai.</p>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="font-black text-slate-900 mb-1">2. Standar KKM Resmi</p>
+              <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                <p className="font-semibold text-[var(--mcm-text)] mb-1">2. Standar KKM Resmi</p>
                 <p>
                   <strong>75</strong> untuk Matematika (MTK), IPA (IPA/Biologi/Fisika/Kimia), Bahasa Indonesia (BIN), dan Bahasa Inggris (BIG);{" "}
                   <strong>80</strong> untuk seluruh mata pelajaran lainnya.
                 </p>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="font-black text-slate-900 mb-1">3. Katrol RDM Proporsional Linear Di Atas KKM</p>
-                <p className="font-mono text-[11px] bg-white p-2 rounded border border-slate-200 mb-1">
+              <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                <p className="font-semibold text-[var(--mcm-text)] mb-1">3. Katrol RDM Proporsional Linear Di Atas KKM</p>
+                <p className="font-mono text-[12px] bg-[var(--mcm-surface)] p-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] mb-1">
                   Katrol = KKM + ((Skor - MinKelas) / (MaxKelas - MinKelas)) × (98 - KKM)
                 </p>
                 <p>
@@ -3363,16 +3342,12 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 </p>
               </div>
             </div>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setIsLogikaModalOpen(false)}
-                className="btn-retro-primary py-2 px-4 text-xs font-black uppercase"
-              >
+            <div className="flex justify-end pt-2 border-t border-[var(--mcm-border)]">
+              <Button variant="primary" onClick={() => setIsLogikaModalOpen(false)}>
                 Tutup
-              </button>
+              </Button>
             </div>
-          </div>
+          </Card>
         </div>
       )}
 
@@ -6058,64 +6033,70 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
 
       {/* MODAL INSPECTOR JSON PAYLOAD */}
       {(selectedPayloadDetail || previewSamplePayload) && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="card-retro bg-white max-w-3xl w-full max-h-[85vh] flex flex-col border-3 border-retro-border shadow-retro-xl">
-            <div className="p-4 border-b-2 border-retro-border bg-retro-cream flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Code className="w-5 h-5 text-brand-700" />
-                <h3 className="font-black text-retro-black uppercase text-sm">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <Card variant="default" padded={false} className="max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-[var(--mcm-border)] bg-[var(--mcm-cream)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Code className="w-5 h-5 text-[var(--mcm-primary)] shrink-0" />
+                <h3 className="font-semibold text-[var(--mcm-text)] text-[15px] truncate">
                   {selectedPayloadDetail
-                    ? `Snapshot JSON Payload: ${selectedPayloadDetail.student.name} (${selectedPayloadDetail.student.class_name})`
-                    : "Pratinjau Format Payload REST API SI-NUSA"}
+                    ? `Snapshot JSON: ${selectedPayloadDetail.student.name} (${selectedPayloadDetail.student.class_name})`
+                    : "Pratinjau Format Data REST API SI-NUSA"}
                 </h3>
               </div>
               <button
                 type="button"
+                aria-label="Tutup pratinjau JSON"
                 onClick={() => {
                   setSelectedPayloadDetail(null);
                   setPreviewSamplePayload(null);
                 }}
-                className="w-8 h-8 rounded-lg border-2 border-retro-border bg-white text-retro-black font-black hover:bg-red-500 hover:text-white flex items-center justify-center shadow-retro-sm transition-colors"
+                className="min-w-[44px] min-h-[44px] -mr-2 rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-muted)] hover:bg-[var(--mcm-surface-muted)] hover:text-[var(--mcm-text)] flex items-center justify-center transition-colors shrink-0"
               >
-                ✕
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto font-mono text-xs flex-1 bg-slate-900 text-emerald-400 rounded-b-lg">
+            <div className="p-4 overflow-y-auto font-mono text-[12px] flex-1 bg-slate-900 text-emerald-300">
               <pre className="whitespace-pre-wrap break-words leading-relaxed">
                 {JSON.stringify(selectedPayloadDetail || previewSamplePayload, null, 2)}
               </pre>
             </div>
 
-            <div className="p-3 border-t-2 border-retro-border bg-retro-cream flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-600">
-                Format standar integrasi sinkronisasi grades rapor madrasah ke SI-NUSA.
+            <div className="p-4 border-t border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                Format standar integrasi sinkronisasi nilai rapor madrasah ke SI-NUSA.
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Copy className="w-4 h-4" />}
                   onClick={() => {
                     const text = JSON.stringify(selectedPayloadDetail || previewSamplePayload, null, 2);
                     navigator.clipboard.writeText(text);
-                    setMessage({ type: "success", text: "JSON Payload berhasil disalin ke clipboard!" });
+                    setMessage({ type: "success", text: "Format JSON berhasil disalin ke papan klip." });
                   }}
-                  className="btn-retro-primary text-xs font-black py-1.5 px-3 shadow-retro-sm"
                 >
                   Salin JSON
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => {
                     setSelectedPayloadDetail(null);
                     setPreviewSamplePayload(null);
                   }}
-                  className="btn-retro-white text-xs font-black py-1.5 px-3 shadow-retro-sm"
                 >
                   Tutup
-                </button>
+                </Button>
               </div>
             </div>
-          </div>
+          </Card>
         </div>
       )}
 
