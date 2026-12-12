@@ -17,7 +17,10 @@ import {
   AlertTriangle,
   Info,
   XCircle,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { PageHelpButton, type OnboardingRoleKey } from "@/components/ui";
 
 export interface NavbarNotification {
   id: string;
@@ -44,6 +47,8 @@ interface Props {
   kelasDiampu?: string;
   onToggleMobileMenu?: () => void;
   notifications?: NavbarNotification[];
+  helpRole?: OnboardingRoleKey;
+  onReplayOnboarding?: () => void;
 }
 
 export default function Navbar({
@@ -62,11 +67,38 @@ export default function Navbar({
   kelasDiampu,
   onToggleMobileMenu,
   notifications = [],
+  helpRole,
+  onReplayOnboarding,
 }: Props) {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsDark(document.documentElement.dataset.theme === "dark");
+  }, []);
+
+  const toggleTheme = () => {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    if (nextDark) {
+      document.documentElement.dataset.theme = "dark";
+      try {
+        localStorage.setItem("rapor_nusa_theme", "dark");
+      } catch {
+        // ignore
+      }
+    } else {
+      delete document.documentElement.dataset.theme;
+      try {
+        localStorage.setItem("rapor_nusa_theme", "light");
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isNotifOpen && !isProfileOpen) return;
@@ -99,6 +131,7 @@ export default function Navbar({
   const isMts = currentConfig.id === "mts";
   const logoSrc = currentConfig.logo_url || (isMts ? "/logo-mts.png" : "/logo-ma.png");
   const alertCount = notifications.filter(n => n.tone === "warning" || n.tone === "danger").length;
+  const hasDangerAlert = notifications.some(n => n.tone === "danger");
 
   const formatRoleLabel = (user: User) => {
     if (user.role === "admin") {
@@ -153,6 +186,8 @@ export default function Navbar({
               <img
                 src={logoSrc}
                 alt={`Logo ${currentConfig.jenjang}`}
+                width={32}
+                height={32}
                 className="w-full h-full object-contain"
               />
             </div>
@@ -301,6 +336,29 @@ export default function Navbar({
               </button>
             )}
 
+            {/* Dark / Light Mode Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] inline-flex items-center justify-center transition-colors cursor-pointer"
+              aria-label={isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+              title={isDark ? "Mode Terang" : "Mode Gelap"}
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {/* Contextual Page Help (?) */}
+            {helpRole && (
+              <PageHelpButton
+                role={helpRole}
+                onReplayOnboarding={onReplayOnboarding}
+              />
+            )}
+
             {/* Notification Bell + Popover */}
             <div className="relative" ref={notifRef}>
               <button
@@ -317,7 +375,11 @@ export default function Navbar({
               >
                 <Bell className="w-4 h-4" aria-hidden="true" />
                 {alertCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-4 tabular-nums inline-flex items-center justify-center">
+                  <span
+                    className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[10px] font-bold leading-4 tabular-nums inline-flex items-center justify-center ${
+                      hasDangerAlert ? "bg-red-600" : "bg-amber-500"
+                    }`}
+                  >
                     {alertCount > 9 ? "9+" : alertCount}
                   </span>
                 )}

@@ -82,3 +82,55 @@
   --mcm-touch-min: 44px;
   --mcm-focus-ring: 0 0 0 3px rgba(20, 83, 45, 0.22);
 }
+
+/* Dark Mode — menggunakan token --mcm-* yang sama (WCAG AA >= 4.5:1) */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --mcm-primary: #15803d;          /* Hijau primer kontras di gelap (putih di atas >= 5.1:1) */
+  --mcm-primary-hover: #16a34a;
+  --mcm-primary-active: #14532d;
+  --mcm-primary-soft: #0f291c;
+  --mcm-primary-border: #1e4d34;
+
+  --mcm-cream: #17211b;
+  --mcm-cream-strong: #1e2c24;
+  --mcm-cream-border: #2c3f34;
+
+  --mcm-bg: #0b1117;
+  --mcm-surface: #111a22;
+  --mcm-surface-muted: #18232e;
+  --mcm-border: #243241;
+  --mcm-border-strong: #33465a;
+
+  --mcm-text: #f1f5f9;
+  --mcm-text-secondary: #cbd5e1;
+  --mcm-text-muted: #94a3b8;
+
+  --mcm-neutral-bg: #1e293b;
+  --mcm-neutral-text: #cbd5e1;
+  --mcm-neutral-border: #334155;
+
+  --mcm-info-bg: #12233b;
+  --mcm-info-text: #93c5fd;
+  --mcm-info-border: #1e3a5f;
+
+  --mcm-success-bg: #0f291c;
+  --mcm-success-text: #86efac;
+  --mcm-success-border: #1e4d34;
+
+  --mcm-warning-bg: #2d2009;
+  --mcm-warning-text: #fcd34d;
+  --mcm-warning-border: #5c4010;
+
+  --mcm-danger-bg: #321518;
+  --mcm-danger-text: #fca5a5;
+  --mcm-danger-border: #632329;
+
+  --mcm-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --mcm-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.22);
+  --mcm-shadow-md: 0 6px 16px -4px rgba(0, 0, 0, 0.45), 0 2px 6px -2px rgba(0, 0, 0, 0.3);
+  --mcm-shadow-lg: 0 14px 32px -8px rgba(0, 0, 0, 0.58), 0 4px 10px -4px rgba(0, 0, 0, 0.36);
+
+  --mcm-focus-ring: 0 0 0 3px rgba(74, 222, 128, 0.34);
+}

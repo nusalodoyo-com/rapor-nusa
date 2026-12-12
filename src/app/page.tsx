@@ -31,6 +31,7 @@ import {
   isSameKelas,
 } from "@/lib/storage";
 import Navbar, { type NavbarNotification } from "@/components/Navbar";
+import { RoleOnboardingModal, type OnboardingRoleKey } from "@/components/ui";
 import AdminDashboard from "@/components/admin/AdminDashboard";
 import GuruDashboard from "@/components/guru/GuruDashboard";
 import WaliDashboard from "@/components/wali/WaliDashboard";
@@ -122,6 +123,44 @@ function loadPersistedSession(): PersistedSession | null {
   } catch {
     return null;
   }
+}
+
+const ID_MONTHS: Record<string, number> = {
+  januari: 0,
+  februari: 1,
+  maret: 2,
+  april: 3,
+  mei: 4,
+  juni: 5,
+  juli: 6,
+  agustus: 7,
+  september: 8,
+  oktober: 9,
+  november: 10,
+  desember: 11,
+};
+
+function parseDeadlineDate(raw?: string): Date | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Format ISO YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  // Format Indonesia: "24 Oktober 2026"
+  const parts = trimmed.toLowerCase().split(/\s+/);
+  if (parts.length >= 3) {
+    const d = Number(parts[0]);
+    const m = ID_MONTHS[parts[1]];
+    const y = Number(parts[2]);
+    if (!Number.isNaN(d) && m !== undefined && !Number.isNaN(y)) {
+      return new Date(y, m, d);
+    }
+  }
+  const fallback = new Date(trimmed);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
 }
 
 function rehydrateUserFromSession(session: PersistedSession): User | null {
@@ -243,6 +282,7 @@ export default function HomePage() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const activeModalKelasRef = useRef<string>("");
 
   const refreshLandingSummary = useCallback(() => {
@@ -669,9 +709,91 @@ export default function HomePage() {
     return getMatriksNilaiMadrasah(selectedMadrasah, filterTahun, filterSemester);
   }, [selectedMadrasah, currentUser?.role, filterTahun, filterSemester]);
 
+  const activeHelpRole = useMemo<OnboardingRoleKey>(() => {
+    if (!currentUser) return "guru";
+    if (isAdminUser(currentUser)) {
+      if (adminViewMode === "guru") return "guru";
+      if (adminViewMode === "wali") return "wali";
+      return "admin";
+    }
+    if (currentUser.role === "kamad") return "kamad";
+    if (currentUser.role === "wali_kelas") return "wali";
+    if (currentUser.role === "guru_walikelas") {
+      return dualRoleMode === "wali" ? "wali" : "guru";
+    }
+    return "guru";
+  }, [currentUser, adminViewMode, dualRoleMode]);
+
+  useEffect(() => {
+    if (!currentUser || !selectedMadrasah || isWelcomeModalOpen) return;
+    try {
+      const key = `rapor_nusa_onboarding_done_${currentUser.id}_${activeHelpRole}`;
+      if (!localStorage.getItem(key)) {
+        setIsOnboardingOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentUser, selectedMadrasah, activeHelpRole, isWelcomeModalOpen]);
+
+  const markOnboardingDone = useCallback(() => {
+    setIsOnboardingOpen(false);
+    if (!currentUser) return;
+    try {
+      const key = `rapor_nusa_onboarding_done_${currentUser.id}_${activeHelpRole}`;
+      localStorage.setItem(key, "1");
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentUser, activeHelpRole]);
+
   const navbarNotifications = useMemo<NavbarNotification[]>(() => {
     if (!currentUser || !selectedMadrasah) return [];
     const items: NavbarNotification[] = [];
+
+    // Notifikasi tenggat pengisian rapor (dari pengaturan tenggat atau tanggal_rapor)
+    let deadlineRaw = schoolConfig?.tanggal_rapor || "";
+    try {
+      const savedDeadline = localStorage.getItem(`rapor_nusa_deadline_${selectedMadrasah}`);
+      if (savedDeadline) deadlineRaw = savedDeadline;
+    } catch {
+      // ignore
+    }
+    const deadlineDate = parseDeadlineDate(deadlineRaw);
+    if (deadlineDate) {
+      const today = new Date();
+      const startToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      const diffDays = Math.ceil((deadlineDate.getTime() - startToday.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays < 0) {
+        items.push({
+          id: "deadline-overdue",
+          title: `Tenggat rapor terlewat ${Math.abs(diffDays)} hari`,
+          description: `Target ${deadlineRaw}. Segera tuntaskan nilai dan cetak rapor.`,
+          tone: "danger",
+          timeLabel: "Perlu tindakan segera",
+        });
+      } else if (diffDays <= 7) {
+        items.push({
+          id: "deadline-soon",
+          title:
+            diffDays === 0
+              ? "Tenggat rapor jatuh hari ini"
+              : `Tenggat rapor ${diffDays} hari lagi`,
+          description: `Target tanggal rapor: ${deadlineRaw}. Pastikan seluruh nilai siswa terisi.`,
+          tone: "warning",
+          timeLabel: diffDays === 0 ? "Hari ini" : `H-${diffDays}`,
+        });
+      } else {
+        items.push({
+          id: "deadline-upcoming",
+          title: `Jadwal rapor: ${deadlineRaw}`,
+          description: `Tersisa ${diffDays} hari menuju tanggal pembagian rapor.`,
+          tone: "info",
+          timeLabel: `H-${diffDays}`,
+        });
+      }
+    }
+
     if (activePeriod) {
       items.push({
         id: `period-${activePeriod.id}`,
@@ -689,7 +811,7 @@ export default function HomePage() {
       });
     }
     return items;
-  }, [currentUser, selectedMadrasah, activePeriod, schoolConfig?.jenjang, kamadMatriks]);
+  }, [currentUser, selectedMadrasah, activePeriod, schoolConfig?.jenjang, schoolConfig?.tanggal_rapor, kamadMatriks]);
 
   // ================= VIEW 0: LOADING SCREEN =================
   if (isLoadingApp) {
@@ -700,6 +822,8 @@ export default function HomePage() {
             <img
               src="/logo.png"
               alt="Logo Nusa Lodoyo"
+              width={44}
+              height={44}
               className="w-full h-full object-contain animate-spin"
               style={{ animationDuration: "5s" }}
             />
@@ -1172,6 +1296,8 @@ export default function HomePage() {
           kelasDiampu={hasHomeroom ? currentUser.kelas_diampu : undefined}
           onToggleMobileMenu={() => setIsMobileSidebarOpen(prev => !prev)}
           notifications={navbarNotifications}
+          helpRole={activeHelpRole}
+          onReplayOnboarding={() => setIsOnboardingOpen(true)}
         />
       </div>
 
@@ -1538,6 +1664,13 @@ export default function HomePage() {
           onOpenProfile={() => setIsProfileModalOpen(true)}
         />
       )}
+
+      <RoleOnboardingModal
+        open={isOnboardingOpen && !isWelcomeModalOpen}
+        role={activeHelpRole}
+        onClose={markOnboardingDone}
+        onComplete={markOnboardingDone}
+      />
     </div>
   );
 }

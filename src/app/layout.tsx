@@ -18,7 +18,10 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#047857",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#14532d" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b1117" },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -39,14 +42,19 @@ export const metadata: Metadata = {
   },
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('rapor_nusa_theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.dataset.theme='dark';}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="font-sans bg-[#f8fafc] text-slate-900 antialiased selection:bg-emerald-600 selection:text-white">
+    <html lang="id" suppressHydrationWarning className={`${inter.variable} ${jetbrainsMono.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="font-sans bg-[var(--mcm-bg)] text-[var(--mcm-text)] antialiased selection:bg-[var(--mcm-primary)] selection:text-white">
         {children}
       </body>
     </html>

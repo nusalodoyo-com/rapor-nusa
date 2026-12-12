@@ -41,3 +41,9 @@ export { FormField, FORM_INPUT_BASE, getFormInputClass } from "./FormField";
 export type { FormFieldProps } from "./FormField";
 
 export { default as HelpTooltip } from "./HelpTooltip";
+
+export { RoleOnboardingModal } from "./RoleOnboardingModal";
+export type { RoleOnboardingModalProps, OnboardingRoleKey } from "./RoleOnboardingModal";
+
+export { PageHelpButton } from "./PageHelpButton";
+export type { PageHelpButtonProps } from "./PageHelpButton";
