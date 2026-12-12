@@ -104,6 +104,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  ConfirmDialog,
   EmptyState,
   HelpTooltip,
   ProgressBar,
@@ -396,13 +397,37 @@ export default function GuruDashboard({
     }
   }, [currentUser?.id, onOpenWelcome]);
 
-  // Konfirmasi bila ada perubahan yang belum sempat tersimpan sebelum ganti kelas/mapel/tab
-  const confirmIfDirty = useCallback((): boolean => {
-    if (!isTableDirty && !isCapaianDirty) return true;
-    return window.confirm(
-      "Masih ada perubahan nilai atau deskripsi yang belum disimpan. Lanjutkan berpindah? (Sebaiknya klik Simpan terlebih dahulu.)"
-    );
-  }, [isTableDirty, isCapaianDirty]);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: "warning" | "danger" | "primary";
+    onConfirm: () => void;
+  } | null>(null);
+
+  // Konfirmasi via ConfirmDialog bila ada perubahan yang belum sempat tersimpan sebelum ganti kelas/mapel/tab
+  const runIfCleanOrConfirm = useCallback(
+    (action: () => void) => {
+      if (!isTableDirty && !isCapaianDirty) {
+        action();
+        return;
+      }
+      setConfirmDialog({
+        title: "Perubahan Belum Disimpan",
+        description:
+          "Masih ada perubahan nilai atau deskripsi yang belum disimpan. Lanjutkan berpindah? Sebaiknya klik Simpan Sekarang terlebih dahulu agar perubahan tidak hilang.",
+        confirmLabel: "Lanjutkan Berpindah",
+        tone: "warning",
+        onConfirm: () => {
+          setIsTableDirty(false);
+          setIsCapaianDirty(false);
+          setConfirmDialog(null);
+          action();
+        },
+      });
+    },
+    [isTableDirty, isCapaianDirty]
+  );
 
   // Urutan Alur Exact: Guru login -> baca WelcomeGuruModal -> setelah !effectiveWelcomeOpen,
   // jika guru (non-admin) belum memiliki penugasan tersimpan dan belum memilih Lewati di sesi ini,
@@ -475,23 +500,24 @@ export default function GuruDashboard({
 
   // Pindah Mapel di Langkah 1 sambil otomatis memilih kelas yang diampu untuk mapel tersebut bila perlu
   const handleSelectMapelAndEnsureKelas = (kodeMapel: string) => {
-    if (!confirmIfDirty()) return;
-    setSelectedKodeMapel(kodeMapel);
-    if (hasOfficialAssignments) {
-      const isCurrentKelasAssigned = exactAssignedPairs.some(
-        (p) =>
-          p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase() &&
-          isSameKelas(p.kelas, selectedKelas)
-      );
-      if (!isCurrentKelasAssigned) {
-        const firstForMapel = exactAssignedPairs.find(
-          (p) => p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase()
+    runIfCleanOrConfirm(() => {
+      setSelectedKodeMapel(kodeMapel);
+      if (hasOfficialAssignments) {
+        const isCurrentKelasAssigned = exactAssignedPairs.some(
+          (p) =>
+            p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase() &&
+            isSameKelas(p.kelas, selectedKelas)
         );
-        if (firstForMapel) {
-          setSelectedKelas(firstForMapel.kelas);
+        if (!isCurrentKelasAssigned) {
+          const firstForMapel = exactAssignedPairs.find(
+            (p) => p.kodeMapel.toLowerCase() === kodeMapel.toLowerCase()
+          );
+          if (firstForMapel) {
+            setSelectedKelas(firstForMapel.kelas);
+          }
         }
       }
-    }
+    });
   };
 
   const handleSelectExactPair = (kelas: string, kodeMapel: string) => {
@@ -501,9 +527,10 @@ export default function GuruDashboard({
     ) {
       return;
     }
-    if (!confirmIfDirty()) return;
-    setSelectedKelas(kelas);
-    setSelectedKodeMapel(kodeMapel);
+    runIfCleanOrConfirm(() => {
+      setSelectedKelas(kelas);
+      setSelectedKodeMapel(kodeMapel);
+    });
   };
 
   // Cek Status Kunci Upload (Upload Lock — terisolasi per tahun & semester)
@@ -607,27 +634,32 @@ export default function GuruDashboard({
 
   const handleSetStep = useCallback(
     (step: number) => {
-      if ((activeStep === 3 || activeStep === 4) && step !== activeStep && !confirmIfDirty()) {
+      const proceed = () => {
+        // Sinkronkan dataNilai terbaru dari storage saat meninggalkan Langkah 3
+        // agar hasil auto-save senyap langsung terbaca di Langkah 4 & Langkah 5
+        if (activeStep === 3 && step !== 3 && selectedKelas && selectedKodeMapel) {
+          const fresh = getNilaiByKelasMapel(
+            madrasahId,
+            tahun,
+            semester,
+            selectedKelas,
+            selectedKodeMapel
+          );
+          setDataNilai(fresh);
+        }
+        setActiveStep(step);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("rapor_guru_active_step_v2", String(step));
+        }
+      };
+
+      if ((activeStep === 3 || activeStep === 4) && step !== activeStep) {
+        runIfCleanOrConfirm(proceed);
         return;
       }
-      // Sinkronkan dataNilai terbaru dari storage saat meninggalkan Langkah 3
-      // agar hasil auto-save senyap langsung terbaca di Langkah 4 & Langkah 5
-      if (activeStep === 3 && step !== 3 && selectedKelas && selectedKodeMapel) {
-        const fresh = getNilaiByKelasMapel(
-          madrasahId,
-          tahun,
-          semester,
-          selectedKelas,
-          selectedKodeMapel
-        );
-        setDataNilai(fresh);
-      }
-      setActiveStep(step);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("rapor_guru_active_step_v2", String(step));
-      }
+      proceed();
     },
-    [activeStep, confirmIfDirty, madrasahId, tahun, semester, selectedKelas, selectedKodeMapel]
+    [activeStep, runIfCleanOrConfirm, madrasahId, tahun, semester, selectedKelas, selectedKodeMapel]
   );
 
   // Tutup dropdown Excel saat klik di luar
@@ -811,20 +843,27 @@ export default function GuruDashboard({
 
   const handleContinueWorkCard = useCallback(
     (kelas: string, kodeMapel: string) => {
+      const proceed = () => {
+        setSelectedKelas(kelas);
+        setSelectedKodeMapel(kodeMapel);
+        setTipePenilaian("mapel");
+        if (activeStep !== 3) {
+          setActiveStep(3);
+        }
+      };
       const isDifferent =
         !isSameKelas(kelas, selectedKelas) ||
         kodeMapel.toLowerCase() !== selectedKodeMapel.toLowerCase();
       if (isDifferent) {
-        if (!confirmIfDirty()) return;
-        setSelectedKelas(kelas);
-        setSelectedKodeMapel(kodeMapel);
+        runIfCleanOrConfirm(proceed);
+        return;
       }
       setTipePenilaian("mapel");
       if (activeStep !== 3) {
         setActiveStep(3);
       }
     },
-    [selectedKelas, selectedKodeMapel, confirmIfDirty, activeStep]
+    [selectedKelas, selectedKodeMapel, runIfCleanOrConfirm, activeStep]
   );
 
   // =====================================================================
@@ -1181,38 +1220,42 @@ export default function GuruDashboard({
     }
   };
 
-  // Batalkan Kirim Nilai (Unlock per periode)
+  // Batalkan Kirim Nilai (Unlock per periode via ConfirmDialog)
   const handleBatalKirim = () => {
     if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
 
-    const confirmCancel = window.confirm(
-      `Buka kunci pengeditan nilai ${activeMapelObj.nama} (${selectedKelas})?\n\nAnda dapat mengedit kembali nilai siswa.`
-    );
-    if (!confirmCancel) return;
+    setConfirmDialog({
+      title: "Buka Kunci Pengeditan Nilai",
+      description: `Buka kunci pengeditan nilai ${activeMapelObj.nama} (Kelas ${selectedKelas})? Anda dapat mengedit kembali nilai siswa sebelum mengirim ulang ke Wali Kelas.`,
+      confirmLabel: "Ya, Buka Kunci",
+      tone: "warning",
+      onConfirm: () => {
+        setConfirmDialog(null);
+        const res = batalKirimNilai(
+          madrasahId,
+          selectedKodeMapel,
+          selectedKelas,
+          tahun,
+          semester
+        );
 
-    const res = batalKirimNilai(
-      madrasahId,
-      selectedKodeMapel,
-      selectedKelas,
-      tahun,
-      semester
-    );
-
-    if (res.success) {
-      const freshStatus = getStatusKirimNilai(
-        madrasahId,
-        selectedKodeMapel,
-        selectedKelas,
-        tahun,
-        semester
-      );
-      setStatusKirim(freshStatus);
-      setProgressVersion((v) => v + 1);
-      setNotification({
-        type: "success",
-        message: `Kunci nilai dibuka. Anda bebas mengedit kembali nilai siswa kelas ${selectedKelas}.`,
-      });
-    }
+        if (res.success) {
+          const freshStatus = getStatusKirimNilai(
+            madrasahId,
+            selectedKodeMapel,
+            selectedKelas,
+            tahun,
+            semester
+          );
+          setStatusKirim(freshStatus);
+          setProgressVersion((v) => v + 1);
+          setNotification({
+            type: "success",
+            message: `Kunci nilai dibuka. Anda bebas mengedit kembali nilai siswa kelas ${selectedKelas}.`,
+          });
+        }
+      },
+    });
   };
 
   // Unduh Excel Format Standar
@@ -1562,8 +1605,13 @@ export default function GuruDashboard({
             badgeColor: "bg-slate-100 text-slate-600",
             isActive: tipePenilaian === "mapel" && activeStep === 1,
             onClick: () => {
-              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
-              setTipePenilaian("mapel");
+              if (tipePenilaian !== "mapel") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(1);
+                });
+                return;
+              }
               handleSetStep(1);
             },
           },
@@ -1574,8 +1622,13 @@ export default function GuruDashboard({
             badge: `${formatWeightPct(bobot.bobot_formatif)}/${formatWeightPct(bobot.bobot_sts)}/${formatWeightPct(bobot.bobot_sas)}%`,
             isActive: tipePenilaian === "mapel" && activeStep === 2,
             onClick: () => {
-              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
-              setTipePenilaian("mapel");
+              if (tipePenilaian !== "mapel") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(2);
+                });
+                return;
+              }
               handleSetStep(2);
             },
           },
@@ -1592,8 +1645,13 @@ export default function GuruDashboard({
                   : "bg-slate-100 text-slate-600",
             isActive: tipePenilaian === "mapel" && activeStep === 3,
             onClick: () => {
-              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
-              setTipePenilaian("mapel");
+              if (tipePenilaian !== "mapel") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(3);
+                });
+                return;
+              }
               handleSetStep(3);
             },
           },
@@ -1608,8 +1666,13 @@ export default function GuruDashboard({
                 : "bg-slate-100 text-slate-600",
             isActive: tipePenilaian === "mapel" && activeStep === 4,
             onClick: () => {
-              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
-              setTipePenilaian("mapel");
+              if (tipePenilaian !== "mapel") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(4);
+                });
+                return;
+              }
               handleSetStep(4);
             },
           },
@@ -1623,8 +1686,13 @@ export default function GuruDashboard({
               : "bg-amber-50 text-amber-700",
             isActive: tipePenilaian === "mapel" && activeStep === 5,
             onClick: () => {
-              if (tipePenilaian !== "mapel" && !confirmIfDirty()) return;
-              setTipePenilaian("mapel");
+              if (tipePenilaian !== "mapel") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(5);
+                });
+                return;
+              }
               handleSetStep(5);
             },
           },
@@ -1657,8 +1725,8 @@ export default function GuruDashboard({
             badgeColor: "bg-teal-50 text-teal-700",
             isActive: tipePenilaian === "ekskul",
             onClick: () => {
-              if (tipePenilaian !== "ekskul" && confirmIfDirty()) {
-                setTipePenilaian("ekskul");
+              if (tipePenilaian !== "ekskul") {
+                runIfCleanOrConfirm(() => setTipePenilaian("ekskul"));
               }
             },
           },
@@ -1739,7 +1807,7 @@ export default function GuruDashboard({
       exactAssignedPairs.length,
       currentUser.role,
       currentUser.is_super_admin,
-      confirmIfDirty,
+      runIfCleanOrConfirm,
       handleSetStep,
       handleOpenKKTPModal,
       onOpenProfile,
@@ -2007,7 +2075,7 @@ export default function GuruDashboard({
                               type="button"
                               onClick={() => handleSetStep(st.num)}
                               aria-current={isActive ? "step" : undefined}
-                              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                              className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
                                 isActive
                                   ? "bg-emerald-50 text-emerald-900 font-semibold ring-1 ring-emerald-200"
                                   : st.done
@@ -2049,7 +2117,7 @@ export default function GuruDashboard({
                     disabled={activeStep <= 1}
                     onClick={() => handleSetStep(activeStep - 1)}
                     aria-label="Langkah sebelumnya"
-                    className="h-7 px-2 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors"
+                    className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] px-2.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center justify-center gap-1 transition-colors"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     <span className="hidden lg:inline">Kembali</span>
@@ -2059,7 +2127,7 @@ export default function GuruDashboard({
                     disabled={activeStep >= 5}
                     onClick={() => handleSetStep(activeStep + 1)}
                     aria-label="Langkah berikutnya"
-                    className="h-7 px-2 rounded-md text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors"
+                    className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] px-2.5 rounded-md text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-35 disabled:pointer-events-none inline-flex items-center justify-center gap-1 transition-colors"
                   >
                     <span className="hidden lg:inline">Lanjut</span>
                     <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2097,7 +2165,8 @@ export default function GuruDashboard({
                     ref={kelasSelectRef}
                     value={selectedKelas}
                     onChange={(e) => {
-                      if (confirmIfDirty()) setSelectedKelas(e.target.value);
+                      const nextKelas = e.target.value;
+                      runIfCleanOrConfirm(() => setSelectedKelas(nextKelas));
                     }}
                     className="ui-select font-semibold"
                   >
@@ -2124,7 +2193,8 @@ export default function GuruDashboard({
                     id="guru-select-mapel"
                     value={selectedKodeMapel}
                     onChange={(e) => {
-                      if (confirmIfDirty()) setSelectedKodeMapel(e.target.value);
+                      const nextMapel = e.target.value;
+                      runIfCleanOrConfirm(() => setSelectedKodeMapel(nextMapel));
                     }}
                     className="ui-select"
                   >
@@ -2213,7 +2283,7 @@ export default function GuruDashboard({
                       <button
                         type="button"
                         onClick={handleBatalKirim}
-                        className="btn-secondary px-2.5 py-1 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
+                        className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
                       >
                         <Unlock className="w-3.5 h-3.5 text-amber-700" />
                         <span>Buka Kunci</span>
@@ -2254,7 +2324,7 @@ export default function GuruDashboard({
                   <button
                     type="button"
                     onClick={() => setIsExcelDropdownOpen((prev) => !prev)}
-                    className="btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
+                    className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                     <span>Impor &amp; Ekspor Excel</span>
@@ -2425,7 +2495,7 @@ export default function GuruDashboard({
                             <div className="text-[10px] text-slate-500">
                               {isEffectiveLocked
                                 ? "Terkunci: Nilai sedang dikunci/terkirim"
-                                : "Pratinjau diff per-sel & dukungan PH1–PH6"}
+                                : "Pratinjau perubahan per-sel & dukungan PH1–PH6"}
                             </div>
                           </div>
                         </button>
@@ -2474,7 +2544,8 @@ export default function GuruDashboard({
                 <button
                   type="button"
                   onClick={() => setNotification(null)}
-                  className="text-slate-400 hover:text-slate-700 font-bold ml-2"
+                  aria-label="Tutup notifikasi"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-black/5 font-bold ml-2 shrink-0"
                 >
                   ✕
                 </button>
@@ -2877,8 +2948,8 @@ export default function GuruDashboard({
                             key={k}
                             type="button"
                             onClick={() => {
-                              if (!isSelected && confirmIfDirty()) {
-                                setSelectedKelas(k);
+                              if (!isSelected) {
+                                runIfCleanOrConfirm(() => setSelectedKelas(k));
                               }
                             }}
                             className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-2 ${
@@ -3778,6 +3849,17 @@ export default function GuruDashboard({
           initialAssignments={myAssignments}
           onSaveAssignments={handleSaveAssignments}
           canDismiss={true}
+        />
+
+        {/* DIALOG KONFIRMASI STANDAR */}
+        <ConfirmDialog
+          open={Boolean(confirmDialog)}
+          title={confirmDialog?.title ?? ""}
+          description={confirmDialog?.description ?? ""}
+          confirmLabel={confirmDialog?.confirmLabel ?? "Ya, Lanjutkan"}
+          tone={confirmDialog?.tone ?? "warning"}
+          onConfirm={() => confirmDialog?.onConfirm()}
+          onCancel={() => setConfirmDialog(null)}
         />
       </div>
 

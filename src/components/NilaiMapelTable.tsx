@@ -1447,13 +1447,13 @@ export default function NilaiMapelTable({
               onChange={e => setStudentSearch(e.target.value)}
               placeholder="Cari nama atau NIS..."
               aria-label="Cari siswa berdasarkan nama atau NIS"
-              className="w-full min-h-[36px] pl-8 pr-7 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] focus:bg-[var(--mcm-surface)] text-xs text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--mcm-primary)]/20 focus:border-[var(--mcm-primary)] transition-colors"
+              className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-10 sm:pr-7 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] focus:bg-[var(--mcm-surface)] text-xs text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--mcm-primary)]/20 focus:border-[var(--mcm-primary)] transition-colors"
             />
             {studentSearch && (
               <button
                 type="button"
                 onClick={() => setStudentSearch("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute right-0 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700"
                 aria-label="Hapus pencarian"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1466,7 +1466,7 @@ export default function NilaiMapelTable({
             type="button"
             onClick={() => setFilterUnfilled(prev => !prev)}
             aria-pressed={filterUnfilled}
-            className={`min-h-[36px] px-2.5 rounded-[var(--mcm-radius-sm)] border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 tabular-nums ${
+            className={`min-h-[44px] sm:min-h-[36px] px-2.5 rounded-[var(--mcm-radius-sm)] border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 tabular-nums ${
               filterUnfilled
                 ? "bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border-[var(--mcm-warning-border)]"
                 : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
@@ -1485,7 +1485,7 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => handleToggleViewMode("lengkap")}
-              className={`px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
+              className={`min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
                 viewMode === "lengkap"
                   ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
                   : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
@@ -1496,7 +1496,7 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => handleToggleViewMode("ringkas")}
-              className={`px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
+              className={`min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
                 viewMode === "ringkas"
                   ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
                   : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
@@ -1512,7 +1512,7 @@ export default function NilaiMapelTable({
               type="button"
               onClick={() => setMobileCardView(false)}
               aria-pressed={!mobileCardView}
-              className={`px-2 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1 ${
+              className={`min-h-[44px] px-3 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1.5 ${
                 !mobileCardView
                   ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
                   : "text-[var(--mcm-text-muted)]"
@@ -1525,7 +1525,7 @@ export default function NilaiMapelTable({
               type="button"
               onClick={() => setMobileCardView(true)}
               aria-pressed={mobileCardView}
-              className={`px-2 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1 ${
+              className={`min-h-[44px] px-3 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1.5 ${
                 mobileCardView
                   ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
                   : "text-[var(--mcm-text-muted)]"
@@ -1543,7 +1543,7 @@ export default function NilaiMapelTable({
                 type="button"
                 onClick={handleUndo}
                 disabled={undoStack.length === 0}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 title="Urungkan perubahan terakhir (Ctrl+Z)"
                 aria-label="Urungkan perubahan terakhir"
               >
@@ -1553,7 +1553,7 @@ export default function NilaiMapelTable({
                 type="button"
                 onClick={handleRedo}
                 disabled={redoStack.length === 0}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 title="Ulangi perubahan (Ctrl+Y)"
                 aria-label="Ulangi perubahan"
               >
@@ -1639,7 +1639,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       onDownloadTemplate();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                   >
                     <Download className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
                     <span>Unduh Template</span>
@@ -1655,7 +1655,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       onOpenImport();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
                   >
                     <Upload className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
                     <span>Impor</span>
@@ -1670,7 +1670,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       onExportExcel();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
                     <span>Ekspor</span>
@@ -1731,7 +1731,7 @@ export default function NilaiMapelTable({
                       }
                       onOpenBobot();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
                   >
                     <Sliders className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
                     <span>Atur Bobot Penilaian</span>
@@ -1746,7 +1746,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       setShowSelfReport(prev => !prev);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center justify-between gap-2"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center justify-between gap-2"
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <BookOpen className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
@@ -1766,7 +1766,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       onOpenHistory();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                   >
                     <History className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
                     <span>Riwayat Perubahan &amp; Impor</span>
