@@ -2716,9 +2716,19 @@ export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {
   );
 }
 
+function compareSiswaNamaAZ(a: { nama_siswa?: string; nis?: string }, b: { nama_siswa?: string; nis?: string }): number {
+  const nameA = (a.nama_siswa || "").trim();
+  const nameB = (b.nama_siswa || "").trim();
+  const cmp = nameA.localeCompare(nameB, "id", { sensitivity: "base" });
+  if (cmp !== 0) return cmp;
+  return (a.nis || "").localeCompare(b.nis || "", "id", { numeric: true });
+}
+
 export function getSiswaByKelas(madrasahId: MadrasahId, kelas: string): Siswa[] {
   const siswa = getAllSiswa(madrasahId);
-  return siswa.filter((s) => isSameKelas(s.kelas, kelas));
+  return siswa
+    .filter((s) => isSameKelas(s.kelas, kelas))
+    .sort(compareSiswaNamaAZ);
 }
 
 // =====================================================================

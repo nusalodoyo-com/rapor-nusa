@@ -4,6 +4,16 @@ import { getLeggerDataByKelas, getWaliKelasByKelas } from "@/lib/storage";
 import { calculateKatrolBatch, getStandardKKM } from "@/lib/grading";
 import { extractExcelCellValue, normalizeStudentName } from "./importEngine";
 
+function sortByNamaSiswaAZ<T extends { nama_siswa?: string; nama?: string; nis?: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const nameA = (a.nama_siswa ?? a.nama ?? "").trim();
+    const nameB = (b.nama_siswa ?? b.nama ?? "").trim();
+    const cmp = nameA.localeCompare(nameB, "id", { sensitivity: "base" });
+    if (cmp !== 0) return cmp;
+    return (a.nis || "").localeCompare(b.nis || "", "id", { numeric: true });
+  });
+}
+
 const LOCKED_FILL: ExcelJS.Fill = {
   type: "pattern",
   pattern: "solid",
@@ -224,7 +234,8 @@ function resolveBatchScores(
 }
 
 function buildRdmHarianWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
-  const { kelas, namaMapel, dataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
@@ -309,7 +320,8 @@ function buildRdmHarianWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
 }
 
 function buildRdmSumatifWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
-  const { kelas, namaMapel, dataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
@@ -418,7 +430,8 @@ function buildRdmSingleSheetWorkbook(
   sheetType: "PAS" | "PTS",
   options: RdmTemplateOptions
 ): ExcelJS.Workbook {
-  const { kelas, namaMapel, semester, tahun, dataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, semester, tahun, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
@@ -696,7 +709,7 @@ export async function downloadExcelMapel(
   });
 
   // Baris 4+: Data Siswa
-  data.forEach((s) => {
+  sortByNamaSiswaAZ(data).forEach((s) => {
     const r = ws.addRow([
       s.nis,
       s.nama_siswa,
@@ -812,7 +825,7 @@ export async function downloadTemplateTerintegrasi(
   });
 
   // Baris 4+: Data Siswa
-  data.forEach((s) => {
+  sortByNamaSiswaAZ(data).forEach((s) => {
     const r = ws.addRow([
       s.nis,
       s.nama_siswa,
@@ -869,7 +882,7 @@ export async function downloadExcelEkskul(
     cell.alignment = { vertical: "middle", horizontal: "center" };
   });
 
-  data.forEach((s) => {
+  sortByNamaSiswaAZ(data).forEach((s) => {
     const r = ws.addRow([s.nis, s.nama_siswa, s.predikat || "Baik", s.keterangan || ""]);
     r.getCell(1).fill = LOCKED_FILL;
     r.getCell(1).font = LOCKED_FONT;
@@ -904,7 +917,7 @@ export async function downloadExcelWali(
     cell.alignment = { vertical: "middle", horizontal: "center" };
   });
 
-  data.forEach((s) => {
+  sortByNamaSiswaAZ(data).forEach((s) => {
     const r = ws.addRow([
       s.nis,
       s.nama_siswa,
@@ -1377,7 +1390,7 @@ export async function downloadBulkLeggerExcel(
     ws.mergeCells(5, colIdx + 6, 6, colIdx + 6); // Catatan Wali
 
     // 3. Data Rows
-    leggerData.siswa.forEach((s, idx) => {
+    sortByNamaSiswaAZ(leggerData.siswa).forEach((s, idx) => {
       const dataRowValues: any[] = [
         idx + 1,
         s.nis,
@@ -1533,7 +1546,8 @@ export async function downloadLeggerExcel(
   ws.mergeCells(6, jmlCol + 6, 7, jmlCol + 6); // Keputusan / Catatan
 
   // Data Siswa
-  leggerData.siswa.forEach((s, idx) => {
+  const sortedLeggerSiswa = sortByNamaSiswaAZ(leggerData.siswa);
+  sortedLeggerSiswa.forEach((s, idx) => {
     const rowVals: any[] = [
       idx + 1,
       s.nis,
@@ -1718,7 +1732,7 @@ export async function downloadLeggerExcel(
     cIdx += 4;
   });
 
-  leggerData.siswa.forEach((s, idx) => {
+  sortedLeggerSiswa.forEach((s, idx) => {
     const vals: any[] = [idx + 1, s.nis, s.nama];
     mapels.forEach(m => {
       const det = s.mapelDetails[m.kode_mapel];
