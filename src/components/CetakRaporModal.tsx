@@ -11,7 +11,19 @@ import {
   saveUserTtd,
   getWaliKelasByKelas,
 } from "@/lib/storage";
-import { getFaseFromKelas } from "@/lib/grading";
+import { getFaseFromKelas, isSameKelas } from "@/lib/grading";
+
+function getTopTenRanking(ranking: unknown): number | null {
+  if (typeof ranking !== "number" || !Number.isFinite(ranking)) return null;
+  const rankInt = Math.trunc(ranking);
+  return rankInt >= 1 && rankInt <= 10 ? rankInt : null;
+}
+
+function hasValidStudentScore(s: SiswaLegger): boolean {
+  const hasTotal = typeof s.totalScore === "number" && Number.isFinite(s.totalScore) && s.totalScore > 0;
+  const hasAvg = typeof s.averageScore === "number" && Number.isFinite(s.averageScore) && s.averageScore > 0;
+  return hasTotal || hasAvg;
+}
 
 interface Props {
   isOpen: boolean;
@@ -55,32 +67,52 @@ export default function CetakRaporModal({
   const [ttdVersion, setTtdVersion] = useState(0);
   const [ttdBase64, setTtdBase64] = useState<string>("");
 
+  const allSiswa = useMemo(
+    () => (Array.isArray(leggerData?.siswa) ? leggerData.siswa : []),
+    [leggerData]
+  );
+  const allMapel = useMemo(
+    () => (Array.isArray(leggerData?.mapel) ? leggerData.mapel : []),
+    [leggerData]
+  );
+
   // Reset selectedNis saat modal dibuka, ganti kelas, ganti leggerData, atau menerima initialNis
   useEffect(() => {
-    if (!isOpen || !leggerData || leggerData.siswa.length === 0) return;
+    if (!isOpen || allSiswa.length === 0) return;
 
-    if (initialNis && leggerData.siswa.some((s) => s.nis === initialNis)) {
+    if (initialNis && allSiswa.some((s) => s.nis === initialNis)) {
       setSelectedNis(initialNis);
       return;
     }
 
     setSelectedNis((prev) => {
-      if (prev && leggerData.siswa.some((s) => s.nis === prev)) {
+      if (prev && allSiswa.some((s) => s.nis === prev)) {
         return prev;
       }
-      return leggerData.siswa[0].nis;
+      return allSiswa[0].nis;
     });
-  }, [isOpen, kelas, leggerData, initialNis]);
+  }, [isOpen, kelas, allSiswa, initialNis]);
 
-  // Resolve Wali Kelas asli untuk kelas ini (tidak memakai nama Admin/Kamad)
+  // Resolve Wali Kelas asli untuk kelas ini (tidak pernah memakai nama Admin Utama / admin_mts / admin_ma / Kamad)
   const waliInfo = useMemo(() => {
     if (!isOpen || !kelas) return null;
     return getWaliKelasByKelas(config.id, kelas);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.id, kelas, isOpen, ttdVersion]);
 
+  const isPrivilegedObserver =
+    !currentUser ||
+    currentUser.role === "admin" ||
+    currentUser.role === "kamad" ||
+    currentUser.role === "guru" ||
+    Boolean(currentUser.is_super_admin);
+
   const fallbackWaliUser =
-    currentUser && currentUser.role !== "admin" && currentUser.role !== "kamad"
+    !isPrivilegedObserver &&
+    (!currentUser.kelas_diampu ||
+      currentUser.kelas_diampu
+        .split(",")
+        .some((k) => isSameKelas(k.trim(), kelas)))
       ? currentUser
       : null;
 
@@ -113,24 +145,23 @@ export default function CetakRaporModal({
     if (!leggerData || !leggerData.success) {
       return { gradedMapelCount: 0, totalMapelCount: 0 };
     }
-    const mapels = leggerData.mapel || [];
-    const students = leggerData.siswa || [];
+    const isPos = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0;
     let graded = 0;
-    for (const m of mapels) {
-      const hasAny = students.some((s) => {
+    for (const m of allMapel) {
+      const hasAny = allSiswa.some((s) => {
         const det = s.mapelDetails?.[m.kode_mapel];
         return (
-          (s.scores?.[m.kode_mapel] ?? 0) > 0 ||
-          (det?.nilai_akhir ?? 0) > 0 ||
-          (det?.lm ?? 0) > 0 ||
-          (det?.sts ?? 0) > 0 ||
-          (det?.sas ?? 0) > 0
+          isPos(s.scores?.[m.kode_mapel]) ||
+          isPos(det?.nilai_akhir) ||
+          isPos(det?.lm) ||
+          isPos(det?.sts) ||
+          isPos(det?.sas)
         );
       });
       if (hasAny) graded++;
     }
-    return { gradedMapelCount: graded, totalMapelCount: mapels.length };
-  }, [leggerData]);
+    return { gradedMapelCount: graded, totalMapelCount: allMapel.length };
+  }, [leggerData, allMapel, allSiswa]);
 
   // Pulihkan state setelah batch print selesai
   useEffect(() => {
@@ -144,8 +175,13 @@ export default function CetakRaporModal({
 
   if (!isOpen) return null;
 
-  const canSwitchKelas = Boolean(allKelas && allKelas.length > 0 && onChangeKelas);
-  const hasLegger = Boolean(leggerData && leggerData.success && leggerData.siswa.length > 0);
+  const selectableKelas = Array.isArray(allKelas)
+    ? kelas && !allKelas.includes(kelas)
+      ? [kelas, ...allKelas]
+      : allKelas
+    : [];
+  const canSwitchKelas = Boolean(selectableKelas.length > 0 && onChangeKelas);
+  const hasLegger = Boolean(leggerData && leggerData.success && allSiswa.length > 0);
 
   if (!hasLegger || !leggerData) {
     const semEmptyLabel = semester === "1" ? "Gasal" : "Genap";
@@ -165,7 +201,7 @@ export default function CetakRaporModal({
               <X className="w-4 h-4" />
             </button>
           </div>
-          {canSwitchKelas && allKelas && onChangeKelas && (
+          {canSwitchKelas && onChangeKelas && (
             <div>
               <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
                 Pilih Kelas:
@@ -175,7 +211,7 @@ export default function CetakRaporModal({
                 onChange={(e) => onChangeKelas(e.target.value)}
                 className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
               >
-                {allKelas.map((k) => (
+                {selectableKelas.map((k) => (
                   <option key={k} value={k}>
                     Kelas {k}
                   </option>
@@ -193,8 +229,10 @@ export default function CetakRaporModal({
   }
 
   const currentSiswa =
-    leggerData.siswa.find((s) => s.nis === selectedNis) || leggerData.siswa[0];
-  const totalSiswa = leggerData.siswa.length;
+    allSiswa.find((s) => s.nis === selectedNis) || allSiswa[0];
+  const totalSiswa = allSiswa.length;
+  const currentTopRank = currentSiswa ? getTopTenRanking(currentSiswa.ranking) : null;
+  const currentHasScore = currentSiswa ? hasValidStudentScore(currentSiswa) : false;
   const isMts = config.id === "mts";
   const semLabel = semester === "1" ? "Gasal" : "Genap";
   const cleanTahun = tahun.replace("/", "-");
@@ -245,7 +283,7 @@ export default function CetakRaporModal({
 
   // Cetak Semua Siswa 1 Kelas (Batch Print)
   const handlePrintBatch = () => {
-    if (leggerData.siswa.length === 0) return;
+    if (allSiswa.length === 0) return;
     const originalTitle = document.title;
     document.title = `${modeFileTag}_Semua_Siswa_Kelas_${kelas}_${semLabel}_${cleanTahun}`;
     setIsBatchPrinting(true);
@@ -573,7 +611,7 @@ export default function CetakRaporModal({
         semester={semester}
         tahun={tahun}
         config={config}
-        allMapel={leggerData.mapel}
+        allMapel={allMapel}
         totalSiswa={totalSiswa}
         mode={raporMode}
         waliNama={waliNama}
@@ -587,7 +625,7 @@ export default function CetakRaporModal({
         semester={semester}
         tahun={tahun}
         config={config}
-        allMapel={leggerData.mapel}
+        allMapel={allMapel}
         totalSiswa={totalSiswa}
         mode={raporMode}
         waliNama={waliNama}
@@ -602,7 +640,7 @@ export default function CetakRaporModal({
     return renderRaporSheet(siswa);
   };
 
-  const studentsToRender = isBatchPrinting ? leggerData.siswa : [currentSiswa];
+  const studentsToRender = isBatchPrinting ? allSiswa : currentSiswa ? [currentSiswa] : [];
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:static print:bg-white print:overflow-visible print:block">
@@ -637,7 +675,7 @@ export default function CetakRaporModal({
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Class & Student Selector */}
             <div className="flex flex-wrap items-end gap-2.5 flex-1 min-w-[220px]">
-              {canSwitchKelas && allKelas && onChangeKelas && (
+              {canSwitchKelas && onChangeKelas && (
                 <div className="w-36 flex-shrink-0">
                   <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
                     Kelas:
@@ -647,7 +685,7 @@ export default function CetakRaporModal({
                     onChange={(e) => onChangeKelas(e.target.value)}
                     className="w-full text-xs py-1.5 px-2.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
                   >
-                    {allKelas.map((k) => (
+                    {selectableKelas.map((k) => (
                       <option key={k} value={k}>
                         Kelas {k}
                       </option>
@@ -657,20 +695,44 @@ export default function CetakRaporModal({
               )}
 
               <div className="flex-1 min-w-[200px] max-w-md">
-                <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
-                  Pilih Siswa ({config.jenjang} &bull; Kelas {kelas}):
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[11px] font-bold text-slate-700 uppercase block">
+                    Pilih Siswa ({config.jenjang} &bull; Kelas {kelas}):
+                  </label>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      currentTopRank !== null
+                        ? "bg-amber-50 text-amber-900 border-amber-300"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                    }`}
+                    title="Peringkat kelas ditampilkan khusus untuk Peringkat 1–10"
+                  >
+                    {currentTopRank !== null
+                      ? `Ranking ${currentTopRank}`
+                      : currentHasScore
+                        ? "Peringkat: -"
+                        : "Belum Bernilai"}
+                  </span>
+                </div>
                 <select
                   value={currentSiswa?.nis || ""}
                   onChange={(e) => setSelectedNis(e.target.value)}
                   className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
                 >
-                  {leggerData.siswa.map((s, idx) => (
-                    <option key={s.nis} value={s.nis}>
-                      {idx + 1}. {s.nama} (NIS: {s.nis}) —{" "}
-                      {s.ranking > 0 ? `Ranking ${s.ranking}` : "Belum Bernilai"}
-                    </option>
-                  ))}
+                  {allSiswa.map((s, idx) => {
+                    const rank10 = getTopTenRanking(s.ranking);
+                    const rankText =
+                      rank10 !== null
+                        ? `Ranking ${rank10}`
+                        : hasValidStudentScore(s)
+                          ? "-"
+                          : "Belum Bernilai";
+                    return (
+                      <option key={s.nis} value={s.nis}>
+                        {idx + 1}. {s.nama} (NIS: {s.nis}) — {rankText}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             </div>

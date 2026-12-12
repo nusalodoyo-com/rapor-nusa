@@ -24,6 +24,27 @@ interface Props {
   ttdBase64?: string;
 }
 
+function safePositiveScore(val: unknown): number | null {
+  if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) return null;
+  return val;
+}
+
+function getTopTenRanking(ranking: unknown): number | null {
+  if (typeof ranking !== "number" || !Number.isFinite(ranking)) return null;
+  const rankInt = Math.trunc(ranking);
+  return rankInt >= 1 && rankInt <= 10 ? rankInt : null;
+}
+
+type ScoreColumnKey = "lm" | "sts" | "sas" | "murni" | "na" | "pred";
+
+interface ScoreColumnDef {
+  key: ScoreColumnKey;
+  label: string;
+  width: string;
+  headerClass: string;
+  legend: string;
+}
+
 function formatCapaianKompetensi(det?: MapelDetail): string {
   const catatan = det?.catatan_mapel?.trim() || "";
   const materi =
@@ -119,9 +140,79 @@ export default function RaporMaTemplate({
 
   // Urutkan mapel berdasarkan urutan KMA 1503 & kecualikan LDP (EDP/ADP) dari tabel A
   // karena LDP ditampilkan pada bagian khusus D. Layanan Pengembangan Bahasa (LDP)
-  const nonLdpMapel = [...allMapel]
+  const safeMapel = Array.isArray(allMapel) ? allMapel : [];
+  const nonLdpMapel = [...safeMapel]
     .filter((m) => !isLanguageDevMapel(m.kode_mapel, m.nama_mapel))
     .sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999));
+
+  // Kolom nilai aktif: Semester (SAS) hanya menampilkan LM, SAS, NA; Tengah Semester (STS) menampilkan LM, STS, NA
+  const isStsMode = mode === "sts";
+  const showLmCol = true;
+  const showStsCol = isStsMode;
+  const showSasCol = !isStsMode;
+  const showMurniCol = false;
+  const showNaCol = true;
+  const showPredCol = false;
+
+  const activeValueCols: ScoreColumnDef[] = [
+    showLmCol
+      ? {
+          key: "lm",
+          label: "LM",
+          width: "11mm",
+          headerClass: "",
+          legend: "Rata-rata Nilai Harian (PH1–PH6)",
+        }
+      : null,
+    showStsCol
+      ? {
+          key: "sts",
+          label: "STS",
+          width: "11mm",
+          headerClass: "",
+          legend: "Sumatif Tengah Semester (UTS)",
+        }
+      : null,
+    showSasCol
+      ? {
+          key: "sas",
+          label: "SAS",
+          width: "11mm",
+          headerClass: "",
+          legend: "Sumatif Akhir Semester (UAS)",
+        }
+      : null,
+    showMurniCol
+      ? {
+          key: "murni",
+          label: "Murni",
+          width: "11.5mm",
+          headerClass: "bg-slate-100",
+          legend: "Nilai akhir asli hasil bobot sebelum penyesuaian KKM",
+        }
+      : null,
+    showNaCol
+      ? {
+          key: "na",
+          label: "NA",
+          width: "11.5mm",
+          headerClass: "bg-emerald-100/80",
+          legend: "Nilai Akhir Rapor (setelah penyesuaian KKM bila diperlukan)",
+        }
+      : null,
+    showPredCol
+      ? {
+          key: "pred",
+          label: "Pred",
+          width: "9.5mm",
+          headerClass: "",
+          legend: "Predikat capaian nilai (A, B, C, D)",
+        }
+      : null,
+  ].filter((col): col is ScoreColumnDef => col !== null);
+
+  const valueColCount = activeValueCols.length;
+  const totalTableCols = 2 + valueColCount + 1;
 
   // Deteksi 4 rumpun PAI dalam Kelompok A
   const isPai = (m: Mapel) => {
@@ -137,43 +228,89 @@ export default function RaporMaTemplate({
   const kelompokC = nonLdpMapel.filter((m) => m.kelompok !== "A" && m.kelompok !== "B");
 
   // Data LDP riil dari siswa.mapelDetails (tanpa nilai palsu)
-  const edpDet = siswa.mapelDetails["EDP"] || siswa.mapelDetails["edp"];
-  const adpDet = siswa.mapelDetails["ADP"] || siswa.mapelDetails["adp"];
+  const edpDet = siswa.mapelDetails?.["EDP"] || siswa.mapelDetails?.["edp"];
+  const adpDet = siswa.mapelDetails?.["ADP"] || siswa.mapelDetails?.["adp"];
   const edpSummary = summarizeLdpSkills(edpDet?.sub_skills);
   const adpSummary = summarizeLdpSkills(adpDet?.sub_skills);
 
+  const totalScoreVal = safePositiveScore(siswa.totalScore);
+  const avgScoreVal = safePositiveScore(siswa.averageScore);
+  const topRank = getTopTenRanking(siswa.ranking);
+  const safeTotalSiswa = safePositiveScore(totalSiswa);
+  const sakitVal = safePositiveScore(siswa.sakit);
+  const izinVal = safePositiveScore(siswa.izin);
+  const alphaVal = safePositiveScore(siswa.alpha);
+
   const renderScoreCells = (m: Mapel) => {
-    const det = siswa.mapelDetails[m.kode_mapel];
-    const lmVal = det && det.lm > 0 ? det.lm : "-";
-    const stsVal = det && det.sts > 0 ? det.sts : "-";
-    const sasVal = det && det.sas > 0 ? det.sas : "-";
-    const rawNaMurni = det?.na_murni ?? 0;
-    const naMurniVal = rawNaMurni > 0 ? rawNaMurni : "-";
-    const rawNa = det?.nilai_akhir ?? siswa.scores[m.kode_mapel] ?? 0;
-    const naVal = rawNa > 0 ? rawNa : "-";
-    const predVal = rawNa > 0 ? det?.predikat || "-" : "-";
-    const kkm = det?.kkm_efektif ?? m.kkm ?? getStandardKKM(m.kode_mapel, m.nama_mapel);
-    const isUnderKkm = rawNa > 0 && rawNa < kkm;
+    const det = siswa.mapelDetails?.[m.kode_mapel];
+    const lmVal = safePositiveScore(det?.lm) ?? "-";
+    const stsVal = safePositiveScore(det?.sts) ?? "-";
+    const sasVal = safePositiveScore(det?.sas) ?? "-";
+    const naMurniVal = safePositiveScore(det?.na_murni) ?? "-";
+    const rawNa =
+      safePositiveScore(det?.nilai_akhir) ?? safePositiveScore(siswa.scores?.[m.kode_mapel]);
+    const naVal = rawNa ?? "-";
+    const predVal = rawNa !== null ? det?.predikat || "-" : "-";
+    const candidateKkm = det?.kkm_efektif ?? m.kkm;
+    const kkm =
+      typeof candidateKkm === "number" && Number.isFinite(candidateKkm) && candidateKkm > 0
+        ? candidateKkm
+        : getStandardKKM(m.kode_mapel, m.nama_mapel);
+    const isUnderKkm = rawNa !== null && rawNa < kkm;
     const capaian = formatCapaianKompetensi(det);
 
     return (
       <>
-        <td className="border border-slate-900 py-0.5 text-center font-mono">{lmVal}</td>
-        <td className="border border-slate-900 py-0.5 text-center font-mono">{stsVal}</td>
-        <td className="border border-slate-900 py-0.5 text-center font-mono">{sasVal}</td>
-        <td className="border border-slate-900 py-0.5 text-center font-mono text-slate-700 bg-slate-50/70">
-          {naMurniVal}
-        </td>
-        <td
-          className={`border border-slate-900 py-0.5 text-center font-mono font-bold ${
-            isUnderKkm ? "text-rose-700 bg-rose-50/40" : "text-emerald-950 bg-emerald-50/40"
-          }`}
-        >
-          {naVal}
-        </td>
-        <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">
-          {predVal}
-        </td>
+        {activeValueCols.map((col) => {
+          if (col.key === "lm") {
+            return (
+              <td key="lm" className="border border-slate-900 py-0.5 text-center font-mono">
+                {lmVal}
+              </td>
+            );
+          }
+          if (col.key === "sts") {
+            return (
+              <td key="sts" className="border border-slate-900 py-0.5 text-center font-mono">
+                {stsVal}
+              </td>
+            );
+          }
+          if (col.key === "sas") {
+            return (
+              <td key="sas" className="border border-slate-900 py-0.5 text-center font-mono">
+                {sasVal}
+              </td>
+            );
+          }
+          if (col.key === "murni") {
+            return (
+              <td
+                key="murni"
+                className="border border-slate-900 py-0.5 text-center font-mono text-slate-700 bg-slate-50/70"
+              >
+                {naMurniVal}
+              </td>
+            );
+          }
+          if (col.key === "na") {
+            return (
+              <td
+                key="na"
+                className={`border border-slate-900 py-0.5 text-center font-mono font-bold ${
+                  isUnderKkm ? "text-rose-700 bg-rose-50/40" : "text-emerald-950 bg-emerald-50/40"
+                }`}
+              >
+                {naVal}
+              </td>
+            );
+          }
+          return (
+            <td key="pred" className="border border-slate-900 py-0.5 text-center font-mono font-bold">
+              {predVal}
+            </td>
+          );
+        })}
         <td className="border border-slate-900 py-0.5 px-1.5 text-[7.5pt] leading-snug text-slate-700 break-words">
           {capaian}
         </td>
@@ -250,14 +387,11 @@ export default function RaporMaTemplate({
 
         <table className="w-full text-[8pt] border border-slate-900 border-collapse table-fixed leading-tight">
           <colgroup>
-            <col style={{ width: "6.5mm" }} />
-            <col style={{ width: "41mm" }} />
-            <col style={{ width: "9mm" }} />
-            <col style={{ width: "9mm" }} />
-            <col style={{ width: "9mm" }} />
-            <col style={{ width: "11.5mm" }} />
-            <col style={{ width: "9.5mm" }} />
-            <col style={{ width: "9.5mm" }} />
+            <col style={{ width: "7mm" }} />
+            <col style={{ width: "46mm" }} />
+            {activeValueCols.map((col) => (
+              <col key={col.key} style={{ width: col.width }} />
+            ))}
             <col />
           </colgroup>
           <thead>
@@ -270,7 +404,7 @@ export default function RaporMaTemplate({
               </th>
               <th
                 className="border border-slate-900 py-0.5 px-1 text-center whitespace-nowrap"
-                colSpan={6}
+                colSpan={valueColCount}
               >
                 Capaian Nilai
               </th>
@@ -279,16 +413,14 @@ export default function RaporMaTemplate({
               </th>
             </tr>
             <tr className="bg-emerald-50/80 text-slate-900 border-b border-slate-900 font-bold text-center text-[7pt]">
-              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">LM</th>
-              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">STS</th>
-              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">SAS</th>
-              <th className="border border-slate-900 py-0.5 px-0.5 bg-slate-100 whitespace-nowrap">
-                Murni
-              </th>
-              <th className="border border-slate-900 py-0.5 px-0.5 bg-emerald-100/80 whitespace-nowrap">
-                NA
-              </th>
-              <th className="border border-slate-900 py-0.5 px-0.5 whitespace-nowrap">Pred</th>
+              {activeValueCols.map((col) => (
+                <th
+                  key={col.key}
+                  className={`border border-slate-900 py-0.5 px-0.5 whitespace-nowrap ${col.headerClass}`}
+                >
+                  {col.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -296,7 +428,7 @@ export default function RaporMaTemplate({
             {kelompokA.length > 0 && (
               <>
                 <tr className="bg-slate-100 font-bold text-slate-900">
-                  <td colSpan={9} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+                  <td colSpan={totalTableCols} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                     Kelompok A (Pendidikan Agama Islam &amp; Bahasa Arab)
                   </td>
                 </tr>
@@ -311,7 +443,7 @@ export default function RaporMaTemplate({
                         1
                       </td>
                       <td
-                        colSpan={8}
+                        colSpan={totalTableCols - 1}
                         className="border border-slate-900 py-0.5 px-2 font-bold text-slate-900 bg-slate-50 text-[8pt]"
                       >
                         Pendidikan Agama Islam
@@ -349,7 +481,7 @@ export default function RaporMaTemplate({
             {kelompokB.length > 0 && (
               <>
                 <tr className="bg-slate-100 font-bold text-slate-900">
-                  <td colSpan={9} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+                  <td colSpan={totalTableCols} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                     Kelompok B (Mata Pelajaran Umum)
                   </td>
                 </tr>
@@ -371,7 +503,7 @@ export default function RaporMaTemplate({
             {kelompokC.length > 0 && (
               <>
                 <tr className="bg-slate-100 font-bold text-slate-900">
-                  <td colSpan={9} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
+                  <td colSpan={totalTableCols} className="border border-slate-900 py-0.5 px-2 text-[8pt]">
                     Kelompok C (Peminatan, Pilihan &amp; Muatan Lokal KMA 1503/2025)
                   </td>
                 </tr>
@@ -394,44 +526,43 @@ export default function RaporMaTemplate({
               <td colSpan={2} className="border border-slate-900 py-1 px-2 text-left uppercase text-[8pt]">
                 Jumlah / Rata-Rata Nilai
               </td>
-              <td colSpan={3} className="border border-slate-900 py-1 px-1.5 text-center font-mono text-[8pt]">
-                Jml: <strong>{siswa.totalScore > 0 ? siswa.totalScore : "-"}</strong>
-              </td>
-              <td colSpan={3} className="border border-slate-900 py-1 px-1.5 text-center font-mono text-[8pt]">
-                Rata: <strong>{siswa.averageScore > 0 ? siswa.averageScore : "-"}</strong>
+              <td
+                colSpan={valueColCount}
+                className="border border-slate-900 py-1 px-1.5 text-center font-mono text-[7.5pt]"
+              >
+                <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
+                  <span>
+                    Jml: <strong>{totalScoreVal ?? "-"}</strong>
+                  </span>
+                  <span className="text-slate-400">|</span>
+                  <span>
+                    Rata: <strong>{avgScoreVal ?? "-"}</strong>
+                  </span>
+                </div>
               </td>
               <td className="border border-slate-900 py-1 px-2 text-left font-mono text-[8pt]">
                 Peringkat Kelas:{" "}
                 <strong className="text-emerald-950">
-                  {siswa.ranking > 0 ? `${siswa.ranking} dari ${totalSiswa} Siswa` : "-"}
+                  {topRank !== null
+                    ? safeTotalSiswa !== null
+                      ? `${topRank} dari ${safeTotalSiswa} Siswa`
+                      : `${topRank}`
+                    : "-"}
                 </strong>
               </td>
             </tr>
           </tbody>
         </table>
 
-        {/* Keterangan Kolom Nilai */}
+        {/* Keterangan Kolom Nilai (dinamis sesuai kolom aktif) */}
         <div className="mt-1.5 border border-slate-300 bg-slate-50/70 px-2.5 py-1.5 text-[7pt] text-slate-700 leading-snug break-inside-avoid">
           <div className="font-bold text-slate-900 mb-0.5">Keterangan Kolom Nilai:</div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
-            <span>
-              &bull; <strong>LM</strong> = Rata-rata Nilai Harian (PH1–PH6)
-            </span>
-            <span>
-              &bull; <strong>Murni</strong> = Nilai akhir asli hasil bobot sebelum penyesuaian KKM
-            </span>
-            <span>
-              &bull; <strong>STS</strong> = Sumatif Tengah Semester (UTS)
-            </span>
-            <span>
-              &bull; <strong>NA</strong> = Nilai Akhir Rapor (setelah penyesuaian KKM bila diperlukan)
-            </span>
-            <span>
-              &bull; <strong>SAS</strong> = Sumatif Akhir Semester (UAS)
-            </span>
-            <span>
-              &bull; <strong>Pred</strong> = Predikat capaian nilai (A, B, C, D)
-            </span>
+          <div className="flex flex-wrap gap-x-5 gap-y-0.5">
+            {activeValueCols.map((col) => (
+              <span key={col.key}>
+                &bull; <strong>{col.label}</strong> = {col.legend}
+              </span>
+            ))}
           </div>
         </div>
       </div>
@@ -459,7 +590,7 @@ export default function RaporMaTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono">1</td>
                   <td className="border border-slate-900 py-0.5 px-1.5">Sakit</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">
-                    {siswa.sakit > 0 ? siswa.sakit : "-"}
+                    {sakitVal ?? "-"}
                   </td>
                   <td className="border border-slate-900 py-0.5 text-center">Hari</td>
                 </tr>
@@ -467,7 +598,7 @@ export default function RaporMaTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono">2</td>
                   <td className="border border-slate-900 py-0.5 px-1.5">Izin</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">
-                    {siswa.izin > 0 ? siswa.izin : "-"}
+                    {izinVal ?? "-"}
                   </td>
                   <td className="border border-slate-900 py-0.5 text-center">Hari</td>
                 </tr>
@@ -475,7 +606,7 @@ export default function RaporMaTemplate({
                   <td className="border border-slate-900 py-0.5 text-center font-mono">3</td>
                   <td className="border border-slate-900 py-0.5 px-1.5">Tanpa Keterangan</td>
                   <td className="border border-slate-900 py-0.5 text-center font-mono font-bold">
-                    {siswa.alpha > 0 ? siswa.alpha : "-"}
+                    {alphaVal ?? "-"}
                   </td>
                   <td className="border border-slate-900 py-0.5 text-center">Hari</td>
                 </tr>

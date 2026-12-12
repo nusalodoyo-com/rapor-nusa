@@ -19,6 +19,22 @@ interface Props {
   onChangeKelas?: (kelas: string) => void;
 }
 
+function safePositiveNum(val: unknown): number | null {
+  if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) return null;
+  return val;
+}
+
+function safeNonNegCount(val: unknown): number {
+  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) return 0;
+  return Math.trunc(val);
+}
+
+function getTopTenRanking(ranking: unknown): number | null {
+  if (typeof ranking !== "number" || !Number.isFinite(ranking)) return null;
+  const rankInt = Math.trunc(ranking);
+  return rankInt >= 1 && rankInt <= 10 ? rankInt : null;
+}
+
 export default function LeggerModal({
   isOpen,
   onClose,
@@ -38,29 +54,38 @@ export default function LeggerModal({
     return getWaliKelasByKelas(config.id, kelas);
   }, [isOpen, config.id, kelas]);
 
+  const allSiswa = useMemo(
+    () => (Array.isArray(leggerData?.siswa) ? leggerData.siswa : []),
+    [leggerData]
+  );
+
   // Pastikan EDP/ADP selalu dikecualikan dari kolom Leger utama
   const leggerMapel = useMemo(() => {
-    if (!leggerData?.mapel) return [];
+    if (!Array.isArray(leggerData?.mapel)) return [];
     return leggerData.mapel.filter((m) => !isLanguageDevMapel(m.kode_mapel, m.nama_mapel));
   }, [leggerData]);
 
   const gradedMapelCount = useMemo(() => {
-    if (!leggerData?.success || leggerMapel.length === 0) return 0;
-    const students = leggerData.siswa || [];
+    if (!leggerData?.success || leggerMapel.length === 0 || allSiswa.length === 0) return 0;
     let graded = 0;
     for (const m of leggerMapel) {
-      const hasAny = students.some((s) => (s.scores?.[m.kode_mapel] ?? 0) > 0);
+      const hasAny = allSiswa.some((s) => safePositiveNum(s.scores?.[m.kode_mapel]) !== null);
       if (hasAny) graded++;
     }
     return graded;
-  }, [leggerData, leggerMapel]);
+  }, [leggerData, leggerMapel, allSiswa]);
 
   if (!isOpen) return null;
 
-  const canSwitchKelas = Boolean(allKelas && allKelas.length > 0 && onChangeKelas);
+  const selectableKelas = Array.isArray(allKelas)
+    ? kelas && !allKelas.includes(kelas)
+      ? [kelas, ...allKelas]
+      : allKelas
+    : [];
+  const canSwitchKelas = Boolean(selectableKelas.length > 0 && onChangeKelas);
   const semLabel = semester === "1" ? "Gasal" : "Genap";
 
-  if (!leggerData || !leggerData.success) {
+  if (!leggerData || !leggerData.success || allSiswa.length === 0) {
     return (
       <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
         <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
@@ -77,7 +102,7 @@ export default function LeggerModal({
               <X className="w-4 h-4" />
             </button>
           </div>
-          {canSwitchKelas && allKelas && onChangeKelas && (
+          {canSwitchKelas && onChangeKelas && (
             <div>
               <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
                 Pilih Kelas:
@@ -87,7 +112,7 @@ export default function LeggerModal({
                 onChange={(e) => onChangeKelas(e.target.value)}
                 className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
               >
-                {allKelas.map((k) => (
+                {selectableKelas.map((k) => (
                   <option key={k} value={k}>
                     Kelas {k}
                   </option>
@@ -153,14 +178,14 @@ export default function LeggerModal({
                   {semester === "1" ? "Gasal (1)" : "Genap (2)"}
                 </p>
               </div>
-              {canSwitchKelas && allKelas && onChangeKelas && (
+              {canSwitchKelas && onChangeKelas && (
                 <select
                   value={kelas}
                   onChange={(e) => onChangeKelas(e.target.value)}
                   aria-label="Pilih Kelas Legger"
                   className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
                 >
-                  {allKelas.map((k) => (
+                  {selectableKelas.map((k) => (
                     <option key={k} value={k}>
                       Kelas {k}
                     </option>
@@ -210,6 +235,8 @@ export default function LeggerModal({
               <span>
                 Data Leger ditarik otomatis dari <strong>Nilai Akhir (NA)</strong> guru mapel +{" "}
                 <strong>presensi &amp; keputusan wali kelas</strong> ({semLabel} {tahun})
+                {" • "}
+                <strong>Pkr</strong> menampilkan <strong>Peringkat 1–10</strong>
                 {config.id === "ma" ? " • EDP/ADP dikecualikan dari peringkat Leger." : "."}
               </span>
             </div>
@@ -280,7 +307,7 @@ export default function LeggerModal({
                       Nama Siswa
                     </th>
                     <th
-                      colSpan={leggerMapel.length}
+                      colSpan={Math.max(1, leggerMapel.length)}
                       className="border border-slate-900 py-1 px-1 bg-emerald-50 text-emerald-950 font-extrabold"
                     >
                       Nilai Capaian Hasil Belajar (Nilai Akhir)
@@ -314,24 +341,31 @@ export default function LeggerModal({
                     </th>
                   </tr>
                   <tr className="bg-slate-50 border-b border-slate-900 font-bold">
-                    {leggerMapel.map((m) => (
-                      <th
-                        key={m.kode_mapel}
-                        className="border border-slate-900 py-1 px-0.5 w-8 text-[8px]"
-                        title={`${m.nama_mapel} (KKM: ${m.kkm})`}
-                      >
-                        {m.kode_mapel}
-                      </th>
-                    ))}
+                    {leggerMapel.length > 0 ? (
+                      leggerMapel.map((m) => (
+                        <th
+                          key={m.kode_mapel}
+                          className="border border-slate-900 py-1 px-0.5 w-8 text-[8px]"
+                          title={`${m.nama_mapel} (KKM: ${m.kkm})`}
+                        >
+                          {m.kode_mapel}
+                        </th>
+                      ))
+                    ) : (
+                      <th className="border border-slate-900 py-1 px-0.5 w-8 text-[8px]">-</th>
+                    )}
                     <th className="border border-slate-900 py-1 px-1 w-5 bg-amber-50">S</th>
                     <th className="border border-slate-900 py-1 px-1 w-5 bg-blue-50">I</th>
                     <th className="border border-slate-900 py-1 px-1 w-5 bg-rose-50">A</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {leggerData.siswa.map((s, idx) => {
+                  {allSiswa.map((s, idx) => {
                     const hasKeputusan = Boolean(s.keputusan && s.keputusan !== "-");
                     const hasCatatan = Boolean(s.catatan && s.catatan.trim());
+                    const totalScoreVal = safePositiveNum(s.totalScore);
+                    const avgScoreVal = safePositiveNum(s.averageScore);
+                    const topRank = getTopTenRanking(s.ranking);
                     return (
                       <tr key={s.nis} className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/50"}>
                         <td className="border border-slate-900 py-1 px-1 font-mono">{idx + 1}</td>
@@ -341,43 +375,59 @@ export default function LeggerModal({
                         <td className="border border-slate-900 py-1 px-2 text-left font-semibold text-slate-800">
                           {s.nama}
                         </td>
-                        {leggerMapel.map((m) => {
-                          const score = s.scores[m.kode_mapel] || 0;
-                          const det = s.mapelDetails[m.kode_mapel];
-                          const kkmEfektif =
-                            det?.kkm_efektif ?? m.kkm ?? getStandardKKM(m.kode_mapel, m.nama_mapel);
-                          const isUnderKkm = score > 0 && score < kkmEfektif;
-                          return (
-                            <td
-                              key={m.kode_mapel}
-                              className={`border border-slate-900 py-1 px-0.5 font-mono ${
-                                isUnderKkm
-                                  ? "text-rose-600 bg-rose-50/40 font-bold"
-                                  : "text-slate-800"
-                              }`}
-                              title={`${m.nama_mapel}: ${score || "-"} (KKTP/KKM: ${kkmEfektif})`}
-                            >
-                              {score > 0 ? score : "-"}
-                            </td>
-                          );
-                        })}
+                        {leggerMapel.length > 0 ? (
+                          leggerMapel.map((m) => {
+                            const score = safePositiveNum(s.scores?.[m.kode_mapel]) ?? 0;
+                            const det = s.mapelDetails?.[m.kode_mapel];
+                            const rawKkm = det?.kkm_efektif ?? m.kkm;
+                            const kkmEfektif =
+                              typeof rawKkm === "number" && Number.isFinite(rawKkm) && rawKkm > 0
+                                ? rawKkm
+                                : getStandardKKM(m.kode_mapel, m.nama_mapel);
+                            const isUnderKkm = score > 0 && score < kkmEfektif;
+                            return (
+                              <td
+                                key={m.kode_mapel}
+                                className={`border border-slate-900 py-1 px-0.5 font-mono ${
+                                  isUnderKkm
+                                    ? "text-rose-600 bg-rose-50/40 font-bold"
+                                    : "text-slate-800"
+                                }`}
+                                title={`${m.nama_mapel}: ${score || "-"} (KKTP/KKM: ${kkmEfektif})`}
+                              >
+                                {score > 0 ? score : "-"}
+                              </td>
+                            );
+                          })
+                        ) : (
+                          <td className="border border-slate-900 py-1 px-0.5 font-mono text-slate-400">
+                            -
+                          </td>
+                        )}
                         <td className="border border-slate-900 py-1 px-1 font-mono font-bold bg-purple-50/30">
-                          {s.totalScore > 0 ? s.totalScore : "-"}
+                          {totalScoreVal ?? "-"}
                         </td>
                         <td className="border border-slate-900 py-1 px-1 font-mono font-bold bg-purple-50/30">
-                          {s.averageScore > 0 ? s.averageScore : "-"}
+                          {avgScoreVal ?? "-"}
                         </td>
-                        <td className="border border-slate-900 py-1 px-1 font-mono font-bold text-emerald-800 bg-amber-50/40">
-                          {s.ranking > 0 ? s.ranking : "-"}
+                        <td
+                          className="border border-slate-900 py-1 px-1 font-mono font-bold text-emerald-800 bg-amber-50/40"
+                          title={
+                            topRank !== null
+                              ? `Peringkat ${topRank} (Top 10)`
+                              : "Peringkat ditampilkan khusus Peringkat 1–10"
+                          }
+                        >
+                          {topRank !== null ? topRank : "-"}
                         </td>
                         <td className="border border-slate-900 py-1 px-1 font-mono">
-                          {s.sakit || 0}
+                          {safeNonNegCount(s.sakit)}
                         </td>
                         <td className="border border-slate-900 py-1 px-1 font-mono">
-                          {s.izin || 0}
+                          {safeNonNegCount(s.izin)}
                         </td>
                         <td className="border border-slate-900 py-1 px-1 font-mono text-rose-600">
-                          {s.alpha || 0}
+                          {safeNonNegCount(s.alpha)}
                         </td>
                         <td className="border border-slate-900 py-1 px-1.5 text-left text-[8px] leading-tight">
                           {hasKeputusan && (
@@ -402,23 +452,37 @@ export default function LeggerModal({
                     >
                       Rata-Rata Nilai Kelas
                     </td>
-                    {leggerMapel.map((m) => {
-                      const avg = leggerData.classAverageMapel?.[m.kode_mapel] || 0;
-                      return (
-                        <td key={m.kode_mapel} className="border border-slate-900 py-1 px-0.5 font-mono">
-                          {avg > 0 ? avg : "-"}
-                        </td>
-                      );
-                    })}
+                    {leggerMapel.length > 0 ? (
+                      leggerMapel.map((m) => {
+                        const avg = safePositiveNum(leggerData.classAverageMapel?.[m.kode_mapel]);
+                        return (
+                          <td key={m.kode_mapel} className="border border-slate-900 py-1 px-0.5 font-mono">
+                            {avg ?? "-"}
+                          </td>
+                        );
+                      })
+                    ) : (
+                      <td className="border border-slate-900 py-1 px-0.5 font-mono">-</td>
+                    )}
                     <td colSpan={2} className="border border-slate-900 py-1 px-1 font-mono text-center">
-                      {leggerData.totalClassAverage && leggerData.totalClassAverage > 0
-                        ? leggerData.totalClassAverage
-                        : "-"}
+                      {safePositiveNum(leggerData.totalClassAverage) ?? "-"}
                     </td>
                     <td colSpan={5} className="border border-slate-900 py-1 px-1 bg-slate-100"></td>
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            {/* Legenda Peringkat & Presensi (Tampil di Layar & Cetak) */}
+            <div className="mt-2 text-[8.5px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Keterangan:</strong> <strong>Pkr</strong> = Peringkat Kelas (ditampilkan khusus Peringkat 1–10; di luar 10 besar ditampilkan &quot;-&quot;) &bull; <strong>S/I/A</strong> = Sakit / Izin / Tanpa Keterangan.
+              </span>
+              {config.id === "ma" && (
+                <span className="italic">
+                  * Mapel LDP (EDP/ADP) dinilai terpisah pada lembar rapor.
+                </span>
+              )}
             </div>
 
             {/* Kolom Tanda Tangan Dinamis */}
