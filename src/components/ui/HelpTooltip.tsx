@@ -71,26 +71,26 @@ export default function HelpTooltip({
         onMouseLeave={() => setIsOpen(false)}
         onFocus={() => setIsOpen(true)}
         onBlur={() => setIsOpen(false)}
-        className="text-slate-400 hover:text-emerald-700 focus:text-emerald-700 focus:outline-none p-0.5 rounded transition-colors"
+        className="text-[var(--mcm-text-muted)] hover:text-[var(--mcm-primary)] focus:text-[var(--mcm-primary)] focus:outline-none p-1 rounded-[var(--mcm-radius-sm)] transition-colors"
         aria-label={title || "Bantuan"}
         title={title || "Klik untuk penjelasan"}
       >
-        <HelpCircle className="w-3.5 h-3.5" />
+        <HelpCircle className="w-4 h-4" />
       </button>
 
       {isOpen && (
         <div
           role="tooltip"
-          className={`absolute z-50 w-64 p-3 bg-white border border-slate-200 rounded-xl shadow-lg text-slate-700 text-xs leading-relaxed pointer-events-auto animate-in fade-in zoom-in-95 duration-100 ${getPositionClasses()}`}
+          className={`absolute z-50 w-64 p-3 bg-[var(--mcm-surface)] border border-[var(--mcm-border)] rounded-[var(--mcm-radius-md)] shadow-[var(--mcm-shadow-md)] text-[var(--mcm-text-secondary)] text-[13px] leading-relaxed pointer-events-auto ${getPositionClasses()}`}
           onClick={e => e.stopPropagation()}
         >
           {title && (
-            <div className="font-bold text-slate-900 border-b border-slate-100 pb-1 mb-1.5 flex items-center justify-between">
+            <div className="font-semibold text-[var(--mcm-text)] border-b border-[var(--mcm-border)] pb-1.5 mb-1.5 flex items-center justify-between">
               <span>{title}</span>
-              <span className="text-[10px] text-slate-400 font-mono">Bantuan</span>
+              <span className="text-[11px] text-[var(--mcm-text-muted)]">Bantuan</span>
             </div>
           )}
-          <div className="text-[11px] text-slate-600 font-normal leading-normal">{content}</div>
+          <div className="text-[13px] text-[var(--mcm-text-muted)] font-normal leading-relaxed">{content}</div>
         </div>
       )}
     </div>

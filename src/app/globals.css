@@ -1,3 +1,5 @@
+@import "../styles/tokens.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -9,13 +11,17 @@
   }
 
   body {
-    @apply bg-[#f8fafc] text-slate-900 antialiased font-sans selection:bg-emerald-600 selection:text-white;
-    font-size: 14px;
-    line-height: 1.5;
+    background-color: var(--mcm-bg);
+    color: var(--mcm-text);
+    font-family: var(--mcm-font-sans);
+    font-size: var(--mcm-text-base);
+    line-height: 1.55;
+    @apply antialiased selection:bg-[#14532d] selection:text-white;
   }
 
   :focus-visible {
-    @apply outline-none ring-2 ring-emerald-600/35 ring-offset-1;
+    outline: none;
+    box-shadow: var(--mcm-focus-ring);
   }
 }
 

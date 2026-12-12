@@ -2,61 +2,53 @@
 
 import React from "react";
 
-interface SkeletonProps {
+export interface SkeletonProps {
   className?: string;
 }
 
 export function Skeleton({ className = "" }: SkeletonProps) {
   return (
     <div
-      className={`animate-pulse bg-slate-200/80 rounded-md ${className}`}
+      aria-hidden="true"
+      className={`animate-pulse bg-[var(--mcm-neutral-bg)] rounded-[var(--mcm-radius-sm)] ${className}`}
     />
   );
 }
 
-export function TableSkeleton({ rows = 6, cols = 8 }: { rows?: number; cols?: number }) {
+export function TableSkeleton({ rows = 6, cols = 6 }: { rows?: number; cols?: number }) {
   return (
-    <div className="card-retro bg-white p-4 space-y-4 border-2 border-retro-border shadow-retro-sm overflow-hidden">
-      {/* Header skeleton */}
-      <div className="flex justify-between items-center pb-3 border-b-2 border-slate-100">
-        <Skeleton className="h-6 w-48" />
+    <div
+      aria-busy="true"
+      aria-label="Memuat data tabel"
+      className="rounded-[var(--mcm-radius-md)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-xs)] p-4 space-y-4 overflow-hidden"
+    >
+      <div className="flex justify-between items-center pb-3 border-b border-[var(--mcm-border)]">
+        <Skeleton className="h-5 w-44" />
         <div className="flex gap-2">
-          <Skeleton className="h-8 w-28" />
-          <Skeleton className="h-8 w-24" />
+          <Skeleton className="h-9 w-28" />
+          <Skeleton className="h-9 w-24" />
         </div>
       </div>
 
-      {/* Table rows skeleton */}
-      <div className="space-y-2.5">
-        {/* Table header bar */}
-        <div className="grid grid-cols-12 gap-2 p-2.5 bg-slate-100 rounded-lg">
-          <Skeleton className="col-span-1 h-4" />
-          <Skeleton className="col-span-3 h-4" />
-          <Skeleton className="col-span-1 h-4" />
-          <Skeleton className="col-span-1 h-4" />
-          <Skeleton className="col-span-1 h-4" />
-          <Skeleton className="col-span-1 h-4" />
-          <Skeleton className="col-span-2 h-4" />
-          <Skeleton className="col-span-2 h-4" />
+      <div className="space-y-2">
+        <div
+          className="grid gap-3 px-3 py-2.5 bg-[var(--mcm-surface-muted)] rounded-[var(--mcm-radius-sm)]"
+          style={{ gridTemplateColumns: `repeat(${Math.min(cols, 8)}, minmax(0, 1fr))` }}
+        >
+          {Array.from({ length: Math.min(cols, 8) }).map((_, i) => (
+            <Skeleton key={i} className="h-4 w-full" />
+          ))}
         </div>
 
-        {/* Dynamic rows */}
         {Array.from({ length: rows }).map((_, rIdx) => (
           <div
             key={rIdx}
-            className="grid grid-cols-12 gap-2 p-3 bg-white rounded-lg border border-slate-100 items-center"
+            className="grid gap-3 px-3 py-3 bg-[var(--mcm-surface)] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]/70 items-center"
+            style={{ gridTemplateColumns: `repeat(${Math.min(cols, 8)}, minmax(0, 1fr))` }}
           >
-            <Skeleton className="col-span-1 h-5 w-8" />
-            <div className="col-span-3 space-y-1">
-              <Skeleton className="h-4 w-36" />
-              <Skeleton className="h-3 w-20" />
-            </div>
-            <Skeleton className="col-span-1 h-8 rounded-lg" />
-            <Skeleton className="col-span-1 h-8 rounded-lg" />
-            <Skeleton className="col-span-1 h-8 rounded-lg" />
-            <Skeleton className="col-span-1 h-8 rounded-lg" />
-            <Skeleton className="col-span-2 h-6 rounded-full" />
-            <Skeleton className="col-span-2 h-8 rounded-lg" />
+            {Array.from({ length: Math.min(cols, 8) }).map((_, cIdx) => (
+              <Skeleton key={cIdx} className={cIdx === 1 ? "h-5 w-4/5" : "h-5 w-full"} />
+            ))}
           </div>
         ))}
       </div>
@@ -64,22 +56,28 @@ export function TableSkeleton({ rows = 6, cols = 8 }: { rows?: number; cols?: nu
   );
 }
 
-export function StatsCardSkeleton() {
+export function StatsCardSkeleton({ count = 4 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-      {Array.from({ length: 4 }).map((_, idx) => (
+    <div
+      aria-busy="true"
+      aria-label="Memuat ringkasan statistik"
+      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+    >
+      {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
-          className="card-retro p-4 bg-white border-2 border-retro-border shadow-retro-sm space-y-2.5"
+          className="rounded-[var(--mcm-radius-md)] p-4 sm:p-5 bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-xs)] space-y-3"
         >
           <div className="flex justify-between items-center">
             <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-7 w-7 rounded-lg" />
+            <Skeleton className="h-9 w-9" />
           </div>
-          <Skeleton className="h-8 w-20" />
-          <Skeleton className="h-3 w-32" />
+          <Skeleton className="h-7 w-20" />
+          <Skeleton className="h-4 w-32" />
         </div>
       ))}
     </div>
   );
 }
+
+export default Skeleton;

@@ -1,0 +1,84 @@
+/* =====================================================================
+   MODERN CLEAN MADRASAH — SINGLE SOURCE OF DESIGN TOKENS
+   Rapor Nusa (MTs Ma'arif NU 2 Sutojayan & MA)
+   ===================================================================== */
+
+:root {
+  /* 1. Brand & Surface Colors */
+  --mcm-primary: #14532d;          /* Hijau tua primer (AA >= 9.3:1 di putih) */
+  --mcm-primary-hover: #166534;    /* Hijau tua hover */
+  --mcm-primary-active: #0f3f22;   /* Hijau tua active */
+  --mcm-primary-soft: #ecfdf5;     /* Tint hijau lembut */
+  --mcm-primary-border: #a7f3d0;
+
+  --mcm-cream: #faf7f0;            /* Krem sekunder hangat */
+  --mcm-cream-strong: #f3ece0;     /* Krem panel aksen */
+  --mcm-cream-border: #e5dccb;
+
+  --mcm-bg: #f8f7f4;               /* Kanvas utama lembut */
+  --mcm-surface: #ffffff;          /* Permukaan kartu/tabel */
+  --mcm-surface-muted: #f4f5f7;    /* Permukaan sekunder */
+  --mcm-border: #e2e8f0;           /* Garis halus 1px */
+  --mcm-border-strong: #cbd5e1;
+
+  /* 2. Typography Ink (WCAG AA >= 4.5:1) */
+  --mcm-text: #0f172a;             /* Teks utama */
+  --mcm-text-secondary: #334155;   /* Teks sekunder */
+  --mcm-text-muted: #475569;       /* Teks pendukung (AA >= 6.4:1 di putih) */
+
+  /* 3. Semantic Status Colors */
+  --mcm-neutral-bg: #f1f5f9;       /* Abu netral = belum dimulai */
+  --mcm-neutral-text: #475569;
+  --mcm-neutral-border: #cbd5e1;
+
+  --mcm-info-bg: #eff6ff;
+  --mcm-info-text: #1d4ed8;
+  --mcm-info-border: #bfdbfe;
+
+  --mcm-success-bg: #ecfdf5;
+  --mcm-success-text: #14532d;
+  --mcm-success-border: #a7f3d0;
+
+  --mcm-warning-bg: #fffbeb;       /* Amber = peringatan lembut */
+  --mcm-warning-text: #92400e;
+  --mcm-warning-border: #fcd34d;
+
+  --mcm-danger-bg: #fef2f2;        /* Merah HANYA galat nyata / lewat tenggat */
+  --mcm-danger-text: #991b1b;
+  --mcm-danger-border: #fecaca;
+
+  /* 4. Typography Scale (Base 15px, Tabular Numbers) */
+  --mcm-font-sans: var(--font-sans, "Inter"), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --mcm-font-mono: var(--font-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, monospace;
+  --mcm-text-xs: 0.8125rem;        /* 13px */
+  --mcm-text-sm: 0.875rem;         /* 14px */
+  --mcm-text-base: 0.9375rem;      /* 15px */
+  --mcm-text-lg: 1.125rem;         /* 18px */
+  --mcm-text-xl: 1.375rem;         /* 22px */
+  --mcm-text-2xl: 1.75rem;         /* 28px */
+
+  /* 5. Spacing Scale (4 / 8px) */
+  --mcm-space-1: 4px;
+  --mcm-space-2: 8px;
+  --mcm-space-3: 12px;
+  --mcm-space-4: 16px;
+  --mcm-space-5: 20px;
+  --mcm-space-6: 24px;
+  --mcm-space-8: 32px;
+
+  /* 6. Radius (10–14px) */
+  --mcm-radius-sm: 10px;
+  --mcm-radius-md: 12px;
+  --mcm-radius-lg: 14px;
+  --mcm-radius-full: 9999px;
+
+  /* 7. Subtle Elevation Shadows (No Neo-Brutalism) */
+  --mcm-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --mcm-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --mcm-shadow-md: 0 6px 16px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --mcm-shadow-lg: 0 14px 32px -8px rgba(15, 23, 42, 0.12), 0 4px 10px -4px rgba(15, 23, 42, 0.05);
+
+  /* 8. Accessibility */
+  --mcm-touch-min: 44px;
+  --mcm-focus-ring: 0 0 0 3px rgba(20, 83, 45, 0.22);
+}
