@@ -63,9 +63,15 @@ import {
   calculatePredikat,
   generateCapaianKompetensi,
   evaluateKKTPScore,
+  calculateKatrolBatch,
+  katrolSingleScore,
+  explainKatrolFormula,
+  traceNilaiCalculation,
   type WeightComponentKey,
   type GenerateCapaianOptions,
   type StudentKKTPEvaluation,
+  type KatrolFormulaExplanation,
+  type NilaiCalculationTrace,
 } from "./grading";
 
 // Re-export pure helpers agar konsumen existing & baru bisa impor dari storage maupun grading
@@ -84,11 +90,17 @@ export {
   calculatePredikat,
   generateCapaianKompetensi,
   evaluateKKTPScore,
+  calculateKatrolBatch,
+  katrolSingleScore,
+  explainKatrolFormula,
+  traceNilaiCalculation,
 };
 export type {
   WeightComponentKey,
   GenerateCapaianOptions,
   StudentKKTPEvaluation,
+  KatrolFormulaExplanation,
+  NilaiCalculationTrace,
   KelasMapelProgressItem,
   TeacherTeachingMapelGroup,
   TeacherTeachingOverviewItem,
@@ -802,13 +814,48 @@ export function normalizePhoneNumber(phone: string): string {
   return digits;
 }
 
+export function isAdminUser(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  if (String(user.role || "").trim().toLowerCase() === "admin") return true;
+  const uname = normalizeUsername(user.username || "");
+  if (
+    uname === "admin" ||
+    uname === "superadmin" ||
+    uname === "admin_nusa" ||
+    uname === "admin_mts" ||
+    uname === "admin_ma"
+  ) {
+    return true;
+  }
+  const uid = String(user.id || "").trim();
+  return uid === "super-admin-nusa" || uid === "admin-mts-root" || uid === "admin-ma-root";
+}
+
+export function hasAdminAccessForMadrasah(
+  user: Partial<User> | null | undefined,
+  madrasahId: MadrasahId
+): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  if (!isAdminUser(user)) return false;
+  return !user.madrasah_id || user.madrasah_id === madrasahId;
+}
+
 function enrichUserWithHomeroom(madrasahId: MadrasahId, user: User): User {
   const normalizedUsername = normalizeUsername(user.username) || user.username.trim();
-  const baseUser: User = { ...user, username: normalizedUsername };
+  const resolvedRole: User["role"] =
+    normalizedUsername === "admin_mts" || normalizedUsername === "admin_ma"
+      ? "admin"
+      : user.role;
+  const baseUser: User = { ...user, username: normalizedUsername, role: resolvedRole };
 
   // Jaga role admin dan kamad agar tidak pernah tertimpa oleh homeroom
-  if (baseUser.role === "admin" || baseUser.role === "kamad") {
-    return baseUser;
+  if (isAdminUser(baseUser) || baseUser.role === "kamad") {
+    return {
+      ...baseUser,
+      role: isAdminUser(baseUser) ? "admin" : baseUser.role,
+    };
   }
 
   const homerooms = getHomeroomAssignments(madrasahId);
@@ -1342,6 +1389,18 @@ export function getGuruAssignmentsByGuru(
   guruId: string
 ): TeacherAssignment[] {
   if (!guruId) return [];
+  // Admin (admin_mts, admin_ma, super admin) tidak pernah dikunci oleh daftar penugasan guru
+  if (
+    guruId === "super-admin-nusa" ||
+    guruId === "admin-mts-root" ||
+    guruId === "admin-ma-root"
+  ) {
+    return [];
+  }
+  const matchedUser = getAllUsers(madrasahId).find((u) => u.id === guruId);
+  if (matchedUser && isAdminUser(matchedUser)) {
+    return [];
+  }
   return getTeacherAssignments(madrasahId).filter((a) => a.guru_id === guruId);
 }
 
@@ -1356,6 +1415,15 @@ export function saveGuruSelfAssignments(
   guruNama: string,
   pairs: Array<{ kode_mapel: string; nama_mapel: string; kelas: string }>
 ): { success: boolean; count: number; assignments: TeacherAssignment[] } {
+  const matchedUser = getAllUsers(madrasahId).find((u) => u.id === guruId);
+  if (
+    guruId === "super-admin-nusa" ||
+    guruId === "admin-mts-root" ||
+    guruId === "admin-ma-root" ||
+    (matchedUser && isAdminUser(matchedUser))
+  ) {
+    return { success: true, count: 0, assignments: [] };
+  }
   const keys = getStorageKeys(madrasahId);
   const existing = getTeacherAssignments(madrasahId);
 
@@ -1673,6 +1741,28 @@ export function getWaliKelasByKelas(
 // =====================================================================
 // 5. BOBOT PENILAIAN GURU (TERISOLASI PER PERIODE, MULTI-KELAS & BOBOT 0%)
 // =====================================================================
+function hasStoredGradesForClassMapel(
+  madrasahId: MadrasahId,
+  tahun: string,
+  semester: string,
+  kelas: string,
+  kodeMapel: string
+): boolean {
+  const siswaList = getSiswaByKelas(madrasahId, kelas);
+  if (siswaList.length === 0) return false;
+  const nisSet = new Set(siswaList.map((s) => s.nis));
+  const keys = getStorageKeys(madrasahId);
+  const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
+  const kodeLower = kodeMapel.toLowerCase();
+  return allNilai.some(
+    (n) =>
+      n.tahun_ajaran === tahun &&
+      n.semester === semester &&
+      n.kode_mapel.toLowerCase() === kodeLower &&
+      nisSet.has(n.nis)
+  );
+}
+
 export function getBobotNilai(
   madrasahId: MadrasahId,
   guruId: string,
@@ -1709,11 +1799,19 @@ export function getBobotNilai(
   }
 
   if (found) {
+    const checked = validateAndNormalizeBobot(
+      Number(found.bobot_formatif),
+      Number(found.bobot_sts),
+      Number(found.bobot_sas)
+    );
     return {
       ...found,
       kelas: normKelas,
       tahun_ajaran: found.tahun_ajaran || targetTahun,
       semester: found.semester || targetSem,
+      bobot_formatif: checked.valid ? checked.bobot_formatif : 50,
+      bobot_sts: checked.valid ? checked.bobot_sts : 25,
+      bobot_sas: checked.valid ? checked.bobot_sas : 25,
     };
   }
 
@@ -1737,16 +1835,28 @@ export function saveBobotNilai(
   tahun?: string,
   semester?: string
 ): { success: boolean; message: string } {
-  const checked = validateAndNormalizeBobot(
-    Number(bobot.bobot_formatif),
-    Number(bobot.bobot_sts),
-    Number(bobot.bobot_sas)
-  );
+  const rawF = bobot.bobot_formatif;
+  const rawSts = bobot.bobot_sts;
+  const rawSas = bobot.bobot_sas;
+  const isMissingAny =
+    rawF === null ||
+    rawF === undefined ||
+    (rawF as unknown) === "" ||
+    rawSts === null ||
+    rawSts === undefined ||
+    (rawSts as unknown) === "" ||
+    rawSas === null ||
+    rawSas === undefined ||
+    (rawSas as unknown) === "";
+
+  const checked = isMissingAny
+    ? { valid: false, bobot_formatif: 0, bobot_sts: 0, bobot_sas: 0, total: 0 }
+    : validateAndNormalizeBobot(Number(rawF), Number(rawSts), Number(rawSas));
 
   if (!checked.valid) {
     return {
       success: false,
-      message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100% dan tidak boleh negatif!",
+      message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100% dan tidak boleh negatif atau kosong!",
     };
   }
 
@@ -1782,6 +1892,21 @@ export function saveBobotNilai(
 
   setStoreData(keys.BOBOT, allBobot);
   invalidateQueryCache(madrasahId);
+
+  // Hitung ulang NA pada nilai yang sudah tersimpan untuk kelas & mapel terkait
+  if (hasStoredGradesForClassMapel(madrasahId, targetTahun, targetSem, normKelas, normalizedBobot.kode_mapel)) {
+    const grades = getNilaiByKelasMapel(
+      madrasahId,
+      targetTahun,
+      targetSem,
+      normKelas,
+      normalizedBobot.kode_mapel
+    );
+    if (grades.length > 0) {
+      simpanNilaiBatch(madrasahId, targetTahun, targetSem, normalizedBobot.kode_mapel, grades, normalizedBobot);
+    }
+  }
+
   syncD1("POST", "/api/bobot", normalizedBobot);
   return { success: true, message: "Bobot penilaian berhasil disimpan!" };
 }
@@ -1793,16 +1918,28 @@ export function saveBobotNilaiMultiKelas(
   tahun?: string,
   semester?: string
 ): { success: boolean; message: string; updatedCount: number; skippedLocked: string[] } {
-  const checked = validateAndNormalizeBobot(
-    Number(baseBobot.bobot_formatif),
-    Number(baseBobot.bobot_sts),
-    Number(baseBobot.bobot_sas)
-  );
+  const rawF = baseBobot.bobot_formatif;
+  const rawSts = baseBobot.bobot_sts;
+  const rawSas = baseBobot.bobot_sas;
+  const isMissingAny =
+    rawF === null ||
+    rawF === undefined ||
+    (rawF as unknown) === "" ||
+    rawSts === null ||
+    rawSts === undefined ||
+    (rawSts as unknown) === "" ||
+    rawSas === null ||
+    rawSas === undefined ||
+    (rawSas as unknown) === "";
+
+  const checked = isMissingAny
+    ? { valid: false, bobot_formatif: 0, bobot_sts: 0, bobot_sas: 0, total: 0 }
+    : validateAndNormalizeBobot(Number(rawF), Number(rawSts), Number(rawSas));
 
   if (!checked.valid) {
     return {
       success: false,
-      message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100%!",
+      message: "Total bobot penilaian (Formatif + STS + SAS) harus tepat 100% dan tidak boleh negatif atau kosong!",
       updatedCount: 0,
       skippedLocked: [],
     };
@@ -1850,10 +1987,12 @@ export function saveBobotNilaiMultiKelas(
     updatedBatch.push(updated);
     updatedCount++;
 
-    // Otomatis hitung ulang NA siswa di kelas yang tidak terkunci
-    const grades = getNilaiByKelasMapel(madrasahId, targetTahun, targetSem, k, baseBobot.kode_mapel);
-    if (grades.length > 0) {
-      simpanNilaiBatch(madrasahId, targetTahun, targetSem, baseBobot.kode_mapel, grades, updated);
+    // Otomatis hitung ulang NA siswa di kelas yang sudah memiliki nilai & tidak terkunci
+    if (hasStoredGradesForClassMapel(madrasahId, targetTahun, targetSem, k, baseBobot.kode_mapel)) {
+      const grades = getNilaiByKelasMapel(madrasahId, targetTahun, targetSem, k, baseBobot.kode_mapel);
+      if (grades.length > 0) {
+        simpanNilaiBatch(madrasahId, targetTahun, targetSem, baseBobot.kode_mapel, grades, updated);
+      }
     }
   }
 
@@ -1873,6 +2012,133 @@ export function saveBobotNilaiMultiKelas(
     updatedCount,
     skippedLocked,
   };
+}
+
+export interface BobotAuditRow {
+  id: string;
+  kode_mapel: string;
+  nama_mapel: string;
+  kelas: string;
+  guru_id: string;
+  guru_nama: string;
+  bobot_formatif: number;
+  bobot_sts: number;
+  bobot_sas: number;
+  total_bobot: number;
+  is_valid: boolean;
+  is_custom: boolean;
+  kkm: number;
+}
+
+/**
+ * Menghasilkan rekap audit pembobotan per mapel, kelas, dan guru pengampu
+ * untuk Dashboard Admin (admin_mts, admin_ma, dan Admin Utama).
+ */
+export function getBobotAuditRekap(
+  madrasahId: MadrasahId,
+  tahun?: string,
+  semester?: string
+): BobotAuditRow[] {
+  const active = getActivePeriod(madrasahId);
+  const targetTahun = tahun || active.tahun;
+  const targetSem = semester || active.semester;
+  const isTargetActive = targetTahun === active.tahun && targetSem === active.semester;
+
+  const keys = getStorageKeys(madrasahId);
+  const allMapel = getMapelList(madrasahId);
+  const assignments = getTeacherAssignments(madrasahId);
+  const teachers = getTeachers(madrasahId);
+  const allBobot = getStoreData<BobotNilai[]>(keys.BOBOT, []);
+
+  const mapelByLower = new Map<string, Mapel>();
+  for (const m of allMapel) {
+    mapelByLower.set(m.kode_mapel.toLowerCase(), m);
+  }
+
+  const teacherNameById = new Map<string, string>();
+  for (const t of teachers) {
+    teacherNameById.set(t.id, t.nama_user);
+  }
+
+  const bobotByCell = new Map<string, BobotNilai>();
+  for (const b of allBobot) {
+    const kKey = normalizeKelasKey(b.kelas);
+    const cellKey = `${kKey}::${b.kode_mapel.toLowerCase()}`;
+    if (b.tahun_ajaran === targetTahun && b.semester === targetSem) {
+      bobotByCell.set(cellKey, b);
+    } else if (isTargetActive && !b.tahun_ajaran && !b.semester && !bobotByCell.has(cellKey)) {
+      bobotByCell.set(cellKey, b);
+    }
+  }
+
+  const rowMap = new Map<string, BobotAuditRow>();
+
+  const buildRow = (
+    kodeMapel: string,
+    kelas: string,
+    guruId: string,
+    guruNama: string,
+    matchedBobot?: BobotNilai
+  ): BobotAuditRow => {
+    const normKelas = normalizeKelas(kelas);
+    const mapelObj = mapelByLower.get(kodeMapel.toLowerCase());
+    const resolvedNamaMapel = mapelObj?.nama_mapel || kodeMapel;
+    const kktpCfg = getKKTPConfig(madrasahId, kodeMapel, normKelas, targetTahun, targetSem, resolvedNamaMapel);
+    const kkm = kktpCfg.nilai_tuntas_minimal ?? mapelObj?.kkm ?? getStandardKKM(kodeMapel, resolvedNamaMapel);
+
+    const rawF = matchedBobot ? Number(matchedBobot.bobot_formatif) : 50;
+    const rawSts = matchedBobot ? Number(matchedBobot.bobot_sts) : 25;
+    const rawSas = matchedBobot ? Number(matchedBobot.bobot_sas) : 25;
+
+    const f = Number.isFinite(rawF) ? rawF : 0;
+    const sts = Number.isFinite(rawSts) ? rawSts : 0;
+    const sas = Number.isFinite(rawSas) ? rawSas : 0;
+    const total = Math.round((f + sts + sas) * 100) / 100;
+    const checked = validateAndNormalizeBobot(rawF, rawSts, rawSas);
+
+    return {
+      id: matchedBobot?.id || `audit-${kodeMapel}-${normKelas}-${targetTahun}-${targetSem}`,
+      kode_mapel: mapelObj?.kode_mapel || kodeMapel,
+      nama_mapel: resolvedNamaMapel,
+      kelas: normKelas,
+      guru_id: guruId,
+      guru_nama: guruNama,
+      bobot_formatif: f,
+      bobot_sts: sts,
+      bobot_sas: sas,
+      total_bobot: total,
+      is_valid: checked.valid,
+      is_custom: Boolean(matchedBobot),
+      kkm,
+    };
+  };
+
+  for (const a of assignments) {
+    const normKelas = normalizeKelas(a.kelas);
+    const kKey = normalizeKelasKey(normKelas);
+    const cellKey = `${kKey}::${a.kode_mapel.toLowerCase()}`;
+    if (rowMap.has(cellKey)) continue;
+
+    const matchedBobot = bobotByCell.get(cellKey);
+    const resolvedGuruNama = teacherNameById.get(a.guru_id) || a.guru_nama || "-";
+    rowMap.set(cellKey, buildRow(a.kode_mapel, normKelas, a.guru_id, resolvedGuruNama, matchedBobot));
+  }
+
+  for (const [cellKey, b] of bobotByCell.entries()) {
+    if (rowMap.has(cellKey)) continue;
+    const normKelas = normalizeKelas(b.kelas);
+    const resolvedGuruNama = (b.guru_id && teacherNameById.get(b.guru_id)) || "-";
+    rowMap.set(cellKey, buildRow(b.kode_mapel, normKelas, b.guru_id || "", resolvedGuruNama, b));
+  }
+
+  return Array.from(rowMap.values()).sort((a, b) => {
+    const clsCmp = compareRombel(a.kelas, b.kelas);
+    if (clsCmp !== 0) return clsCmp;
+    const mA = mapelByLower.get(a.kode_mapel.toLowerCase())?.urutan ?? 999;
+    const mB = mapelByLower.get(b.kode_mapel.toLowerCase())?.urutan ?? 999;
+    if (mA !== mB) return mA - mB;
+    return a.nama_mapel.localeCompare(b.nama_mapel, "id");
+  });
 }
 
 // =====================================================================
@@ -2473,6 +2739,7 @@ export function getNilaiByKelasMapel(
   const isLangDev = isLanguageDevMapel(kodeMapel);
   const mapelObj = getMapelList(madrasahId).find((m) => m.kode_mapel.toLowerCase() === kodeLower);
   const kkm = mapelObj?.kkm || getStandardKKM(kodeMapel, mapelObj?.nama_mapel);
+  const activeBobot = getBobotNilai(madrasahId, "", kodeMapel, kelas, tahun, semester);
 
   // Indeks O(N) hanya untuk periode, mapel, dan siswa DI KELAS YANG SAMA
   const nilaiByNis = new Map<string, NilaiMapelItem>();
@@ -2497,7 +2764,7 @@ export function getNilaiByKelasMapel(
 
   return siswaList.map((siswa) => {
     const rec = nilaiByNis.get(siswa.nis);
-    const calc = rec ? calculateNilaiMapel(rec, undefined, { kkm, useOlahan: true }) : null;
+    const calc = rec ? calculateNilaiMapel(rec, activeBobot, { kkm, useOlahan: true }) : null;
 
     return {
       madrasah_id: madrasahId,
@@ -2559,6 +2826,15 @@ export function simpanNilaiBatch(
     const mapelObj = getMapelList(madrasahId).find((m) => m.kode_mapel.toLowerCase() === kodeLower);
     const kkm = mapelObj?.kkm || getStandardKKM(kodeMapel, mapelObj?.nama_mapel);
 
+    let effectiveBobot: Partial<BobotNilai> | undefined = bobot;
+    if (!effectiveBobot && dataNilai.length > 0) {
+      const sampleNis = dataNilai[0]?.nis;
+      const sampleSiswa = sampleNis ? getAllSiswa(madrasahId).find((s) => s.nis === sampleNis) : undefined;
+      if (sampleSiswa?.kelas) {
+        effectiveBobot = getBobotNilai(madrasahId, "", kodeMapel, sampleSiswa.kelas, tahun, semester);
+      }
+    }
+
     const indexByKey = new Map<string, number>();
     for (let i = 0; i < allNilai.length; i++) {
       const n = allNilai[i];
@@ -2567,7 +2843,7 @@ export function simpanNilaiBatch(
 
     const enrichedBatch: NilaiMapelItem[] = [];
     for (const item of dataNilai) {
-      const calc = calculateNilaiMapel(item, bobot, { kkm, useOlahan: true });
+      const calc = calculateNilaiMapel(item, effectiveBobot, { kkm, useOlahan: true });
 
       const nh5 =
         item.nilai_harian_5 === null || item.nilai_harian_5 === undefined
@@ -3036,10 +3312,15 @@ export function getLeggerDataByKelas(
     }
 
     const kkmEfektifByMapel = new Map<string, number>();
+    const bobotByMapel = new Map<string, BobotNilai>();
     for (const m of mapelList) {
       const kktpCfg = getKKTPConfig(madrasahId, m.kode_mapel, normKelas, tahun, semester, m.nama_mapel);
       const stdKkm = m.kkm || getStandardKKM(m.kode_mapel, m.nama_mapel);
       kkmEfektifByMapel.set(m.kode_mapel.toLowerCase(), kktpCfg.nilai_tuntas_minimal ?? stdKkm);
+      bobotByMapel.set(
+        m.kode_mapel.toLowerCase(),
+        getBobotNilai(madrasahId, "", m.kode_mapel, normKelas, tahun, semester)
+      );
     }
 
     interface RawSiswaLegger extends Omit<SiswaLegger, "ranking"> {
@@ -3067,7 +3348,9 @@ export function getLeggerDataByKelas(
         if (rec?.materi_5) mat.push(rec.materi_5);
         if (rec?.materi_6) mat.push(rec.materi_6);
 
-        const calc = rec ? calculateNilaiMapel(rec, undefined, { kkm: kkmEfektif, useOlahan: true }) : null;
+        const calc = rec
+          ? calculateNilaiMapel(rec, bobotByMapel.get(kodeLower), { kkm: kkmEfektif, useOlahan: true })
+          : null;
         const na = rec && rec.nilai_akhir !== undefined && rec.nilai_akhir > 0
           ? Math.round(Number(rec.nilai_akhir))
           : calc?.nilaiAkhirOlahan ?? 0;
@@ -3159,10 +3442,15 @@ export function getLeggerDataByKelas(
       rankByNis.set(cur.nis, currentRank);
     }
 
-    const dataSiswa: SiswaLegger[] = rawSiswa.map(({ _mapelCount, _exactAvg, ...rest }) => ({
-      ...rest,
-      ranking: _mapelCount > 0 ? (rankByNis.get(rest.nis) ?? 0) : 0,
-    }));
+    const dataSiswa: SiswaLegger[] = rawSiswa.map(({ _mapelCount, _exactAvg, ...rest }) => {
+      const rawRank = _mapelCount > 0 ? (rankByNis.get(rest.nis) ?? 0) : 0;
+      // Pembatasan peringkat hanya untuk Top 1–10; di luar 10 besar bernilai 0 (tampil "-")
+      const cappedRank = rawRank >= 1 && rawRank <= 10 ? rawRank : 0;
+      return {
+        ...rest,
+        ranking: cappedRank,
+      };
+    });
 
     // Rata-rata Kelas per Mata Pelajaran (Hanya Leger Non-LDP)
     const classAverageMapel: Record<string, number> = {};

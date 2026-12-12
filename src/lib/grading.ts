@@ -262,6 +262,57 @@ function parseOptionalScore(val: unknown): number | null {
   return clampScore(n);
 }
 
+function parseWeightValue(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const n = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+}
+
+function resolveCalculationWeights(
+  bobot?: Partial<Pick<BobotNilai, "bobot_formatif" | "bobot_sts" | "bobot_sas">>
+): { bF: number; bSts: number; bSas: number; divisor: number; isValid: boolean } {
+  if (!bobot) {
+    return { bF: 50, bSts: 25, bSas: 25, divisor: 100, isValid: true };
+  }
+
+  const parsedF = parseWeightValue(bobot.bobot_formatif);
+  const parsedSts = parseWeightValue(bobot.bobot_sts);
+  const parsedSas = parseWeightValue(bobot.bobot_sas);
+
+  if (parsedF === null && parsedSts === null && parsedSas === null) {
+    return { bF: 50, bSts: 25, bSas: 25, divisor: 100, isValid: true };
+  }
+
+  const rawF = parsedF ?? 0;
+  const rawSts = parsedSts ?? 0;
+  const rawSas = parsedSas ?? 0;
+  const sum = rawF + rawSts + rawSas;
+
+  if (!Number.isFinite(sum) || sum <= 0) {
+    return { bF: 50, bSts: 25, bSas: 25, divisor: 100, isValid: false };
+  }
+
+  const normalized = validateAndNormalizeBobot(rawF, rawSts, rawSas);
+  if (normalized.valid) {
+    return {
+      bF: normalized.bobot_formatif,
+      bSts: normalized.bobot_sts,
+      bSas: normalized.bobot_sas,
+      divisor: 100,
+      isValid: true,
+    };
+  }
+
+  return {
+    bF: rawF,
+    bSts: rawSts,
+    bSas: rawSas,
+    divisor: sum,
+    isValid: false,
+  };
+}
+
 export interface NilaiCalculationInput {
   nilai_harian_1?: number | null;
   nilai_harian_2?: number | null;
@@ -324,7 +375,8 @@ export function calculatePredikat(
   na: number,
   kkm?: number
 ): "A" | "B" | "C" | "D" {
-  const score = clampScore(na);
+  const numNa = typeof na === "number" ? na : Number(na);
+  const score = clampScore(numNa);
   if (score >= 90) return "A";
   if (score >= 80) return "B";
   const minC = isFiniteNumber(kkm) && kkm > 0 && kkm < 80 ? kkm : 70;
@@ -351,9 +403,7 @@ export function calculateNilaiMapel(
   const effectiveKkm = isFiniteNumber(options?.kkm) && options.kkm > 0 ? clampScore(options.kkm) : 75;
   const useOlahan = Boolean(options?.useOlahan);
 
-  const wFormatif = (bobot?.bobot_formatif ?? 50) / 100;
-  const wSts = (bobot?.bobot_sts ?? 25) / 100;
-  const wSas = (bobot?.bobot_sas ?? 25) / 100;
+  const weights = resolveCalculationWeights(bobot);
 
   const rawH = [
     parseOptionalScore(item.nilai_harian_1),
@@ -374,7 +424,7 @@ export function calculateNilaiMapel(
   }
 
   const avgFormatif = filledFormatifCount > 0 ? totFormatif / filledFormatifCount : 0;
-  const avgFormatifRounded = filledFormatifCount > 0 ? Math.round(avgFormatif) : 0;
+  const avgFormatifRounded = filledFormatifCount > 0 ? Math.round(avgFormatif + 1e-9) : 0;
   const rataHarianMurni = avgFormatifRounded;
   const rataHarianOlahan = rataHarianMurni > 0 ? Math.max(effectiveKkm, rataHarianMurni) : 0;
 
@@ -384,12 +434,12 @@ export function calculateNilaiMapel(
   const hasSas = parsedSas !== null && (allowZero || parsedSas > 0);
   const sts = parsedSts ?? 0;
   const sas = parsedSas ?? 0;
-  const stsOlahan = sts > 0 ? Math.max(effectiveKkm, Math.round(sts)) : 0;
-  const sasOlahan = sas > 0 ? Math.max(effectiveKkm, Math.round(sas)) : 0;
+  const stsOlahan = sts > 0 ? Math.max(effectiveKkm, Math.round(sts + 1e-9)) : 0;
+  const sasOlahan = sas > 0 ? Math.max(effectiveKkm, Math.round(sas + 1e-9)) : 0;
 
   const hasComponentScore = filledFormatifCount > 0 || hasSts || hasSas;
   const parsedManualNa = parseOptionalScore(item.nilai_akhir);
-  const manualNa = parsedManualNa !== null ? Math.round(parsedManualNa) : 0;
+  const manualNa = parsedManualNa !== null ? Math.round(parsedManualNa + 1e-9) : 0;
 
   // Mode Ringkas: pertahankan nilai_akhir manual jika ditandai eksplisit atau tidak ada komponen detail
   if (item.is_manual_na === true && !hasComponentScore) {
@@ -435,8 +485,10 @@ export function calculateNilaiMapel(
   }
 
   if (hasComponentScore) {
-    const rawNaMurni = avgFormatif * wFormatif + sts * wSts + sas * wSas;
-    const nilaiAkhirMurni = Math.round(clampScore(rawNaMurni));
+    const rawNaMurni =
+      (avgFormatif * weights.bF + sts * weights.bSts + sas * weights.bSas) /
+      weights.divisor;
+    const nilaiAkhirMurni = clampScore(Math.round(clampScore(rawNaMurni) + 1e-9));
     const nilaiAkhirOlahan = nilaiAkhirMurni > 0 ? Math.max(effectiveKkm, nilaiAkhirMurni) : nilaiAkhirMurni;
     const nilaiAkhir = useOlahan ? nilaiAkhirOlahan : nilaiAkhirMurni;
     return {
@@ -790,5 +842,319 @@ export function evaluateKKTPScore(
     badgeClass: KKTP_BADGE_MAP["Remedial Total"],
     isTuntas: false,
     score: numScore,
+  };
+}
+
+// =====================================================================
+// KATROL OTOMATIS RDM (INTERPOLASI LINEAR PROPORSIONAL DI ATAS KKM)
+// & PELACAKAN HITUNGAN NILAI (TRANSPARANSI ADMIN)
+// =====================================================================
+
+function parsePositiveFiniteScore(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const n = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return clampScore(n);
+}
+
+function sanitizeKkmAndTargetMax(
+  kkm: number,
+  targetMax: number = 98
+): { safeKkm: number; safeTargetMax: number } {
+  const safeKkm =
+    typeof kkm === "number" && Number.isFinite(kkm) && kkm > 0
+      ? Math.min(100, Math.max(1, Math.round(kkm + 1e-9)))
+      : 75;
+  const safeTargetMax =
+    typeof targetMax === "number" && Number.isFinite(targetMax) && targetMax > 0
+      ? Math.min(100, Math.max(safeKkm, Math.round(targetMax + 1e-9)))
+      : Math.max(safeKkm, 98);
+  return { safeKkm, safeTargetMax };
+}
+
+function computeEffectiveKatrolMax(
+  maxRaw: number,
+  safeKkm: number,
+  safeTargetMax: number
+): number {
+  const rawCap = maxRaw > safeTargetMax ? Math.min(100, maxRaw) : Math.max(safeKkm, safeTargetMax);
+  return Math.min(100, Math.max(safeKkm, rawCap));
+}
+
+/**
+ * Mengkatrol satu nilai siswa menggunakan interpolasi linear proporsional di atas KKM.
+ * - Nilai null/0/kosong/NaN tetap mengembalikan `null`.
+ * - Jika `minRaw >= kkm`, kelas sudah tuntas seluruhnya -> mengembalikan nilai bulat clamp `[0..100]`.
+ * - Jika `maxRaw === minRaw` dan `< kkm`, seluruh nilai terisi dipetakan ke `kkm`.
+ */
+export function katrolSingleScore(
+  rawScore: number | null | undefined,
+  minRaw: number,
+  maxRaw: number,
+  kkm: number,
+  targetMax: number = 98
+): number | null {
+  const parsed = parsePositiveFiniteScore(rawScore);
+  if (parsed === null) return null;
+
+  const { safeKkm, safeTargetMax } = sanitizeKkmAndTargetMax(kkm, targetMax);
+  const safeMin = Number.isFinite(minRaw) ? clampScore(minRaw) : parsed;
+  const safeMax = Number.isFinite(maxRaw) ? clampScore(maxRaw) : parsed;
+
+  if (safeMin >= safeKkm) {
+    return Math.min(100, Math.round(parsed + 1e-9));
+  }
+
+  if (safeMax <= safeMin) {
+    return safeKkm;
+  }
+
+  const effectiveMax = computeEffectiveKatrolMax(safeMax, safeKkm, safeTargetMax);
+  const interpolated =
+    safeKkm + ((parsed - safeMin) / (safeMax - safeMin)) * (effectiveMax - safeKkm);
+  const rounded = Math.round(interpolated + 1e-9);
+  return Math.min(100, Math.max(safeKkm, rounded));
+}
+
+/**
+ * Mengkatrol sekumpulan nilai satu kelas secara proporsional agar seluruh siswa bernilai
+ * berada di rentang `[KKM .. effectiveMax]` (default max 98, atau hingga 100 bila ada skor 99/100),
+ * mempertahankan urutan peringkat, dan menjaga entri kosong/0 tetap `null`.
+ */
+export function calculateKatrolBatch(
+  rawScores: Array<number | null | undefined>,
+  kkm: number,
+  targetMax: number = 98
+): Array<number | null> {
+  if (!Array.isArray(rawScores) || rawScores.length === 0) return [];
+
+  const { safeKkm, safeTargetMax } = sanitizeKkmAndTargetMax(kkm, targetMax);
+  const parsed = rawScores.map(parsePositiveFiniteScore);
+  const valid = parsed.filter((v): v is number => v !== null);
+
+  if (valid.length === 0) {
+    return parsed.map(() => null);
+  }
+
+  const allAboveKkm = valid.every((v) => v >= safeKkm);
+  if (allAboveKkm) {
+    return parsed.map((v) => (v === null ? null : Math.min(100, Math.round(v + 1e-9))));
+  }
+
+  const minRaw = Math.min(...valid);
+  const maxRaw = Math.max(...valid);
+
+  return parsed.map((v) => katrolSingleScore(v, minRaw, maxRaw, safeKkm, safeTargetMax));
+}
+
+export interface KatrolFormulaExplanation {
+  applied: boolean;
+  kkm: number;
+  targetMax: number;
+  effectiveMax: number;
+  minRaw: number | null;
+  maxRaw: number | null;
+  rawScore: number | null;
+  katrolScore: number | null;
+  formulaText: string;
+  reason: string;
+}
+
+/**
+ * Menghasilkan penjelasan deterministik rumus Katrol RDM untuk satu nilai siswa
+ * dalam konteks distribusi nilai kelasnya (digunakan di Panel Transparansi Admin).
+ */
+export function explainKatrolFormula(
+  rawScore: number | null | undefined,
+  classRawScores: Array<number | null | undefined>,
+  kkm: number,
+  targetMax: number = 98
+): KatrolFormulaExplanation {
+  const { safeKkm, safeTargetMax } = sanitizeKkmAndTargetMax(kkm, targetMax);
+  const parsedScore = parsePositiveFiniteScore(rawScore);
+  const parsedClass = (Array.isArray(classRawScores) ? classRawScores : [])
+    .map(parsePositiveFiniteScore)
+    .filter((v): v is number => v !== null);
+
+  if (parsedScore !== null && !parsedClass.includes(parsedScore)) {
+    parsedClass.push(parsedScore);
+  }
+
+  if (parsedClass.length === 0) {
+    return {
+      applied: false,
+      kkm: safeKkm,
+      targetMax: safeTargetMax,
+      effectiveMax: safeTargetMax,
+      minRaw: null,
+      maxRaw: null,
+      rawScore: parsedScore,
+      katrolScore: parsedScore,
+      formulaText: `KKM = ${safeKkm}, Target Maks = ${safeTargetMax}`,
+      reason: "Belum ada nilai siswa terisi pada kelas ini.",
+    };
+  }
+
+  const minRaw = Math.min(...parsedClass);
+  const maxRaw = Math.max(...parsedClass);
+  const effectiveMax = computeEffectiveKatrolMax(maxRaw, safeKkm, safeTargetMax);
+
+  if (parsedScore === null) {
+    return {
+      applied: false,
+      kkm: safeKkm,
+      targetMax: safeTargetMax,
+      effectiveMax,
+      minRaw,
+      maxRaw,
+      rawScore: null,
+      katrolScore: null,
+      formulaText: `Skor kosong / 0 tetap dibiarkan kosong ("")`,
+      reason: "Siswa belum memiliki nilai, sehingga tidak dikatrol agar tidak menghasilkan nilai fiktif.",
+    };
+  }
+
+  if (minRaw >= safeKkm) {
+    const rounded = Math.min(100, Math.round(parsedScore + 1e-9));
+    return {
+      applied: false,
+      kkm: safeKkm,
+      targetMax: safeTargetMax,
+      effectiveMax,
+      minRaw,
+      maxRaw,
+      rawScore: parsedScore,
+      katrolScore: rounded,
+      formulaText: `Nilai Asli = ${rounded} (seluruh siswa ≥ KKM ${safeKkm})`,
+      reason: `Seluruh nilai terisi di kelas sudah ≥ KKM (${safeKkm}), katrol tidak diperlukan.`,
+    };
+  }
+
+  const katrolScore = katrolSingleScore(parsedScore, minRaw, maxRaw, safeKkm, safeTargetMax);
+  if (maxRaw === minRaw) {
+    return {
+      applied: true,
+      kkm: safeKkm,
+      targetMax: safeTargetMax,
+      effectiveMax,
+      minRaw,
+      maxRaw,
+      rawScore: parsedScore,
+      katrolScore,
+      formulaText: `Min = Maks = ${minRaw} (< KKM ${safeKkm}) → dipetakan ke KKM = ${safeKkm}`,
+      reason: `Semua siswa bernilai sama (${minRaw}) di bawah KKM ${safeKkm}, sehingga dinaikkan ke ${safeKkm}.`,
+    };
+  }
+
+  return {
+    applied: true,
+    kkm: safeKkm,
+    targetMax: safeTargetMax,
+    effectiveMax,
+    minRaw,
+    maxRaw,
+    rawScore: parsedScore,
+    katrolScore,
+    formulaText: `${safeKkm} + ((${parsedScore} - ${minRaw}) / (${maxRaw} - ${minRaw})) × (${effectiveMax} - ${safeKkm}) ≈ ${katrolScore}`,
+    reason: `Terdapat nilai di bawah KKM (${minRaw} < ${safeKkm}), sehingga rentang [${minRaw}..${maxRaw}] dipetakan proporsional ke [${safeKkm}..${effectiveMax}].`,
+  };
+}
+
+export interface NilaiCalculationTrace {
+  kkm: number;
+  bobot: {
+    bobot_formatif: number;
+    bobot_sts: number;
+    bobot_sas: number;
+    is_valid: boolean;
+  };
+  phScores: Array<{ slot: number; materi: string; score: number | null }>;
+  filledPhCount: number;
+  avgFormatifExact: number;
+  avgFormatifRounded: number;
+  sts: number;
+  sas: number;
+  weightedFormatif: number;
+  weightedSts: number;
+  weightedSas: number;
+  rawNaExact: number;
+  nilaiAkhirMurni: number;
+  nilaiAkhirOlahan: number;
+  predikat: "A" | "B" | "C" | "D" | undefined;
+  hasScore: boolean;
+  isManualNa: boolean;
+  katrolRdm: KatrolFormulaExplanation;
+  formulaSummary: string;
+}
+
+/**
+ * Menghasilkan jejak langkah perhitungan lengkap (PH1–PH6 -> Rata LM -> NA Murni -> NA Olahan -> Katrol RDM)
+ * untuk fitur Simulator & Transparansi Logika Nilai di Dashboard Admin.
+ */
+export function traceNilaiCalculation(
+  item: NilaiCalculationInput,
+  bobot?: Partial<Pick<BobotNilai, "bobot_formatif" | "bobot_sts" | "bobot_sas">>,
+  kkm: number = 75,
+  classRawScores?: Array<number | null | undefined>,
+  targetMax: number = 98
+): NilaiCalculationTrace {
+  const { safeKkm, safeTargetMax } = sanitizeKkmAndTargetMax(kkm, targetMax);
+  const weights = resolveCalculationWeights(bobot);
+  const calc = calculateNilaiMapel(item, bobot, { kkm: safeKkm, useOlahan: true });
+
+  const phSlots: Array<{ slot: number; materi: string; score: number | null }> = [
+    { slot: 1, materi: (item.materi_1 || "").trim(), score: parseOptionalScore(item.nilai_harian_1) },
+    { slot: 2, materi: (item.materi_2 || "").trim(), score: parseOptionalScore(item.nilai_harian_2) },
+    { slot: 3, materi: (item.materi_3 || "").trim(), score: parseOptionalScore(item.nilai_harian_3) },
+    { slot: 4, materi: (item.materi_4 || "").trim(), score: parseOptionalScore(item.nilai_harian_4) },
+    { slot: 5, materi: (item.materi_5 || "").trim(), score: parseOptionalScore(item.nilai_harian_5) },
+    { slot: 6, materi: (item.materi_6 || "").trim(), score: parseOptionalScore(item.nilai_harian_6) },
+  ];
+
+  const weightedFormatif = (calc.avgFormatif * weights.bF) / weights.divisor;
+  const weightedSts = (calc.sts * weights.bSts) / weights.divisor;
+  const weightedSas = (calc.sas * weights.bSas) / weights.divisor;
+  const rawNaExact = calc.isManualNa
+    ? calc.nilaiAkhirMurni
+    : weightedFormatif + weightedSts + weightedSas;
+
+  const targetKatrolInput = calc.hasScore ? calc.nilaiAkhirMurni : null;
+  const katrolPool =
+    classRawScores && classRawScores.length > 0
+      ? classRawScores
+      : targetKatrolInput !== null
+        ? [targetKatrolInput]
+        : [];
+  const katrolRdm = explainKatrolFormula(targetKatrolInput, katrolPool, safeKkm, safeTargetMax);
+
+  const formulaSummary = calc.isManualNa
+    ? `Mode Ringkas (NA Manual) = ${calc.nilaiAkhirMurni}`
+    : `((${Number(calc.avgFormatif.toFixed(2))} × ${weights.bF}) + (${calc.sts} × ${weights.bSts}) + (${calc.sas} × ${weights.bSas})) / ${weights.divisor} = ${Number(rawNaExact.toFixed(2))} → Murni ${calc.nilaiAkhirMurni}, Olahan ${calc.nilaiAkhirOlahan}`;
+
+  return {
+    kkm: safeKkm,
+    bobot: {
+      bobot_formatif: weights.bF,
+      bobot_sts: weights.bSts,
+      bobot_sas: weights.bSas,
+      is_valid: weights.isValid,
+    },
+    phScores: phSlots,
+    filledPhCount: calc.filledFormatifCount,
+    avgFormatifExact: calc.avgFormatif,
+    avgFormatifRounded: calc.avgFormatifRounded,
+    sts: calc.sts,
+    sas: calc.sas,
+    weightedFormatif,
+    weightedSts,
+    weightedSas,
+    rawNaExact,
+    nilaiAkhirMurni: calc.nilaiAkhirMurni,
+    nilaiAkhirOlahan: calc.nilaiAkhirOlahan,
+    predikat: calc.predikat,
+    hasScore: calc.hasScore,
+    isManualNa: calc.isManualNa,
+    katrolRdm,
+    formulaSummary,
   };
 }
