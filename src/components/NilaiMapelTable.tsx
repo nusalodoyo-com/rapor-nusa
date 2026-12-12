@@ -28,11 +28,19 @@ import {
   FileSpreadsheet,
   Search,
   Download,
+  Upload,
+  Undo2,
+  Redo2,
+  MoreVertical,
+  History,
+  LayoutGrid,
+  Table2,
+  ChevronDown,
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
 import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
 import { downloadTemplateRdmSiapUnggah } from "@/lib/excel/excelHandler";
-import HelpTooltip from "@/components/ui/HelpTooltip";
+import { Badge, Button, EmptyState, HelpTooltip } from "@/components/ui";
 
 const formatBobot = (val?: number, fallback = 25): string => {
   const n = Number(val ?? fallback);
@@ -44,7 +52,7 @@ const KelolaKKTPModal = dynamic(() => import("./guru/KelolaKKTPModal"), {
   ssr: false,
 });
 
-// Debounced score input cell dengan navigasi keyboard spreadsheet, dukungan 0 eksplisit & inline validation
+// Debounced score input cell dengan navigasi keyboard spreadsheet, dukungan 0 eksplisit, Excel paste & inline validation
 interface ScoreInputProps {
   value: number;
   disabled?: boolean;
@@ -53,6 +61,9 @@ interface ScoreInputProps {
   cellId?: string;
   onNavigateDown?: () => void;
   onNavigateUp?: () => void;
+  onNavigateLeft?: () => void;
+  onNavigateRight?: () => void;
+  onPasteGrid?: (text: string) => void;
   inputRefCallback?: (el: HTMLInputElement | null) => void;
 }
 
@@ -64,6 +75,9 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
   cellId,
   onNavigateDown,
   onNavigateUp,
+  onNavigateLeft,
+  onNavigateRight,
+  onPasteGrid,
   inputRefCallback,
 }: ScoreInputProps) {
   const [val, setVal] = useState<string>(value > 0 ? String(value) : "");
@@ -141,6 +155,25 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
       skipNextBlurRef.current = true;
       commitValue();
       onNavigateUp?.();
+    } else if (e.key === "ArrowLeft" && onNavigateLeft) {
+      e.preventDefault();
+      skipNextBlurRef.current = true;
+      commitValue();
+      onNavigateLeft();
+    } else if (e.key === "ArrowRight" && onNavigateRight) {
+      e.preventDefault();
+      skipNextBlurRef.current = true;
+      commitValue();
+      onNavigateRight();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (disabled || !onPasteGrid) return;
+    const text = e.clipboardData.getData("text");
+    if (text && (text.includes("\t") || text.includes("\n") || text.includes("\r"))) {
+      e.preventDefault();
+      onPasteGrid(text);
     }
   };
 
@@ -158,8 +191,9 @@ const DebouncedScoreInput = memo(function DebouncedScoreInput({
         onChange={handleChange}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
         onFocus={e => e.target.select()}
-        className={`w-14 text-center font-bold text-sm py-1.5 px-1 rounded-md border transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400 ${
+        className={`w-14 text-center font-bold tabular-nums text-sm py-1.5 px-1 rounded-md border transition-all focus:outline-none focus:ring-2 focus:ring-[var(--mcm-primary)]/30 focus:border-[var(--mcm-primary)] disabled:bg-slate-100 disabled:text-slate-400 ${
           isInvalid
             ? "border-red-400 bg-red-50 text-red-900 focus:ring-red-400"
             : "border-slate-200 bg-white text-slate-800"
@@ -264,6 +298,10 @@ interface Props {
   statusKirim?: StatusKirimNilai;
   onOpenBobot?: () => void;
   onDownloadRdmKatrol?: () => void;
+  onOpenImport?: () => void;
+  onDownloadTemplate?: () => void;
+  onExportExcel?: () => void;
+  onOpenHistory?: () => void;
 }
 
 export default function NilaiMapelTable({
@@ -284,6 +322,10 @@ export default function NilaiMapelTable({
   statusKirim,
   onOpenBobot,
   onDownloadRdmKatrol,
+  onOpenImport,
+  onDownloadTemplate,
+  onExportExcel,
+  onOpenHistory,
 }: Props) {
   const [data, setData] = useState<NilaiMapelItem[]>([]);
   const [materi1, setMateri1] = useState("");
@@ -298,16 +340,54 @@ export default function NilaiMapelTable({
   // Toggle Kolom Isian Self Report Harian (agar tabel tetap ramping saat entri angka)
   const [showSelfReport, setShowSelfReport] = useState(false);
   const [studentSearch, setStudentSearch] = useState("");
+  const [filterUnfilled, setFilterUnfilled] = useState(false);
+  const [mobileCardView, setMobileCardView] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Undo / Redo stack untuk pengeditan tabel
+  const [undoStack, setUndoStack] = useState<NilaiMapelItem[][]>([]);
+  const [redoStack, setRedoStack] = useState<NilaiMapelItem[][]>([]);
+
+  const isRowFilled = useCallback(
+    (item: NilaiMapelItem) =>
+      viewMode === "ringkas"
+        ? (item.nilai_akhir || 0) > 0
+        : (item.nilai_harian_1 || 0) > 0 ||
+          (item.nilai_harian_2 || 0) > 0 ||
+          (item.nilai_harian_3 || 0) > 0 ||
+          (item.nilai_harian_4 || 0) > 0 ||
+          (item.nilai_harian_5 || 0) > 0 ||
+          (item.nilai_harian_6 || 0) > 0 ||
+          (item.nilai_uts || 0) > 0 ||
+          (item.nilai_uas || 0) > 0 ||
+          (item.nilai_akhir || 0) > 0,
+    [viewMode]
+  );
 
   const filteredData = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    if (!q) return data;
-    return data.filter(
-      item =>
+    return data.filter(item => {
+      if (filterUnfilled && isRowFilled(item)) return false;
+      if (!q) return true;
+      return (
         item.nama_siswa.toLowerCase().includes(q) ||
         item.nis.toLowerCase().includes(q)
-    );
-  }, [data, studentSearch]);
+      );
+    });
+  }, [data, studentSearch, filterUnfilled, isRowFilled]);
+
+  // Tutup dropdown "Lainnya" saat klik di luar
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [isMoreMenuOpen]);
 
   // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "unsaved" | "error">("idle");
@@ -526,6 +606,99 @@ export default function NilaiMapelTable({
     };
   }, [isDirty, readOnly, isSaving, data, buildPayload, onSave]);
 
+  // Coba ulang otomatis saat status simpan gagal
+  useEffect(() => {
+    if (saveStatus !== "error" || readOnly || isSaving || data.length === 0) return;
+    const retryTimer = setTimeout(() => {
+      setSaveStatus("saving");
+      const payload = buildPayload();
+      const result = onSave(payload, { silent: true });
+      if (result === false) {
+        setSaveStatus("error");
+      } else {
+        setIsDirty(false);
+        setSaveStatus("saved");
+        setLastSavedTime(formatNowTime());
+      }
+    }, 3000);
+    return () => clearTimeout(retryTimer);
+  }, [saveStatus, readOnly, isSaving, data, buildPayload, onSave]);
+
+  // Statistik ringkas kelas (Terisi X/Y, Rata-rata, Tertinggi, Terendah)
+  const summaryStats = useMemo(() => {
+    const total = data.length;
+    const scores: number[] = [];
+    for (const item of data) {
+      const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
+      if (calc.hasScore && Number.isFinite(calc.nilaiAkhirOlahan)) {
+        scores.push(calc.nilaiAkhirOlahan);
+      }
+    }
+    const terisi = scores.length;
+    if (terisi === 0) {
+      return { terisi: 0, total, rataRata: null as number | null, tertinggi: null as number | null, terendah: null as number | null };
+    }
+    const sum = scores.reduce((acc, n) => acc + n, 0);
+    return {
+      terisi,
+      total,
+      rataRata: Number((sum / terisi).toFixed(1)),
+      tertinggi: Math.max(...scores),
+      terendah: Math.min(...scores),
+    };
+  }, [data, bobot, activeKkm]);
+
+  const pushUndoSnapshot = useCallback((snapshot: NilaiMapelItem[]) => {
+    setUndoStack(prev => [...prev.slice(-29), snapshot]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (readOnly || undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack(prev => prev.slice(0, -1));
+    setRedoStack(prev => [...prev.slice(-29), data]);
+    setData(previous);
+    setIsDirty(true);
+    setSaveStatus("unsaved");
+  }, [readOnly, undoStack, data]);
+
+  const handleRedo = useCallback(() => {
+    if (readOnly || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack(prev => prev.slice(0, -1));
+    setUndoStack(prev => [...prev.slice(-29), data]);
+    setData(next);
+    setIsDirty(true);
+    setSaveStatus("unsaved");
+  }, [readOnly, redoStack, data]);
+
+  // Pintasan keyboard Ctrl+Z / Ctrl+Y untuk Undo/Redo tabel
+  useEffect(() => {
+    const handleGlobalUndoRedo = (e: KeyboardEvent) => {
+      if (readOnly) return;
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "TEXTAREA" || (target.tagName === "INPUT" && (target as HTMLInputElement).type === "text"))) {
+        return;
+      }
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey)) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleGlobalUndoRedo);
+    return () => window.removeEventListener("keydown", handleGlobalUndoRedo);
+  }, [readOnly, undoStack.length, redoStack.length, handleUndo, handleRedo]);
+
   // Hitung progres kelengkapan nilai (cek seluruh H1-H6, STS, SAS, NA)
   const progressStats = useMemo(() => {
     const total = data.length;
@@ -646,6 +819,7 @@ export default function NilaiMapelTable({
     val: string | number
   ) => {
     if (readOnly) return;
+    pushUndoSnapshot(data);
     setIsDirty(true);
     setSaveStatus("unsaved");
     const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
@@ -825,6 +999,30 @@ export default function NilaiMapelTable({
     setKktpConfig(def);
   };
 
+  // Urutan kolom skor untuk navigasi horizontal (ArrowLeft/ArrowRight) & Excel Paste
+  const scoreColumnDefs = useMemo<Array<{ key: string; field: keyof NilaiMapelItem }>>(() => {
+    if (viewMode === "ringkas") {
+      return [{ key: "na", field: "nilai_akhir" }];
+    }
+    const base: Array<{ key: string; field: keyof NilaiMapelItem }> = [
+      { key: "h1", field: "nilai_harian_1" },
+      { key: "h2", field: "nilai_harian_2" },
+      { key: "h3", field: "nilai_harian_3" },
+      { key: "h4", field: "nilai_harian_4" },
+    ];
+    if (!isLanguageDevProgram) {
+      base.push(
+        { key: "h5", field: "nilai_harian_5" },
+        { key: "h6", field: "nilai_harian_6" }
+      );
+    }
+    base.push(
+      { key: "sts", field: "nilai_uts" },
+      { key: "sas", field: "nilai_uas" }
+    );
+    return base;
+  }, [viewMode, isLanguageDevProgram]);
+
   // Navigasi vertikal antar siswa di kolom yang sama (mengikuti hasil filter aktif)
   const navigateVertical = (currentIndex: number, columnKey: string, direction: "up" | "down") => {
     const targetIndex = direction === "down" ? currentIndex + 1 : currentIndex - 1;
@@ -838,11 +1036,154 @@ export default function NilaiMapelTable({
     }
   };
 
+  // Navigasi horizontal antar kolom skor pada baris siswa yang sama
+  const navigateHorizontal = (currentIndex: number, columnKey: string, direction: "left" | "right") => {
+    const colIdx = scoreColumnDefs.findIndex(c => c.key === columnKey);
+    if (colIdx === -1) return;
+    const targetColIdx = direction === "right" ? colIdx + 1 : colIdx - 1;
+    if (targetColIdx < 0 || targetColIdx >= scoreColumnDefs.length) return;
+    const row = filteredData[currentIndex];
+    if (!row) return;
+    const targetInput = inputRefs.current[`${row.nis}-${scoreColumnDefs[targetColIdx].key}`];
+    if (targetInput) {
+      targetInput.focus();
+      targetInput.select();
+    }
+  };
+
+  // Dukungan Excel Paste (Ctrl+V tab/newline multi-sel)
+  const handlePasteGrid = useCallback(
+    (startRowIdx: number, startColKey: string, clipboardText: string) => {
+      if (readOnly) return;
+      const startColIdx = scoreColumnDefs.findIndex(c => c.key === startColKey);
+      if (startColIdx === -1) return;
+
+      const rawRows = clipboardText
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .split("\n")
+        .filter((line, i, arr) => !(i === arr.length - 1 && line === ""));
+
+      if (rawRows.length === 0) return;
+
+      const updatesByNis = new Map<string, Partial<NilaiMapelItem>>();
+      rawRows.forEach((line, rOffset) => {
+        const targetRow = filteredData[startRowIdx + rOffset];
+        if (!targetRow) return;
+        const cells = line.split("\t");
+        cells.forEach((cellRaw, cOffset) => {
+          const colDef = scoreColumnDefs[startColIdx + cOffset];
+          if (!colDef) return;
+          const cleaned = cellRaw.trim().replace(",", ".");
+          if (cleaned === "" || cleaned === "-") return;
+          const num = Number(cleaned);
+          if (!Number.isFinite(num)) return;
+          const clamped = Math.round(Math.min(100, Math.max(0, num)));
+          const existing = updatesByNis.get(targetRow.nis) || {};
+          (existing as Record<string, number>)[colDef.field as string] = clamped;
+          updatesByNis.set(targetRow.nis, existing);
+        });
+      });
+
+      if (updatesByNis.size === 0) return;
+
+      pushUndoSnapshot(data);
+      setIsDirty(true);
+      setSaveStatus("unsaved");
+      const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
+
+      setData(prev =>
+        prev.map(row => {
+          const patch = updatesByNis.get(row.nis);
+          if (!patch) return row;
+
+          if (viewMode === "ringkas" && typeof patch.nilai_akhir === "number") {
+            const manualNa = patch.nilai_akhir;
+            const nextManualRow: NilaiMapelItem = {
+              ...row,
+              nilai_akhir: manualNa,
+              nilai_olahan: manualNa,
+              nilai_akhir_murni: manualNa,
+              is_manual_na: manualNa > 0,
+              predikat: manualNa > 0 ? calculatePredikat(manualNa, activeKkm) : undefined,
+            };
+            if (!nextManualRow.is_manual_catatan) {
+              nextManualRow.catatan_mapel = generateCapaianKompetensi(nextManualRow, {
+                kkm: activeKkm,
+                namaMapel: namaMapel || kodeMapel,
+                isLanguageDev: isLanguageDevProgram,
+                materis: currentMateris,
+              });
+            }
+            return nextManualRow;
+          }
+
+          const updated: NilaiMapelItem = {
+            ...row,
+            ...patch,
+            is_manual_na: false,
+          };
+          const calc = calculateNilaiMapel(updated, bobot, { kkm: activeKkm, useOlahan: true });
+          const nextRow: NilaiMapelItem = {
+            ...updated,
+            rata_harian_murni: calc.rataHarianMurni,
+            rata_harian_olahan: calc.rataHarianOlahan,
+            nilai_uts_olahan: calc.stsOlahan,
+            nilai_uas_olahan: calc.sasOlahan,
+            nilai_akhir_murni: calc.nilaiAkhirMurni,
+            nilai_akhir: calc.nilaiAkhirOlahan,
+            nilai_olahan: calc.nilaiAkhirOlahan,
+            is_manual_na: calc.isManualNa,
+            predikat: calc.predikat,
+            sub_skills: isLanguageDevProgram
+              ? {
+                  reading: Number(updated.nilai_harian_1) || 0,
+                  speaking: Number(updated.nilai_harian_2) || 0,
+                  listening: Number(updated.nilai_harian_3) || 0,
+                  writing: Number(updated.nilai_harian_4) || 0,
+                }
+              : undefined,
+          };
+          if (!nextRow.is_manual_catatan) {
+            nextRow.catatan_mapel = generateCapaianKompetensi(nextRow, {
+              kkm: activeKkm,
+              namaMapel: namaMapel || kodeMapel,
+              isLanguageDev: isLanguageDevProgram,
+              materis: currentMateris,
+            });
+          }
+          return nextRow;
+        })
+      );
+    },
+    [
+      readOnly,
+      scoreColumnDefs,
+      filteredData,
+      pushUndoSnapshot,
+      data,
+      materi1,
+      materi2,
+      materi3,
+      materi4,
+      materi5,
+      materi6,
+      viewMode,
+      activeKkm,
+      namaMapel,
+      kodeMapel,
+      isLanguageDevProgram,
+      bobot,
+    ]
+  );
+
   if (!data || data.length === 0) {
     return (
-      <div className="card-retro p-8 text-center bg-white border border-slate-200 rounded-xl text-slate-500 font-medium">
-        Belum ada data peserta didik untuk kelas dan mata pelajaran ini.
-      </div>
+      <EmptyState
+        icon={<BookOpen className="w-5 h-5 text-[var(--mcm-text-muted)]" />}
+        title="Belum Ada Data Peserta Didik"
+        description="Daftar siswa untuk kelas dan mata pelajaran ini belum tersedia. Pastikan rombongan belajar telah diisi oleh admin."
+      />
     );
   }
 
@@ -1094,9 +1435,9 @@ export default function NilaiMapelTable({
         </div>
       </div>
 
-      {/* Baris Kontrol Meja Kerja: Pencarian Siswa + Mode Tampilan + Progres & Simpan */}
+      {/* Toolbar Rapi: Pencarian, Filter Belum Diisi, Undo/Redo, Status Simpan Permanen, Simpan Sekarang, & Lainnya */}
       <div className="ui-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        {/* Sisi Kiri: Search Siswa + Segmented View Mode */}
+        {/* Sisi Kiri: Search + Filter Belum diisi + Mode Tampilan + Undo/Redo */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-44 sm:w-52">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -1106,7 +1447,7 @@ export default function NilaiMapelTable({
               onChange={e => setStudentSearch(e.target.value)}
               placeholder="Cari nama atau NIS..."
               aria-label="Cari siswa berdasarkan nama atau NIS"
-              className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200/90 bg-slate-50/60 focus:bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 transition-colors"
+              className="w-full min-h-[36px] pl-8 pr-7 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] focus:bg-[var(--mcm-surface)] text-xs text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--mcm-primary)]/20 focus:border-[var(--mcm-primary)] transition-colors"
             />
             {studentSearch && (
               <button
@@ -1120,14 +1461,34 @@ export default function NilaiMapelTable({
             )}
           </div>
 
-          <div className="inline-flex bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/70">
+          {/* Filter "Belum diisi" */}
+          <button
+            type="button"
+            onClick={() => setFilterUnfilled(prev => !prev)}
+            aria-pressed={filterUnfilled}
+            className={`min-h-[36px] px-2.5 rounded-[var(--mcm-radius-sm)] border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 tabular-nums ${
+              filterUnfilled
+                ? "bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border-[var(--mcm-warning-border)]"
+                : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
+            }`}
+            title="Tampilkan hanya siswa yang nilainya belum diisi"
+          >
+            <ListFilter className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Belum diisi</span>
+            <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-black/5">
+              {Math.max(0, progressStats.total - progressStats.filled)}
+            </span>
+          </button>
+
+          {/* Segmented View Mode (Lengkap / Ringkas) */}
+          <div className="inline-flex bg-[var(--mcm-surface-muted)] p-0.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
             <button
               type="button"
               onClick={() => handleToggleViewMode("lengkap")}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
                 viewMode === "lengkap"
-                  ? "bg-white text-emerald-800 font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200/80"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
+                  : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
               }`}
             >
               Lengkap
@@ -1135,239 +1496,541 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => handleToggleViewMode("ringkas")}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-[6px] transition-all ${
                 viewMode === "ringkas"
-                  ? "bg-white text-emerald-800 font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200/80"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
+                  : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
               }`}
             >
               Ringkas
             </button>
           </div>
 
-          {/* Tombol Cepat Atur Bobot Penilaian */}
-          {onOpenBobot && (
+          {/* Toggle Tabel / Kartu khusus Mobile (< md) */}
+          <div className="inline-flex md:hidden bg-[var(--mcm-surface-muted)] p-0.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
             <button
               type="button"
-              disabled={readOnly}
-              onClick={() => {
-                if (readOnly) return;
-                if (isDirty) {
-                  if (autoSaveTimerRef.current) {
-                    clearTimeout(autoSaveTimerRef.current);
-                    autoSaveTimerRef.current = null;
-                  }
-                  const payload = buildPayload();
-                  const savedOk = onSave(payload, { silent: true });
-                  if (savedOk !== false) {
-                    setIsDirty(false);
-                    setSaveStatus("saved");
-                    setLastSavedTime(formatNowTime());
-                  }
-                }
-                onOpenBobot();
-              }}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-800 transition flex items-center gap-1.5 shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
-              title={
-                readOnly
-                  ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
-                  : "Atur Bobot Penilaian (Formatif, STS, SAS) untuk kelas ini atau semua kelas"
-              }
-            >
-              {readOnly ? (
-                <Lock className="w-3.5 h-3.5 text-amber-600" />
-              ) : (
-                <Sliders className="w-3.5 h-3.5 text-emerald-600" />
-              )}
-              <span className="hidden sm:inline">Bobot:</span>
-              <span>F {formatBobot(bobot?.bobot_formatif, 50)}% &bull; STS {formatBobot(bobot?.bobot_sts, 25)}% &bull; SAS {formatBobot(bobot?.bobot_sas, 25)}%</span>
-              <span className={`px-1.5 py-0.2 rounded text-[10px] font-black border ${
-                readOnly
-                  ? "bg-amber-100 text-amber-900 border-amber-200"
-                  : "bg-emerald-100 text-emerald-800 border-emerald-200"
-              }`}>
-                {readOnly ? "Terkunci" : "Ubah"}
-              </span>
-            </button>
-          )}
-
-          {/* Tombol Unduh Template RDM (Katrol Di Atas KKM) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (onDownloadRdmKatrol) {
-                onDownloadRdmKatrol();
-                return;
-              }
-              const payload = isDirty ? buildPayload() : data;
-              void downloadTemplateRdmSiapUnggah({
-                kelas,
-                kodeMapel,
-                namaMapel: namaMapel || kodeMapel,
-                semester,
-                tahun,
-                kkm: activeKkm,
-                dataNilai: payload,
-                applyKatrol: true,
-                targetMax: 98,
-                format: "pas",
-              });
-            }}
-            className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs"
-            title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-            <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
-            <span className="px-1.5 py-0.2 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
-              KKM {activeKkm}
-            </span>
-          </button>
-
-          {/* Sakelar Tampilan Kolom Self Report */}
-          {viewMode === "lengkap" && (
-            <button
-              type="button"
-              onClick={() => setShowSelfReport(prev => !prev)}
-              aria-pressed={showSelfReport}
-              className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                showSelfReport
-                  ? "bg-emerald-50 text-emerald-800 border-emerald-300 font-semibold"
-                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+              onClick={() => setMobileCardView(false)}
+              aria-pressed={!mobileCardView}
+              className={`px-2 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1 ${
+                !mobileCardView
+                  ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
+                  : "text-[var(--mcm-text-muted)]"
               }`}
-              title="Tampilkan atau sembunyikan kolom catatan mandiri (Self Report) pada nilai harian"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              <span>Self Report</span>
+              <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tabel</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setMobileCardView(true)}
+              aria-pressed={mobileCardView}
+              className={`px-2 py-1.5 text-xs font-semibold rounded-[6px] inline-flex items-center gap-1 ${
+                mobileCardView
+                  ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] shadow-[var(--mcm-shadow-xs)]"
+                  : "text-[var(--mcm-text-muted)]"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Kartu</span>
+            </button>
+          </div>
+
+          {/* Undo / Redo Stack */}
+          {!readOnly && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                title="Urungkan perubahan terakhir (Ctrl+Z)"
+                aria-label="Urungkan perubahan terakhir"
+              >
+                <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                title="Ulangi perubahan (Ctrl+Y)"
+                aria-label="Ulangi perubahan"
+              >
+                <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Sisi Tengah/Kanan: Progres Pengisian & Lompat ke Siswa Belum Diisi */}
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <span className="text-xs font-semibold text-slate-800 block">
-              Terisi: <strong>{progressStats.filled}</strong> dari {progressStats.total} Siswa ({progressStats.percent}%)
-            </span>
-            <div className="w-28 sm:w-36 h-2 bg-slate-100 rounded-full border border-slate-200 overflow-hidden mt-1 inline-block">
-              <div
-                className={`h-full transition-all duration-300 ${
-                  progressStats.percent === 100 ? "bg-emerald-600" : "bg-amber-500"
-                }`}
-                style={{ width: `${progressStats.percent}%` }}
-              />
-            </div>
-          </div>
-
-          {progressStats.filled < progressStats.total && progressStats.firstUnfilledNis && (
-            <button
-              type="button"
-              onClick={handleJumpToUnfilled}
-              className="btn-secondary px-2.5 py-1.5 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
-              title="Arahkan langsung ke siswa yang belum terisi nilainya"
-            >
-              <ArrowDown className="w-3.5 h-3.5 text-amber-700" />
-              <span className="hidden xs:inline">Lompat ke Belum Terisi</span>
-            </button>
-          )}
-
-          {/* Indikator Status Simpan Permanen di Pojok Atas */}
-          <div className="pl-3 border-l border-slate-200 flex items-center gap-2 text-xs">
+        {/* Sisi Kanan: Status Simpan Permanen + Simpan Sekarang + Menu Lainnya */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Indikator Status Simpan Permanen */}
+          <div className="flex items-center gap-1.5 text-xs tabular-nums" role="status" aria-live="polite">
             {(saveStatus === "saving" || isSaving) && (
-              <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-text-secondary)] font-medium">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--mcm-primary)]" aria-hidden="true" />
                 <span>Menyimpan...</span>
               </span>
             )}
             {saveStatus === "saved" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold" title="Nilai aman tersimpan">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden sm:inline">✓ Tersimpan {lastSavedTime ? `pukul ${lastSavedTime}` : ""}</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-success-text)] font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tersimpan otomatis{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
               </span>
             )}
             {saveStatus === "idle" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-slate-500 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden sm:inline">Siap diedit</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-text-muted)] font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tersimpan otomatis{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
               </span>
             )}
             {saveStatus === "unsaved" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold" title="Akan tersimpan otomatis dalam beberapa detik atau klik Simpan Draf">
-                <Clock className="w-3.5 h-3.5 text-amber-600" />
-                <span>Menunggu simpan...</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-warning-text)] font-semibold">
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Menyimpan...</span>
               </span>
             )}
             {saveStatus === "error" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold" title="Gagal menyimpan perubahan">
-                <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                <span>Gagal menyimpan</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-danger-text)] font-semibold">
+                <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Gagal, mencoba lagi</span>
               </span>
             )}
+          </div>
 
-            {/* Tombol Simpan Bertahap (Draft) */}
-            <button
-              type="button"
-              onClick={handleSaveAll}
-              disabled={readOnly || isSaving}
-              className="btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition"
-              title="Simpan Progres Penilaian Ini Secara Bertahap (Draf Lokal)"
+          {/* Aksi Primer: Simpan Sekarang */}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleSaveAll}
+            disabled={readOnly || isSaving}
+            loading={isSaving}
+            leftIcon={<Save className="w-3.5 h-3.5" aria-hidden="true" />}
+            title="Simpan seluruh perubahan nilai sekarang"
+          >
+            Simpan Sekarang
+          </Button>
+
+          {/* Menu Dropdown "Lainnya": Unduh Template, Impor, Ekspor, Sinkron RDM */}
+          <div className="relative" ref={moreMenuRef}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsMoreMenuOpen(prev => !prev)}
+              aria-expanded={isMoreMenuOpen}
+              aria-haspopup="menu"
+              leftIcon={<MoreVertical className="w-3.5 h-3.5" aria-hidden="true" />}
+              rightIcon={<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />}
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>Simpan Bertahap</span>
-            </button>
+              Lainnya
+            </Button>
+
+            {isMoreMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-60 rounded-[var(--mcm-radius-md)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-lg)] py-1.5 z-40"
+              >
+                {onDownloadTemplate && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      onDownloadTemplate();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                  >
+                    <Download className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                    <span>Unduh Template</span>
+                  </button>
+                )}
+
+                {onOpenImport && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={readOnly}
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      onOpenImport();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
+                  >
+                    <Upload className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                    <span>Impor</span>
+                  </button>
+                )}
+
+                {onExportExcel && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      onExportExcel();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                    <span>Ekspor</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    if (onDownloadRdmKatrol) {
+                      onDownloadRdmKatrol();
+                      return;
+                    }
+                    const payload = isDirty ? buildPayload() : data;
+                    void downloadTemplateRdmSiapUnggah({
+                      kelas,
+                      kodeMapel,
+                      namaMapel: namaMapel || kodeMapel,
+                      semester,
+                      tahun,
+                      kkm: activeKkm,
+                      dataNilai: payload,
+                      applyKatrol: true,
+                      targetMax: 98,
+                      format: "pas",
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                >
+                  <RefreshCw className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                  <span>Sinkron RDM (Katrol KKM {activeKkm})</span>
+                </button>
+
+                <div className="my-1 border-t border-[var(--mcm-border)]" />
+
+                {onOpenBobot && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={readOnly}
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      if (readOnly) return;
+                      if (isDirty) {
+                        if (autoSaveTimerRef.current) {
+                          clearTimeout(autoSaveTimerRef.current);
+                          autoSaveTimerRef.current = null;
+                        }
+                        const payload = buildPayload();
+                        const savedOk = onSave(payload, { silent: true });
+                        if (savedOk !== false) {
+                          setIsDirty(false);
+                          setSaveStatus("saved");
+                          setLastSavedTime(formatNowTime());
+                        }
+                      }
+                      onOpenBobot();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
+                  >
+                    <Sliders className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
+                    <span>Atur Bobot Penilaian</span>
+                  </button>
+                )}
+
+                {viewMode === "lengkap" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      setShowSelfReport(prev => !prev);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center justify-between gap-2"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <BookOpen className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
+                      <span>Catatan Self Report</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-[var(--mcm-primary)]">
+                      {showSelfReport ? "Aktif" : "Mati"}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenHistory && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      onOpenHistory();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                  >
+                    <History className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
+                    <span>Riwayat Perubahan &amp; Impor</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Legenda 1-baris: Murni vs NA/Olahan, Katrol RDM & Tips Navigasi Keyboard */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-1.5 rounded-lg bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-600">
-        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-          <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-          <span>
-            <strong className="text-slate-800">NA / Olahan</strong> = nilai rapor (disesuaikan KKM <span className="tabular-nums font-semibold">{activeKkm}</span>)
-            <span className="mx-1.5 text-slate-300">&bull;</span>
-            <strong className="text-slate-800">Murni</strong> = nilai asli hasil bobot
-            <span className="mx-1.5 text-slate-300">&bull;</span>
-            <strong className="text-emerald-800">Katrol RDM:</strong> nilai di bawah KKM <span className="tabular-nums font-semibold">{activeKkm}</span> otomatis dikatrol proporsional di atas KKM (maks. 98) di file <code className="font-mono">.xlsx</code> RDM sambil menjaga urutan peringkat &amp; membiarkan siswa kosong tetap kosong
-            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold tabular-nums">
-              {kktpStats.belowKkmCount > 0
-                ? `${kktpStats.belowKkmCount} siswa < KKM akan dikatrol`
-                : `Semua siswa bernilai ≥ KKM ${activeKkm}`}
-            </span>
-          </span>
+      {/* Summary Strip: Terisi X/Y, Rata-rata, Tertinggi, Terendah (tabular-nums) + Tips Excel/Keyboard */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] text-xs">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[var(--mcm-text-muted)]">Terisi</span>
+            <strong className="text-[var(--mcm-text)]">
+              {summaryStats.terisi}/{summaryStats.total}
+            </strong>
+          </div>
+          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[var(--mcm-text-muted)]">Rata-rata</span>
+            <strong className="text-[var(--mcm-text)]">
+              {summaryStats.rataRata !== null ? summaryStats.rataRata : "—"}
+            </strong>
+          </div>
+          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[var(--mcm-text-muted)]">Tertinggi</span>
+            <strong className="text-[var(--mcm-success-text)]">
+              {summaryStats.tertinggi !== null ? summaryStats.tertinggi : "—"}
+            </strong>
+          </div>
+          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[var(--mcm-text-muted)]">Terendah</span>
+            <strong
+              className={
+                summaryStats.terendah !== null && summaryStats.terendah < activeKkm
+                  ? "text-[var(--mcm-warning-text)]"
+                  : "text-[var(--mcm-text)]"
+              }
+            >
+              {summaryStats.terendah !== null ? summaryStats.terendah : "—"}
+            </strong>
+          </div>
+          {progressStats.filled < progressStats.total && progressStats.firstUnfilledNis && (
+            <button
+              type="button"
+              onClick={handleJumpToUnfilled}
+              className="text-xs font-semibold text-[var(--mcm-primary)] hover:underline inline-flex items-center gap-1 ml-1"
+            >
+              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Lompat ke belum diisi</span>
+            </button>
+          )}
         </div>
-        <span className="text-slate-500 shrink-0">
-          Tips: tekan <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">Enter</kbd> / <kbd className="px-1 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">&uarr;&darr;</kbd> pindah baris cepat
+
+        <span className="text-[11px] text-[var(--mcm-text-muted)] shrink-0">
+          Navigasi:{" "}
+          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+            Enter
+          </kbd>{" "}
+          /{" "}
+          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+            &larr;&uarr;&darr;&rarr;
+          </kbd>{" "}
+          &bull; Tempel Excel{" "}
+          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+            Ctrl+V
+          </kbd>
         </span>
       </div>
 
-      {/* Grid Tabel Siswa & Nilai dengan Sticky Columns (NIS & Nama Siswa Terkunci) */}
+      {/* TAMPILAN KARTU PER SISWA KHUSUS MOBILE (< md saat mobileCardView aktif) */}
+      {mobileCardView && (
+        <div className="md:hidden space-y-3">
+          {filteredData.length === 0 ? (
+            <EmptyState
+              icon={<Search className="w-5 h-5 text-[var(--mcm-text-muted)]" />}
+              title="Tidak Ada Siswa yang Cocok"
+              description={
+                filterUnfilled
+                  ? "Semua siswa sudah memiliki nilai terisi."
+                  : `Tidak ditemukan siswa dengan kata kunci "${studentSearch}".`
+              }
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setStudentSearch("");
+                    setFilterUnfilled(false);
+                  }}
+                >
+                  Reset Filter
+                </Button>
+              }
+            />
+          ) : (
+            filteredData.map((item, idx) => {
+              const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
+              const na = Number.isFinite(calc.nilaiAkhirOlahan) ? calc.nilaiAkhirOlahan : 0;
+              const naMurni = Number.isFinite(calc.nilaiAkhirMurni) ? calc.nilaiAkhirMurni : 0;
+              const isBelowKkm = calc.hasScore && naMurni < activeKkm;
+
+              return (
+                <div
+                  key={item.nis}
+                  className="rounded-[var(--mcm-radius-md)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] p-3.5 space-y-3 shadow-[var(--mcm-shadow-xs)]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--mcm-text)] truncate">
+                        <span className="text-[var(--mcm-text-muted)] tabular-nums mr-1.5">
+                          {idx + 1}.
+                        </span>
+                        {item.nama_siswa}
+                      </p>
+                      <p className="text-xs text-[var(--mcm-text-muted)] tabular-nums">
+                        NIS {item.nis}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0 tabular-nums">
+                      <span className="text-sm font-bold text-[var(--mcm-text)]">
+                        NA {calc.hasScore ? na : "—"}
+                      </span>
+                      {isBelowKkm ? (
+                        <Badge tone="warning" icon={<AlertTriangle className="w-3 h-3" aria-hidden="true" />}>
+                          Di bawah KKM
+                        </Badge>
+                      ) : calc.hasScore ? (
+                        <Badge tone="success" icon={<CheckCircle2 className="w-3 h-3" aria-hidden="true" />}>
+                          Tuntas
+                        </Badge>
+                      ) : (
+                        <Badge tone="neutral">Belum diisi</Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {viewMode === "ringkas" ? (
+                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--mcm-border)]">
+                      <label className="text-xs font-medium text-[var(--mcm-text-secondary)]">
+                        Nilai Akhir (0–100)
+                      </label>
+                      <DebouncedScoreInput
+                        cellId={`card-${item.nis}-na`}
+                        disabled={readOnly}
+                        value={na}
+                        onChange={val => handleRowChange(item.nis, "nilai_akhir", val)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--mcm-border)]">
+                      {(
+                        [
+                          { label: isLanguageDevProgram ? "Read" : "H1", field: "nilai_harian_1" as const, val: item.nilai_harian_1 || 0 },
+                          { label: isLanguageDevProgram ? "Speak" : "H2", field: "nilai_harian_2" as const, val: item.nilai_harian_2 || 0 },
+                          { label: isLanguageDevProgram ? "List" : "H3", field: "nilai_harian_3" as const, val: item.nilai_harian_3 || 0 },
+                          { label: isLanguageDevProgram ? "Write" : "H4", field: "nilai_harian_4" as const, val: item.nilai_harian_4 || 0 },
+                          ...(!isLanguageDevProgram
+                            ? [
+                                { label: "H5", field: "nilai_harian_5" as const, val: item.nilai_harian_5 ?? 0 },
+                                { label: "H6", field: "nilai_harian_6" as const, val: item.nilai_harian_6 ?? 0 },
+                              ]
+                            : []),
+                          { label: "STS", field: "nilai_uts" as const, val: item.nilai_uts || 0 },
+                          { label: "SAS", field: "nilai_uas" as const, val: item.nilai_uas || 0 },
+                        ]
+                      ).map(col => (
+                        <div key={col.field} className="flex flex-col items-center gap-1">
+                          <span className="text-[11px] font-semibold text-[var(--mcm-text-muted)]">
+                            {col.label}
+                          </span>
+                          <DebouncedScoreInput
+                            cellId={`card-${item.nis}-${col.field}`}
+                            disabled={readOnly}
+                            value={col.val}
+                            onChange={val => handleRowChange(item.nis, col.field, val)}
+                            className="w-full"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Grid Tabel Siswa & Nilai dengan Sticky No+Nama & Grouped Sticky Header */}
       <div
         id="section-tabel-nilai"
         role="region"
         tabIndex={0}
         aria-label={`Tabel penilaian siswa kelas ${kelas}`}
-        className="relative overflow-x-auto rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white custom-scrollbar max-h-[68vh]"
+        className={`${mobileCardView ? "hidden md:block" : "block"} relative overflow-x-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-xs)] bg-[var(--mcm-surface)] custom-scrollbar max-h-[68vh]`}
       >
         <table className="w-full text-[13px] text-left border-collapse">
-          {/* Header Tabel Sticky Top */}
-          <thead className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+          {/* Header Tabel Sticky Top dengan Grup Kolom */}
+          <thead className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs text-[11px] font-semibold uppercase tracking-wider text-slate-600 border-b border-slate-200">
+            {/* Baris 1: Header Grup Kolom */}
+            <tr className="border-b border-slate-200/80">
+              <th
+                scope="col"
+                rowSpan={2}
+                className="py-2.5 px-2 text-center w-16 sticky-col-left bg-slate-50 border-b border-slate-200 z-30 tabular-nums"
+              >
+                No
+              </th>
+              <th
+                scope="col"
+                rowSpan={2}
+                className="py-2.5 px-3 min-w-[200px] max-w-[240px] sticky-col-left-2 bg-slate-50 border-b border-slate-200 border-r border-slate-200 sticky-shadow z-30"
+              >
+                Nama Siswa
+              </th>
+              {viewMode === "lengkap" && (
+                <>
+                  <th
+                    scope="colgroup"
+                    colSpan={isLanguageDevProgram ? 4 : 6}
+                    className="py-1.5 px-2 text-center bg-emerald-50/80 text-emerald-950 border-b border-emerald-200/70 border-r border-slate-200/70"
+                  >
+                    Formatif / Harian
+                  </th>
+                  <th
+                    scope="colgroup"
+                    colSpan={1}
+                    className="py-1.5 px-2 text-center bg-amber-50/80 text-amber-950 border-b border-amber-200/70 border-r border-slate-200/70"
+                  >
+                    Sumatif
+                  </th>
+                  <th
+                    scope="colgroup"
+                    colSpan={1}
+                    className="py-1.5 px-2 text-center bg-blue-50/80 text-blue-950 border-b border-blue-200/70 border-r border-slate-200/70"
+                  >
+                    PAS/SAS
+                  </th>
+                </>
+              )}
+              <th
+                scope="colgroup"
+                colSpan={2}
+                className="py-1.5 px-2 text-center bg-slate-100 text-slate-900 border-b border-slate-200 border-r border-slate-200/70"
+              >
+                Nilai Akhir
+              </th>
+              <th
+                scope="colgroup"
+                colSpan={viewMode === "lengkap" ? 2 : 1}
+                className="py-1.5 px-3 text-left bg-slate-50 text-slate-700 border-b border-slate-200"
+              >
+                {viewMode === "lengkap" ? "KKTP & Capaian Kompetensi" : "Capaian Kompetensi"}
+              </th>
+            </tr>
+
+            {/* Baris 2: Sub-kolom detail */}
             <tr>
-              {/* Kolom 1: NIS (Sticky Left 0) */}
-              <th
-                scope="col"
-                className="py-3 px-3 text-center w-16 sticky-col-left bg-slate-50 border-b border-slate-200 z-30"
-              >
-                NIS
-              </th>
-
-              {/* Kolom 2: Nama Siswa (Sticky Left 64px dengan Bayangan Halus di Kanan) */}
-              <th
-                scope="col"
-                className="py-3 px-3 min-w-[200px] max-w-[240px] sticky-col-left-2 bg-slate-50 border-b border-slate-200 border-r border-slate-200 sticky-shadow z-30"
-              >
-                Nama Lengkap Siswa
-              </th>
-
               {/* MODE LENGKAP: Tampilkan Lingkup Materi H1-H4, STS, SAS */}
               {viewMode === "lengkap" && (
                 <>
@@ -1549,14 +2212,34 @@ export default function NilaiMapelTable({
                   key={item.nis}
                   className="hover:bg-emerald-50/30 transition-colors group"
                 >
-                  {/* Kolom 1: NIS (Sticky Left) */}
-                  <td className="py-2.5 px-3 text-center font-mono text-xs font-semibold text-slate-500 sticky-col-left bg-white group-hover:bg-emerald-50/30">
-                    {item.nis}
+                  {/* Kolom 1: No (Sticky Left) */}
+                  <td className="py-2.5 px-2 text-center tabular-nums text-xs font-semibold text-slate-500 sticky-col-left bg-white group-hover:bg-emerald-50/30">
+                    {idx + 1}
                   </td>
 
-                  {/* Kolom 2: Nama Siswa (Sticky Left dengan Garis Batas Halus) */}
-                  <td className="py-2.5 px-3 font-semibold text-slate-900 sticky-col-left-2 bg-white border-r border-slate-200 sticky-shadow group-hover:bg-emerald-50/30 truncate max-w-[240px]">
-                    <span title={item.nama_siswa}>{item.nama_siswa}</span>
+                  {/* Kolom 2: Nama Siswa + NIS + Ikon Riwayat Opsional (Sticky Left) */}
+                  <td className="py-2 px-3 sticky-col-left-2 bg-white border-r border-slate-200 sticky-shadow group-hover:bg-emerald-50/30 max-w-[240px]">
+                    <div className="flex items-center justify-between gap-1.5 min-w-0">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-900 truncate block" title={item.nama_siswa}>
+                          {item.nama_siswa}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums block">
+                          {item.nis}
+                        </span>
+                      </div>
+                      {onOpenHistory && (
+                        <button
+                          type="button"
+                          onClick={onOpenHistory}
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-slate-400 hover:text-[var(--mcm-primary)] hover:bg-[var(--mcm-surface-muted)] transition-opacity shrink-0"
+                          title="Lihat riwayat impor & perubahan nilai"
+                          aria-label={`Riwayat nilai ${item.nama_siswa}`}
+                        >
+                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </td>
 
                   {/* MODE LENGKAP: Input Nilai H1-H4, STS, SAS */}
@@ -1572,6 +2255,9 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_1", val)}
                           onNavigateDown={() => navigateVertical(idx, "h1", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h1", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "h1", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "h1", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "h1", text)}
                         />
                         {showSelfReport ? (
                           <input
@@ -1604,6 +2290,9 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_2", val)}
                           onNavigateDown={() => navigateVertical(idx, "h2", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h2", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "h2", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "h2", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "h2", text)}
                         />
                         {showSelfReport ? (
                           <input
@@ -1636,6 +2325,9 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_3", val)}
                           onNavigateDown={() => navigateVertical(idx, "h3", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h3", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "h3", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "h3", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "h3", text)}
                         />
                         {showSelfReport ? (
                           <input
@@ -1668,6 +2360,9 @@ export default function NilaiMapelTable({
                           onChange={val => handleRowChange(item.nis, "nilai_harian_4", val)}
                           onNavigateDown={() => navigateVertical(idx, "h4", "down")}
                           onNavigateUp={() => navigateVertical(idx, "h4", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "h4", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "h4", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "h4", text)}
                         />
                         {showSelfReport ? (
                           <input
@@ -1702,6 +2397,9 @@ export default function NilaiMapelTable({
                               onChange={val => handleRowChange(item.nis, "nilai_harian_5", val)}
                               onNavigateDown={() => navigateVertical(idx, "h5", "down")}
                               onNavigateUp={() => navigateVertical(idx, "h5", "up")}
+                              onNavigateLeft={() => navigateHorizontal(idx, "h5", "left")}
+                              onNavigateRight={() => navigateHorizontal(idx, "h5", "right")}
+                              onPasteGrid={text => handlePasteGrid(idx, "h5", text)}
                             />
                             {showSelfReport ? (
                               <input
@@ -1734,6 +2432,9 @@ export default function NilaiMapelTable({
                               onChange={val => handleRowChange(item.nis, "nilai_harian_6", val)}
                               onNavigateDown={() => navigateVertical(idx, "h6", "down")}
                               onNavigateUp={() => navigateVertical(idx, "h6", "up")}
+                              onNavigateLeft={() => navigateHorizontal(idx, "h6", "left")}
+                              onNavigateRight={() => navigateHorizontal(idx, "h6", "right")}
+                              onPasteGrid={text => handlePasteGrid(idx, "h6", text)}
                             />
                             {showSelfReport ? (
                               <input
@@ -1769,6 +2470,9 @@ export default function NilaiMapelTable({
                           className="text-amber-900 border-amber-200"
                           onNavigateDown={() => navigateVertical(idx, "sts", "down")}
                           onNavigateUp={() => navigateVertical(idx, "sts", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "sts", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "sts", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "sts", text)}
                         />
                       </td>
 
@@ -1783,6 +2487,9 @@ export default function NilaiMapelTable({
                           className="text-blue-900 border-blue-200"
                           onNavigateDown={() => navigateVertical(idx, "sas", "down")}
                           onNavigateUp={() => navigateVertical(idx, "sas", "up")}
+                          onNavigateLeft={() => navigateHorizontal(idx, "sas", "left")}
+                          onNavigateRight={() => navigateHorizontal(idx, "sas", "right")}
+                          onPasteGrid={text => handlePasteGrid(idx, "sas", text)}
                         />
                       </td>
                     </>
@@ -1800,12 +2507,22 @@ export default function NilaiMapelTable({
                         className="font-bold text-slate-900 bg-emerald-50/40 border-emerald-300"
                         onNavigateDown={() => navigateVertical(idx, "na", "down")}
                         onNavigateUp={() => navigateVertical(idx, "na", "up")}
+                        onPasteGrid={text => handlePasteGrid(idx, "na", text)}
                       />
                     ) : (
-                      <div className="flex flex-col items-center tabular-nums">
+                      <div className="flex flex-col items-center gap-0.5 tabular-nums">
                         <span className="text-xs font-bold text-slate-900" title={`Nilai Olahan (Rapor): ${na}`}>
-                          {na}
+                          {calc.hasScore ? na : "—"}
                         </span>
+                        {calc.hasScore && naMurni < activeKkm && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border border-[var(--mcm-warning-border)]"
+                            title={`Nilai murni ${naMurni} di bawah KKM ${activeKkm}`}
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                            <span>&lt; KKM</span>
+                          </span>
+                        )}
                         {calc.hasScore && naMurni !== na && (
                           <span className="text-[10px] font-medium text-slate-500" title={`Nilai Murni Asli: ${naMurni}`}>
                             Murni: {naMurni}
@@ -2021,7 +2738,7 @@ export default function NilaiMapelTable({
 
             <div className="p-5 space-y-4 text-xs text-slate-700">
               <p className="leading-relaxed">
-                Anda akan mengirim nilai mata pelajaran <strong>{namaMapel || kodeMapel}</strong> (Kelas {kelas}) ke Wali Kelas untuk dimasukkan ke Legger dan Buku Rapor.
+                Anda akan mengirim nilai mata pelajaran <strong>{namaMapel || kodeMapel}</strong> (Kelas {kelas}) ke Wali Kelas untuk dimasukkan ke Leger dan Buku Rapor.
               </p>
 
               {/* Ringkasan Data Siswa */}

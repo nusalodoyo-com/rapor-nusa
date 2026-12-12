@@ -95,9 +95,19 @@ import {
   ClipboardList,
   FileText,
   Layers,
+  ArrowRight,
+  AlertTriangle,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import HelpTooltip from "@/components/ui/HelpTooltip";
+import {
+  Badge,
+  Breadcrumb,
+  Button,
+  Card,
+  EmptyState,
+  HelpTooltip,
+  ProgressBar,
+} from "@/components/ui";
 
 const ProfilGuruModal = dynamic(() => import("./ProfilGuruModal"), {
   ssr: false,
@@ -775,6 +785,47 @@ export default function GuruDashboard({
       `${normalizeKelasKey(selectedKelas)}::${selectedKodeMapel.toLowerCase()}`
     );
   }, [progressByCell, selectedKelas, selectedKodeMapel]);
+
+  const [showAllWorkCards, setShowAllWorkCards] = useState(false);
+
+  // Urutkan kartu "Lanjutkan Pekerjaan" berdasarkan yang paling membutuhkan perhatian:
+  // 1) Sebagian terisi (draf berjalan, persentase terendah dulu)
+  // 2) Belum diisi sama sekali
+  // 3) Lengkap tapi belum dikirim ke Wali Kelas
+  // 4) Sudah terkirim
+  const prioritizedWorkItems = useMemo<KelasMapelProgressItem[]>(() => {
+    const priorityOf = (p: KelasMapelProgressItem): number => {
+      if (p.status === "sebagian") return 0;
+      if (p.status === "belum") return 1;
+      if (!p.isSent) return 2;
+      return 3;
+    };
+    return [...overallScopeProgress].sort((a, b) => {
+      const pa = priorityOf(a);
+      const pb = priorityOf(b);
+      if (pa !== pb) return pa - pb;
+      if (a.percent !== b.percent) return a.percent - b.percent;
+      return a.kelas.localeCompare(b.kelas, "id", { numeric: true });
+    });
+  }, [overallScopeProgress]);
+
+  const handleContinueWorkCard = useCallback(
+    (kelas: string, kodeMapel: string) => {
+      const isDifferent =
+        !isSameKelas(kelas, selectedKelas) ||
+        kodeMapel.toLowerCase() !== selectedKodeMapel.toLowerCase();
+      if (isDifferent) {
+        if (!confirmIfDirty()) return;
+        setSelectedKelas(kelas);
+        setSelectedKodeMapel(kodeMapel);
+      }
+      setTipePenilaian("mapel");
+      if (activeStep !== 3) {
+        setActiveStep(3);
+      }
+    },
+    [selectedKelas, selectedKodeMapel, confirmIfDirty, activeStep]
+  );
 
   // =====================================================================
   // HANDLERS: KKTP, UPLOAD LOCK, BOBOT, NILAI, CAPAIAN, KIRIM, EXCEL
@@ -1747,13 +1798,13 @@ export default function GuruDashboard({
       num: 5,
       title: "Finalisasi",
       done: stepStatus.step5,
-      guide: "Cek ringkasan nilai lalu klik Kirim Nilai ke Wali Kelas agar masuk ke Legger & Rapor.",
+      guide: "Cek ringkasan nilai lalu klik Kirim Nilai ke Wali Kelas agar masuk ke Leger & Rapor.",
     },
   ];
   const currentStepMeta = STEPS_META.find((s) => s.num === activeStep) || STEPS_META[2];
 
   return (
-    <div className="flex w-full min-h-[calc(100vh-3.5rem)] bg-[#f8fafc]">
+    <div className="flex w-full min-h-[calc(100vh-3.5rem)] bg-[var(--mcm-bg)]">
       {/* SIDEBAR RUANG GURU */}
       <DashboardSidebar
         roleTitle="Ruang Guru"
@@ -1767,73 +1818,85 @@ export default function GuruDashboard({
       />
 
       {/* WORKSPACE AREA GURU */}
-      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4 overflow-x-hidden">
-        {/* 1. CONTEXTUAL PAGE HEADER (Ringkas, tanpa duplikasi Topbar) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
-                {tipePenilaian === "mapel"
-                  ? activeMapelObj?.nama || selectedKodeMapel || "Penilaian Mata Pelajaran"
-                  : `Ekstrakurikuler: ${selectedNamaEkskul || "Bakat & Minat"}`}
-              </h1>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80">
-                <BookOpen className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                <span>Kelas {selectedKelas}</span>
-              </span>
-              {tipePenilaian === "mapel" && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 tabular-nums">
-                  KKM {activeKkm}
+      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-24 md:pb-6 space-y-4 overflow-x-hidden">
+        {/* 1. BREADCRUMB & CONTEXTUAL PAGE HEADER (Ringkas, tanpa duplikasi Topbar) */}
+        <header className="space-y-1.5 pb-1">
+          <Breadcrumb
+            items={[
+              {
+                label: "Ruang Guru",
+                onClick: () => {
+                  setTipePenilaian("mapel");
+                  handleSetStep(1);
+                },
+              },
+              {
+                label:
+                  tipePenilaian === "mapel"
+                    ? activeMapelObj?.nama || selectedKodeMapel || "Mata Pelajaran"
+                    : selectedNamaEkskul || "Ekstrakurikuler",
+                onClick:
+                  tipePenilaian === "mapel" && activeStep !== 1
+                    ? () => handleSetStep(1)
+                    : undefined,
+              },
+              ...(selectedKelas ? [{ label: `Kelas ${selectedKelas}` }] : []),
+            ]}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-bold text-[var(--mcm-text)] tracking-tight truncate">
+                  {tipePenilaian === "mapel"
+                    ? activeMapelObj?.nama || selectedKodeMapel || "Penilaian Mata Pelajaran"
+                    : `Ekstrakurikuler: ${selectedNamaEkskul || "Bakat & Minat"}`}
+                </h1>
+                {selectedKelas && (
+                  <Badge tone="success" icon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}>
+                    Kelas {selectedKelas}
+                  </Badge>
+                )}
+                {tipePenilaian === "mapel" && (
+                  <Badge kind="count" tone="neutral">
+                    KKM {activeKkm}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-[var(--mcm-text-muted)] mt-1 flex items-center gap-2 flex-wrap">
+                <span className="tabular-nums">
+                  {hasOfficialAssignments
+                    ? `${exactAssignedPairs.length} tugas (${assignedMapels.length} mapel, ${availableMapelKelas.length} rombel)`
+                    : `${availableMapelKelas.length} rombel tersedia`}
                 </span>
-              )}
+                {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+                  <>
+                    <span className="text-[var(--mcm-border-strong)]">&bull;</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsSessionModalOpen(true)}
+                      className="text-[var(--mcm-primary)] hover:underline font-semibold cursor-pointer py-0.5"
+                    >
+                      Atur tugas mengajar
+                    </button>
+                  </>
+                )}
+              </p>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-              <span>{currentUser.nama_user}</span>
-              <span className="text-slate-300">&bull;</span>
-              <span className="tabular-nums">
-                {hasOfficialAssignments
-                  ? `${exactAssignedPairs.length} tugas (${assignedMapels.length} mapel, ${availableMapelKelas.length} rombel)`
-                  : `${availableMapelKelas.length} rombel`}
-              </span>
-              {currentUser.role !== "admin" && !currentUser.is_super_admin && (
-                <>
-                  <span className="text-slate-300">&bull;</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsSessionModalOpen(true)}
-                    className="text-emerald-700 hover:text-emerald-900 font-medium hover:underline cursor-pointer"
-                  >
-                    Atur tugas mengajar
-                  </button>
-                </>
-              )}
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
-              className="btn-secondary h-8 px-3 text-xs gap-1.5"
-              title="Panduan Penggunaan"
-            >
-              <HelpCircle className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-              <span>Panduan</span>
-            </button>
-
-            {onSwitchToWali && (
-              <button
-                type="button"
-                onClick={onSwitchToWali}
-                className="btn-secondary h-8 px-3 text-xs gap-1.5 bg-teal-50/70 text-teal-800 border-teal-200 hover:bg-teal-50"
-                title="Pindah ke Ruang Wali Kelas"
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
+                leftIcon={<HelpCircle className="w-4 h-4 text-[var(--mcm-text-muted)]" aria-hidden="true" />}
+                title="Panduan Penggunaan"
               >
-                <UserCheck className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                <span className="hidden xs:inline">Ruang Wali</span>
-              </button>
-            )}
+                Panduan
+              </Button>
+            </div>
           </div>
-        </div>
+        </header>
 
         {/* 2. CONTEXTUAL ALERT COMPACT (Email & WhatsApp) */}
         {(!currentUser.email?.trim() || !currentUser.no_wa?.trim()) && (
@@ -2418,34 +2481,175 @@ export default function GuruDashboard({
               </div>
             )}
 
-            {/* Banner Mode Akses Bebas bila guru belum memfilter mapel & kelas tugas */}
-            {!hasOfficialAssignments &&
-              currentUser.role !== "admin" &&
-              !currentUser.is_super_admin && (
-                <div className="p-4 rounded-xl bg-teal-50/90 border border-teal-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <Layers className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="text-xs font-bold text-teal-950 uppercase tracking-wide">
-                        Mode Akses Bebas — Daftar Mapel &amp; Kelas Tugas Belum Difilter
-                      </h4>
-                      <p className="text-xs text-teal-900 font-normal leading-relaxed mt-0.5">
-                        Saat ini Anda dapat mengakses seluruh mata pelajaran dan kelas di madrasah.
-                        Pilih mapel &amp; kelas yang Anda ampu agar daftar kerja lebih ringkas,
-                        progres lebih akurat, dan status Anda terhubung ke Admin serta Wali Kelas.
+            {/* KARTU PINTASAN WALI KELAS (Dual-Role: Guru Mapel + Wali Kelas) */}
+            {onSwitchToWali && (
+              <Card variant="cream" padded={false} className="px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] border border-[var(--mcm-cream-border)] flex items-center justify-center text-[var(--mcm-primary)] shrink-0">
+                      <UserCheck className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-semibold text-[var(--mcm-text)]">
+                          Tugas Wali Kelas
+                        </h2>
+                        <Badge tone="info" hideDefaultIcon>
+                          Peran Ganda
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-[var(--mcm-text-muted)] mt-0.5">
+                        Pantau progres nilai mapel, cek Leger, dan cetak rapor kelas binaan Anda.
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsSessionModalOpen(true)}
-                    className="btn-primary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-xs"
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onSwitchToWali}
+                    rightIcon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
                   >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>Pilih Mapel &amp; Kelas Tugas Sekarang</span>
-                  </button>
+                    Buka Ruang Wali Kelas
+                  </Button>
                 </div>
-              )}
+              </Card>
+            )}
+
+            {/* LANJUTKAN PEKERJAAN & EMPTY STATE TUGAS MENGAJAR */}
+            {!hasOfficialAssignments &&
+            currentUser.role !== "admin" &&
+            !currentUser.is_super_admin ? (
+              <EmptyState
+                icon={<Layers className="w-5 h-5 text-[var(--mcm-primary)]" />}
+                title="Belum Ada Kelas & Mapel Tugas yang Diplot"
+                description="Pilih mata pelajaran dan rombongan belajar yang Anda ampu agar daftar pekerjaan dan progres penilaian lebih terfokus."
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setIsSessionModalOpen(true)}
+                    leftIcon={<Layers className="w-4 h-4" aria-hidden="true" />}
+                  >
+                    Atur Tugas Mengajar
+                  </Button>
+                }
+              />
+            ) : prioritizedWorkItems.length === 0 ? (
+              <EmptyState
+                icon={<BookOpen className="w-5 h-5 text-[var(--mcm-text-muted)]" />}
+                title="Belum Ada Kelas Tersedia"
+                description="Data rombongan belajar atau mata pelajaran untuk periode ini belum tersedia. Hubungi admin madrasah untuk plotting."
+              />
+            ) : (
+              <section aria-label="Lanjutkan Pekerjaan" className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--mcm-text)]">
+                      Lanjutkan Pekerjaan
+                    </h2>
+                    <p className="text-xs text-[var(--mcm-text-muted)]">
+                      Diurutkan dari kelas yang paling membutuhkan perhatian pengisian nilai.
+                    </p>
+                  </div>
+                  {prioritizedWorkItems.length > 6 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowAllWorkCards((prev) => !prev)}
+                    >
+                      {showAllWorkCards
+                        ? "Tampilkan ringkas"
+                        : `Lihat semua (${prioritizedWorkItems.length})`}
+                    </Button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(showAllWorkCards
+                    ? prioritizedWorkItems
+                    : prioritizedWorkItems.slice(0, 6)
+                  ).map((item, idx) => {
+                    const isCurrent =
+                      isSameKelas(item.kelas, selectedKelas) &&
+                      item.kodeMapel.toLowerCase() === selectedKodeMapel.toLowerCase();
+                    const needsAttention = item.status === "sebagian" || item.status === "belum";
+                    const isFirstPriority = idx === 0 && needsAttention;
+                    const badgeTone = item.isSent
+                      ? "success"
+                      : item.status === "lengkap"
+                        ? "info"
+                        : item.status === "sebagian"
+                          ? "warning"
+                          : "neutral";
+                    const badgeLabel = item.isSent
+                      ? "Terkirim"
+                      : item.status === "lengkap"
+                        ? "Siap Dikirim"
+                        : item.status === "sebagian"
+                          ? "Perlu Dilengkapi"
+                          : "Belum Diisi";
+                    const progressTone = item.isSent
+                      ? "success"
+                      : item.status === "lengkap"
+                        ? "primary"
+                        : item.status === "sebagian"
+                          ? "warning"
+                          : "neutral";
+
+                    return (
+                      <Card
+                        key={`${item.kelas}::${item.kodeMapel}`}
+                        variant={isFirstPriority || isCurrent ? "featured" : "default"}
+                        padded={false}
+                        className="p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[var(--mcm-text)] truncate">
+                                {item.namaMapel}
+                              </p>
+                              <p className="text-xs text-[var(--mcm-text-muted)]">
+                                Kelas {item.kelas}
+                              </p>
+                            </div>
+                            <Badge tone={badgeTone} className="shrink-0">
+                              {badgeLabel}
+                            </Badge>
+                          </div>
+
+                          <ProgressBar
+                            value={item.percent}
+                            size="sm"
+                            tone={progressTone}
+                            label="Terisi"
+                            detail={`${item.siswaTernilai}/${item.totalSiswa}`}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--mcm-border)]/70">
+                          <span className="text-[11px] text-[var(--mcm-text-muted)] tabular-nums">
+                            {item.totalSiswa - item.siswaTernilai > 0
+                              ? `${item.totalSiswa - item.siswaTernilai} siswa tersisa`
+                              : item.isSent
+                                ? "Sudah masuk Leger"
+                                : "Siap dikirim ke Wali"}
+                          </span>
+                          <Button
+                            variant={isFirstPriority ? "primary" : "secondary"}
+                            size="sm"
+                            onClick={() => handleContinueWorkCard(item.kelas, item.kodeMapel)}
+                            rightIcon={<ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />}
+                          >
+                            Isi Nilai
+                          </Button>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* ================================================================= */}
             {/* LANGKAH 1: PILIH KELAS & MATA PELAJARAN (INDIKATOR PROGRES)       */}
@@ -2929,74 +3133,43 @@ export default function GuruDashboard({
             {/* ================================================================= */}
             {activeStep === 3 && (
               <div className="space-y-4">
-                {/* Bar Akses Cepat Template & Impor Excel */}
-                <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <FileSpreadsheet className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-emerald-950">
-                        Input Langsung di Tabel atau Impor via Excel (PH1–PH6, STS, SAS)
-                      </p>
-                      <p className="text-[11px] text-emerald-800">
-                        Bobot aktif:{" "}
-                        <strong className="font-mono">
-                          F {formatWeightPct(bobot.bobot_formatif)}% • STS{" "}
-                          {formatWeightPct(bobot.bobot_sts)}% • SAS{" "}
-                          {formatWeightPct(bobot.bobot_sas)}%
-                        </strong>{" "}
-                        | KKM/KKTP: <strong>{activeKkm}</strong>
-                      </p>
-                    </div>
+                {/* Info Ringkas Bobot & Katrol RDM (aksi Excel terpusat di menu Lainnya tabel) */}
+                <div className="rounded-[var(--mcm-radius-md)] bg-[var(--mcm-cream)] border border-[var(--mcm-cream-border)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--mcm-text-secondary)]">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <FileSpreadsheet className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                    <span>
+                      Bobot:{" "}
+                      <strong className="tabular-nums text-[var(--mcm-text)]">
+                        F {formatWeightPct(bobot.bobot_formatif)}% &bull; STS{" "}
+                        {formatWeightPct(bobot.bobot_sts)}% &bull; SAS{" "}
+                        {formatWeightPct(bobot.bobot_sas)}%
+                      </strong>{" "}
+                      &bull; KKM/KKTP <strong className="tabular-nums text-[var(--mcm-text)]">{activeKkm}</strong>
+                    </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleDownloadRdmKatrol}
-                      className="btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100"
-                      title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      tone={classStats.belowKkmKatrolCount > 0 ? "warning" : "success"}
+                      icon={
+                        classStats.belowKkmKatrolCount > 0 ? (
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        )
+                      }
                     >
-                      <Download className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
-                        KKM {activeKkm}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadTerintegrasi(true)}
-                      className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-white"
-                      title="Unduh Template Excel Terintegrasi PH1–PH6 berisi nilai saat ini"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Unduh Excel PH1–PH6</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isEffectiveLocked}
-                      onClick={() => setIsImportModalOpen(true)}
-                      className="btn-primary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Impor Excel</span>
-                    </button>
+                      {classStats.belowKkmKatrolCount > 0
+                        ? `${classStats.belowKkmKatrolCount} siswa di bawah KKM ${activeKkm}`
+                        : `Semua ≥ KKM ${activeKkm}`}
+                    </Badge>
                     <button
                       type="button"
                       onClick={() => setIsHistoryModalOpen(true)}
-                      className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-white"
+                      className="text-xs font-semibold text-[var(--mcm-primary)] hover:underline inline-flex items-center gap-1 py-1"
                     >
-                      <History className="w-3.5 h-3.5 text-slate-600" />
-                      <span>Riwayat</span>
+                      <History className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Riwayat Impor</span>
                     </button>
-                  </div>
-                  <div className="w-full pt-2 border-t border-emerald-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
-                    <span>
-                      <strong>Katrol RDM Otomatis (KKM {activeKkm}):</strong> nilai di bawah KKM {activeKkm} otomatis dikatrol proporsional di atas KKM (maks. 98) di file <code className="font-mono">.xlsx</code> RDM sambil menjaga urutan peringkat &amp; membiarkan siswa kosong tetap kosong.
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800 tabular-nums shrink-0">
-                      {classStats.belowKkmKatrolCount > 0
-                        ? `${classStats.belowKkmKatrolCount} siswa < KKM ${activeKkm} akan dikatrol`
-                        : `Semua siswa bernilai ≥ KKM ${activeKkm}`}
-                    </span>
                   </div>
                 </div>
 
@@ -3021,6 +3194,10 @@ export default function GuruDashboard({
                     if (!isEffectiveLocked || isAdminViewer) setIsBobotOpen(true);
                   }}
                   onDownloadRdmKatrol={handleDownloadRdmKatrol}
+                  onOpenImport={() => setIsImportModalOpen(true)}
+                  onDownloadTemplate={() => handleDownloadTerintegrasi(true)}
+                  onExportExcel={() => handleDownloadExcel(true)}
+                  onOpenHistory={() => setIsHistoryModalOpen(true)}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
@@ -3371,7 +3548,7 @@ export default function GuruDashboard({
                       <p className="text-[11px] text-slate-600 leading-snug">
                         {statusKirim.is_sent
                           ? `Nilai & Capaian Kompetensi telah disahkan ke Wali Kelas pada ${statusKirim.tanggal_kirim || "hari ini"}.`
-                          : "Kirim nilai akhir & deskripsi ini ke Wali Kelas agar langsung masuk ke Legger dan Rapor Cetak."}
+                          : "Kirim nilai akhir & deskripsi ini ke Wali Kelas agar langsung masuk ke Leger dan Rapor Cetak."}
                       </p>
                       {statusKirim.is_sent ? (
                         <button
@@ -3402,11 +3579,11 @@ export default function GuruDashboard({
                       <Printer className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
                       <div>
                         <h4 className="text-xs font-bold text-emerald-950 uppercase">
-                          Integrasi Otomatis ke Legger &amp; Cetak Rapor KMA 1503/2025
+                          Integrasi Otomatis ke Leger &amp; Cetak Rapor KMA 1503/2025
                         </h4>
                         <p className="text-[11px] text-emerald-900 mt-0.5">
                           {onSwitchToWali
-                            ? "Sebagai Wali Kelas, Anda dapat langsung berpindah ke Ruang Wali Kelas untuk mengecek Legger dan mencetak buku rapor."
+                            ? "Sebagai Wali Kelas, Anda dapat langsung berpindah ke Ruang Wali Kelas untuk mengecek Leger dan mencetak buku rapor."
                             : "Setelah status berubah menjadi TERKIRIM, seluruh nilai (LM, STS, SAS, Murni, NA, Predikat) dan narasi Capaian Kompetensi langsung tersedia di Ruang Wali Kelas."}
                         </p>
                       </div>
@@ -3603,6 +3780,69 @@ export default function GuruDashboard({
           canDismiss={true}
         />
       </div>
+
+      {/* MOBILE BOTTOM NAVIGATION (< md) */}
+      <nav
+        aria-label="Navigasi Cepat Guru"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--mcm-surface)]/95 backdrop-blur-sm border-t border-[var(--mcm-border)] shadow-[var(--mcm-shadow-md)]"
+      >
+        <div className="grid grid-cols-4 h-14 max-w-md mx-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setTipePenilaian("mapel");
+              handleSetStep(3);
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold transition-colors ${
+              tipePenilaian === "mapel" && activeStep === 3
+                ? "text-[var(--mcm-primary)]"
+                : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
+            }`}
+          >
+            <ClipboardList className="w-5 h-5" aria-hidden="true" />
+            <span>Nilai</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isEffectiveLocked}
+            onClick={() => setIsImportModalOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] disabled:opacity-40 transition-colors"
+          >
+            <Upload className="w-5 h-5" aria-hidden="true" />
+            <span>Impor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!isEffectiveLocked || isAdminViewer) {
+                setIsBobotOpen(true);
+              } else {
+                setTipePenilaian("mapel");
+                handleSetStep(2);
+              }
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold transition-colors ${
+              isBobotOpen || activeStep === 2
+                ? "text-[var(--mcm-primary)]"
+                : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
+            }`}
+          >
+            <Sliders className="w-5 h-5" aria-hidden="true" />
+            <span>Bobot</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] transition-colors"
+          >
+            <HelpCircle className="w-5 h-5" aria-hidden="true" />
+            <span>Bantuan</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }
