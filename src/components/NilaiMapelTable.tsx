@@ -27,13 +27,17 @@ import {
   X,
   FileSpreadsheet,
   Search,
+  Download,
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
 import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
+import { downloadTemplateRdmSiapUnggah } from "@/lib/excel/excelHandler";
 import HelpTooltip from "@/components/ui/HelpTooltip";
 
-const formatBobot = (val?: number, fallback = 25): string =>
-  Number((val ?? fallback).toFixed(2)).toString();
+const formatBobot = (val?: number, fallback = 25): string => {
+  const n = Number(val ?? fallback);
+  return Number.isFinite(n) ? Number(n.toFixed(2)).toString() : String(fallback);
+};
 
 // Lazy loading modal KKTP untuk meringankan bundle utama
 const KelolaKKTPModal = dynamic(() => import("./guru/KelolaKKTPModal"), {
@@ -259,6 +263,7 @@ interface Props {
   semester?: string;
   statusKirim?: StatusKirimNilai;
   onOpenBobot?: () => void;
+  onDownloadRdmKatrol?: () => void;
 }
 
 export default function NilaiMapelTable({
@@ -278,6 +283,7 @@ export default function NilaiMapelTable({
   semester = "1",
   statusKirim,
   onOpenBobot,
+  onDownloadRdmKatrol,
 }: Props) {
   const [data, setData] = useState<NilaiMapelItem[]>([]);
   const [materi1, setMateri1] = useState("");
@@ -553,20 +559,24 @@ export default function NilaiMapelTable({
     return { total, filled, percent, firstUnfilledNis };
   }, [data, viewMode]);
 
-  // Hitung statistik KKTP (hanya evaluasi siswa yang sudah memiliki nilai — berbasis nilai murni)
+  // Hitung statistik KKTP & pratinjau Katrol RDM (hanya evaluasi siswa bernilai — berbasis nilai murni)
   const kktpStats = useMemo(() => {
     let tuntas = 0;
     let remedial = 0;
+    let belowKkmCount = 0;
     data.forEach(s => {
       const calc = calculateNilaiMapel(s, bobot, { kkm: activeKkm, useOlahan: true });
       if (!calc.hasScore) return;
+      if (calc.nilaiAkhirMurni > 0 && calc.nilaiAkhirMurni < activeKkm) {
+        belowKkmCount++;
+      }
       if (evaluateStudentKKTP(calc.nilaiAkhirMurni, kktpConfig).isTuntas) {
         tuntas++;
       } else {
         remedial++;
       }
     });
-    return { tuntas, remedial };
+    return { tuntas, remedial, belowKkmCount };
   }, [data, bobot, activeKkm, kktpConfig]);
 
   // Tombol Lompat ke Siswa yang Belum Terisi
@@ -667,7 +677,8 @@ export default function NilaiMapelTable({
         }
 
         if (field === "nilai_akhir") {
-          const manualNa = Math.round(Math.min(100, Math.max(0, Number(val) || 0)));
+          const parsedNa = Number(val);
+          const manualNa = Number.isFinite(parsedNa) ? Math.round(Math.min(100, Math.max(0, parsedNa))) : 0;
           const nextManualRow: NilaiMapelItem = {
             ...row,
             nilai_akhir: manualNa,
@@ -1140,7 +1151,21 @@ export default function NilaiMapelTable({
               type="button"
               disabled={readOnly}
               onClick={() => {
-                if (!readOnly) onOpenBobot();
+                if (readOnly) return;
+                if (isDirty) {
+                  if (autoSaveTimerRef.current) {
+                    clearTimeout(autoSaveTimerRef.current);
+                    autoSaveTimerRef.current = null;
+                  }
+                  const payload = buildPayload();
+                  const savedOk = onSave(payload, { silent: true });
+                  if (savedOk !== false) {
+                    setIsDirty(false);
+                    setSaveStatus("saved");
+                    setLastSavedTime(formatNowTime());
+                  }
+                }
+                onOpenBobot();
               }}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-800 transition flex items-center gap-1.5 shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
               title={
@@ -1165,6 +1190,38 @@ export default function NilaiMapelTable({
               </span>
             </button>
           )}
+
+          {/* Tombol Unduh Template RDM (Katrol Di Atas KKM) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onDownloadRdmKatrol) {
+                onDownloadRdmKatrol();
+                return;
+              }
+              const payload = isDirty ? buildPayload() : data;
+              void downloadTemplateRdmSiapUnggah({
+                kelas,
+                kodeMapel,
+                namaMapel: namaMapel || kodeMapel,
+                semester,
+                tahun,
+                kkm: activeKkm,
+                dataNilai: payload,
+                applyKatrol: true,
+                targetMax: 98,
+                format: "pas",
+              });
+            }}
+            className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs"
+            title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+            <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
+            <span className="px-1.5 py-0.2 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
+              KKM {activeKkm}
+            </span>
+          </button>
 
           {/* Sakelar Tampilan Kolom Self Report */}
           {viewMode === "lengkap" && (
@@ -1261,14 +1318,21 @@ export default function NilaiMapelTable({
         </div>
       </div>
 
-      {/* Legenda 1-baris: Murni vs NA/Olahan & Tips Navigasi Keyboard */}
+      {/* Legenda 1-baris: Murni vs NA/Olahan, Katrol RDM & Tips Navigasi Keyboard */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-1.5 rounded-lg bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-600">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
           <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
           <span>
             <strong className="text-slate-800">NA / Olahan</strong> = nilai rapor (disesuaikan KKM <span className="tabular-nums font-semibold">{activeKkm}</span>)
             <span className="mx-1.5 text-slate-300">&bull;</span>
             <strong className="text-slate-800">Murni</strong> = nilai asli hasil bobot
+            <span className="mx-1.5 text-slate-300">&bull;</span>
+            <strong className="text-emerald-800">Katrol RDM:</strong> nilai di bawah KKM <span className="tabular-nums font-semibold">{activeKkm}</span> otomatis dikatrol proporsional di atas KKM (maks. 98) di file <code className="font-mono">.xlsx</code> RDM sambil menjaga urutan peringkat &amp; membiarkan siswa kosong tetap kosong
+            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold tabular-nums">
+              {kktpStats.belowKkmCount > 0
+                ? `${kktpStats.belowKkmCount} siswa < KKM akan dikatrol`
+                : `Semua siswa bernilai ≥ KKM ${activeKkm}`}
+            </span>
           </span>
         </div>
         <span className="text-slate-500 shrink-0">
@@ -1475,8 +1539,8 @@ export default function NilaiMapelTable({
             ) : (
               filteredData.map((item, idx) => {
               const calc = calculateNilaiMapel(item, bobot, { kkm: activeKkm, useOlahan: true });
-              const na = calc.nilaiAkhirOlahan;
-              const naMurni = calc.nilaiAkhirMurni;
+              const na = Number.isFinite(calc.nilaiAkhirOlahan) ? calc.nilaiAkhirOlahan : 0;
+              const naMurni = Number.isFinite(calc.nilaiAkhirMurni) ? calc.nilaiAkhirMurni : 0;
               const pred = calc.predikat;
               const kktpEval = calc.hasScore ? evaluateStudentKKTP(naMurni, kktpConfig) : null;
 

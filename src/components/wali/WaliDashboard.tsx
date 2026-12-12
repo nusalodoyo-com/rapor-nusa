@@ -19,6 +19,7 @@ import {
   getRekapKirimNilaiKelas,
   getMatriksNilaiMadrasah,
   getClassConnectedTeachers,
+  getLeggerDataByKelas,
   invalidateQueryCache,
   sortRombelList,
   type ClassConnectedTeachersReport,
@@ -49,6 +50,7 @@ import {
   RefreshCw,
   AlertTriangle,
   Link2,
+  Trophy,
 } from "lucide-react";
 
 interface Props {
@@ -82,6 +84,16 @@ function clampNonNegativeInt(raw: string): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.floor(n);
+}
+
+function safeNonNegNum(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function formatTopTenRank(rank?: number | null): string {
+  const n = Number(rank);
+  return Number.isFinite(n) && n >= 1 && n <= 10 ? String(Math.floor(n)) : "-";
 }
 
 const VALID_KEPUTUSAN: RaporWaliItem["keputusan"][] = [
@@ -257,6 +269,26 @@ export default function WaliDashboard({
   const connectedTeachersReport = useMemo<ClassConnectedTeachersReport | null>(() => {
     if (!activeKelas) return null;
     return getClassConnectedTeachers(madrasahId, activeKelas, tahun, semester);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
+
+  // Pratinjau Peringkat Kelas (khusus Top 1–10; di luar 10 besar ditampilkan "-")
+  const classRankingPreview = useMemo(() => {
+    if (!activeKelas) return [];
+    const legger = getLeggerDataByKelas(madrasahId, tahun, semester, activeKelas);
+    if (!legger.success || !Array.isArray(legger.siswa)) return [];
+    return [...legger.siswa]
+      .filter((s) => Number.isFinite(Number(s.averageScore)) && Number(s.averageScore) > 0)
+      .sort((a, b) => {
+        const ra = Number(a.ranking);
+        const rb = Number(b.ranking);
+        const aTop = Number.isFinite(ra) && ra >= 1 && ra <= 10;
+        const bTop = Number.isFinite(rb) && rb >= 1 && rb <= 10;
+        if (aTop && bTop) return ra - rb;
+        if (aTop) return -1;
+        if (bTop) return 1;
+        return safeNonNegNum(b.averageScore) - safeNonNegNum(a.averageScore);
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [madrasahId, activeKelas, tahun, semester, refreshTick]);
 
@@ -445,9 +477,9 @@ export default function WaliDashboard({
   const catatanFilledCount = dataWali.filter((d) =>
     Boolean(d.catatan_wali?.trim())
   ).length;
-  const totalSakit = dataWali.reduce((acc, d) => acc + (d.sakit || 0), 0);
-  const totalIzin = dataWali.reduce((acc, d) => acc + (d.izin || 0), 0);
-  const totalAlpha = dataWali.reduce((acc, d) => acc + (d.tanpa_keterangan || 0), 0);
+  const totalSakit = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.sakit), 0);
+  const totalIzin = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.izin), 0);
+  const totalAlpha = dataWali.reduce((acc, d) => acc + safeNonNegNum(d.tanpa_keterangan), 0);
 
   const isMapelReady = totalMapel > 0 && mapelTerkirim === totalMapel;
   const isCatatanReady = dataWali.length > 0 && catatanFilledCount === dataWali.length;
@@ -585,7 +617,7 @@ export default function WaliDashboard({
         <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
           <span>
-            Data Legger &amp; Rapor otomatis ditarik dari nilai guru mapel ditambah presensi, catatan, P5RA, dan ekskul wali kelas.
+            Data Legger &amp; Rapor otomatis ditarik dari nilai guru mapel ditambah presensi, catatan, P5RA, dan ekskul wali kelas. Peringkat kelas hanya ditampilkan untuk Peringkat 1–10 (di luar 10 besar tampil &ldquo;-&rdquo;).
           </span>
         </p>
 
@@ -1064,18 +1096,18 @@ export default function WaliDashboard({
                         <td className="py-2.5 px-3">
                           <div className="flex flex-col items-center gap-1">
                             <span className="text-[11px] font-mono font-bold text-slate-700">
-                              {row.siswa_ternilai}/{row.total_siswa} ({row.percent}%)
+                              {safeNonNegNum(row.siswa_ternilai)}/{safeNonNegNum(row.total_siswa)} ({safeNonNegNum(row.percent)}%)
                             </span>
                             <div className="w-24 h-1.5 bg-slate-200 rounded-full overflow-hidden">
                               <div
                                 className={`h-full rounded-full ${
-                                  row.percent === 100
+                                  safeNonNegNum(row.percent) === 100
                                     ? "bg-emerald-500"
-                                    : row.percent > 0
+                                    : safeNonNegNum(row.percent) > 0
                                       ? "bg-amber-500"
                                       : "bg-slate-300"
                                 }`}
-                                style={{ width: `${row.percent}%` }}
+                                style={{ width: `${Math.min(100, safeNonNegNum(row.percent))}%` }}
                               />
                             </div>
                           </div>
@@ -1112,6 +1144,83 @@ export default function WaliDashboard({
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* PANEL RINGKASAN PERINGKAT KELAS (HANYA PERINGKAT 1–10) */}
+          <div className="ui-card p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                  <Trophy className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Pratinjau Peringkat Kelas {activeKelas || "-"} (Peringkat 1–10)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Hanya Peringkat 1–10 yang ditampilkan di Legger &amp; Rapor; siswa di luar 10 besar tampil &ldquo;-&rdquo;.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => activeKelas && onOpenLegger(activeKelas)}
+                disabled={!activeKelas}
+                className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Lihat Legger Lengkap</span>
+              </button>
+            </div>
+
+            {classRankingPreview.length === 0 ? (
+              <p className="text-xs text-slate-500 italic">
+                Belum ada nilai siswa yang masuk untuk menghitung peringkat kelas.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-3 w-20 text-center">Peringkat</th>
+                      <th className="py-2.5 px-3 w-24 text-center">NIS</th>
+                      <th className="py-2.5 px-3">Nama Siswa</th>
+                      <th className="py-2.5 px-3 w-28 text-center">Jumlah Nilai</th>
+                      <th className="py-2.5 px-3 w-28 text-center">Rata-Rata</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium tabular-nums">
+                    {classRankingPreview.slice(0, 12).map((s) => {
+                      const rankLabel = formatTopTenRank(s.ranking);
+                      const isTop10 = rankLabel !== "-";
+                      const totalScore = safeNonNegNum(s.totalScore);
+                      const avgScore = safeNonNegNum(s.averageScore);
+                      return (
+                        <tr key={s.nis} className="hover:bg-slate-50/80">
+                          <td className="py-2 px-3 text-center">
+                            {isTop10 ? (
+                              <span className="inline-flex items-center justify-center min-w-[26px] px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                                {rankLabel}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-semibold">-</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono text-slate-500">{s.nis}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">{s.nama}</td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-700">
+                            {totalScore > 0 ? totalScore : "-"}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-emerald-800">
+                            {avgScore > 0 ? avgScore.toFixed(1) : "-"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1198,7 +1307,7 @@ export default function WaliDashboard({
                         type="number"
                         min={0}
                         placeholder="0"
-                        value={row.sakit || ""}
+                        value={safeNonNegNum(row.sakit) > 0 ? safeNonNegNum(row.sakit) : ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
                           setDataWali((prev) =>
@@ -1213,7 +1322,7 @@ export default function WaliDashboard({
                         type="number"
                         min={0}
                         placeholder="0"
-                        value={row.izin || ""}
+                        value={safeNonNegNum(row.izin) > 0 ? safeNonNegNum(row.izin) : ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
                           setDataWali((prev) =>
@@ -1228,7 +1337,7 @@ export default function WaliDashboard({
                         type="number"
                         min={0}
                         placeholder="0"
-                        value={row.tanpa_keterangan || ""}
+                        value={safeNonNegNum(row.tanpa_keterangan) > 0 ? safeNonNegNum(row.tanpa_keterangan) : ""}
                         onChange={(e) => {
                           const val = clampNonNegativeInt(e.target.value);
                           setDataWali((prev) =>

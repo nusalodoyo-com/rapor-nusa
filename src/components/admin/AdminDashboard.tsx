@@ -19,8 +19,15 @@ import {
   ApiIntegrationConfig,
   SyncLogItem,
   SiNusaStudentPayload,
+  NilaiMapelItem,
 } from "@/types";
-import { getTingkatFromKelas } from "@/lib/grading";
+import {
+  getTingkatFromKelas,
+  getStandardKKM,
+  traceNilaiCalculation,
+  isSameKelas,
+  type NilaiCalculationTrace,
+} from "@/lib/grading";
 import {
   getTeachers,
   addTeacher,
@@ -69,6 +76,11 @@ import {
   exportMadrasahBackup,
   importMadrasahBackup,
   normalizeUsername,
+  getBobotAuditRekap,
+  getBobotNilai,
+  getNilaiByKelasMapel,
+  getKKTPConfig,
+  type BobotAuditRow,
 } from "@/lib/storage";
 import dynamic from "next/dynamic";
 import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
@@ -114,6 +126,11 @@ import {
   Database,
   Layers,
   ArrowLeftRight,
+  Sliders,
+  Calculator,
+  Info,
+  AlertTriangle,
+  Scale,
 } from "lucide-react";
 
 const CetakDataGuruModal = dynamic(() => import("./CetakDataGuruModal"), {
@@ -132,6 +149,10 @@ interface Props {
   onConfigUpdated: (cfg: SchoolConfig) => void;
   onMasterDataUpdated?: () => void;
   onSwitchMadrasah?: (mid?: MadrasahId) => void;
+  onOpenLegger?: (kelas?: string) => void;
+  onOpenCetakRapor?: (kelas?: string) => void;
+  onOpenGuruAudit?: () => void;
+  onOpenWaliAudit?: () => void;
   isMobileSidebarOpen?: boolean;
   onCloseMobileSidebar?: () => void;
   onOpenMobileSidebar?: () => void;
@@ -140,6 +161,7 @@ interface Props {
 
 type AdminTab =
   | "visualisasi"
+  | "pembobotan"
   | "guru"
   | "plotting"
   | "wali"
@@ -213,6 +235,10 @@ export default function AdminDashboard({
   onConfigUpdated,
   onMasterDataUpdated,
   onSwitchMadrasah,
+  onOpenLegger,
+  onOpenCetakRapor,
+  onOpenGuruAudit,
+  onOpenWaliAudit,
   isMobileSidebarOpen,
   onCloseMobileSidebar,
   onOpenMobileSidebar,
@@ -240,6 +266,33 @@ export default function AdminDashboard({
   const [visFilterTingkat, setVisFilterTingkat] = useState<string>("all");
   const [visSearchKelas, setVisSearchKelas] = useState<string>("");
   const [selectedDetailKelas, setSelectedDetailKelas] = useState<MatriksKelasProgress | null>(null);
+
+  // Tab 1B: Audit Rekap Pembobotan & Simulasi/Transparansi Logika Nilai
+  const [bobotAuditSearch, setBobotAuditSearch] = useState("");
+  const [bobotFilterKelas, setBobotFilterKelas] = useState("all");
+  const [bobotFilterMapel, setBobotFilterMapel] = useState("all");
+  const [bobotFilterStatus, setBobotFilterStatus] = useState<"all" | "valid" | "invalid">("all");
+  const [isLogikaModalOpen, setIsLogikaModalOpen] = useState(false);
+
+  // Simulasi / Lacak Hitungan Nilai State
+  const [simMode, setSimMode] = useState<"real" | "manual">("real");
+  const [simKelas, setSimKelas] = useState("");
+  const [simKodeMapel, setSimKodeMapel] = useState("");
+  const [simNis, setSimNis] = useState("");
+  const [simPh1, setSimPh1] = useState<string>("70");
+  const [simPh2, setSimPh2] = useState<string>("72");
+  const [simPh3, setSimPh3] = useState<string>("68");
+  const [simPh4, setSimPh4] = useState<string>("74");
+  const [simPh5, setSimPh5] = useState<string>("");
+  const [simPh6, setSimPh6] = useState<string>("");
+  const [simSts, setSimSts] = useState<string>("66");
+  const [simSas, setSimSas] = useState<string>("70");
+  const [simBobotF, setSimBobotF] = useState<string>("50");
+  const [simBobotSts, setSimBobotSts] = useState<string>("25");
+  const [simBobotSas, setSimBobotSas] = useState<string>("25");
+  const [simKkm, setSimKkm] = useState<string>("75");
+  const [simClassMinRaw, setSimClassMinRaw] = useState<string>("55");
+  const [simClassMaxRaw, setSimClassMaxRaw] = useState<string>("92");
 
   // Tab 2: Manajemen Guru State
   const [searchTeacher, setSearchTeacher] = useState("");
@@ -368,6 +421,11 @@ export default function AdminDashboard({
     setEditingTeacher(null);
     setEditingMapel(null);
     setIsSiswaModalOpen(false);
+    setBobotAuditSearch("");
+    setBobotFilterKelas("all");
+    setBobotFilterMapel("all");
+    setBobotFilterStatus("all");
+    setSimNis("");
   }, [madrasahId]);
 
   // Sinkronkan target kelas setiap kali sortedKelas (madrasah) berubah
@@ -377,6 +435,7 @@ export default function AdminDashboard({
     setSelectedSyncClass(prev => (prev && sortedKelas.includes(prev) ? prev : first));
     setPlotKelasTarget(prev => (prev && sortedKelas.includes(prev) ? prev : first));
     setFormSiswaKelas(prev => (prev && sortedKelas.includes(prev) ? prev : first));
+    setSimKelas(prev => (prev && sortedKelas.includes(prev) ? prev : first));
   }, [sortedKelas]);
 
   // Sinkronkan pre-selected waliGuruTarget sesuai kelas yang dipilih di Tab Wali Kelas
@@ -454,6 +513,195 @@ export default function AdminDashboard({
     }
     return allMapel;
   }, [mapelList, allMapel]);
+
+  // Sinkronkan default simKodeMapel
+  useEffect(() => {
+    if (effectiveMapelHeaders.length === 0) return;
+    setSimKodeMapel(prev =>
+      prev && effectiveMapelHeaders.some(m => m.kode.toLowerCase() === prev.toLowerCase())
+        ? prev
+        : effectiveMapelHeaders[0].kode
+    );
+  }, [effectiveMapelHeaders]);
+
+  // Audit Rekap Pembobotan Guru Mapel (berbasis periode aktif)
+  const bobotAuditRows: BobotAuditRow[] = useMemo(() => {
+    return getBobotAuditRekap(
+      madrasahId,
+      effectiveActivePeriod.tahun,
+      effectiveActivePeriod.semester
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, effectiveActivePeriod.tahun, effectiveActivePeriod.semester, refreshTick]);
+
+  const filteredBobotAuditRows = useMemo(() => {
+    let list = bobotAuditRows;
+    if (bobotFilterKelas !== "all") {
+      list = list.filter(r => isSameKelas(r.kelas, bobotFilterKelas));
+    }
+    if (bobotFilterMapel !== "all") {
+      list = list.filter(r => r.kode_mapel.toLowerCase() === bobotFilterMapel.toLowerCase());
+    }
+    if (bobotFilterStatus === "valid") {
+      list = list.filter(r => r.is_valid);
+    } else if (bobotFilterStatus === "invalid") {
+      list = list.filter(r => !r.is_valid);
+    }
+    const q = bobotAuditSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        r =>
+          r.nama_mapel.toLowerCase().includes(q) ||
+          r.kode_mapel.toLowerCase().includes(q) ||
+          r.kelas.toLowerCase().includes(q) ||
+          r.guru_nama.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [bobotAuditRows, bobotFilterKelas, bobotFilterMapel, bobotFilterStatus, bobotAuditSearch]);
+
+  const bobotAuditSummary = useMemo(() => {
+    const total = bobotAuditRows.length;
+    const valid = bobotAuditRows.filter(r => r.is_valid).length;
+    const invalid = total - valid;
+    const custom = bobotAuditRows.filter(r => r.is_custom).length;
+    return { total, valid, invalid, custom };
+  }, [bobotAuditRows]);
+
+  // Data Real untuk Pelacakan Hitungan Nilai Siswa
+  const simRealClassRows = useMemo<NilaiMapelItem[]>(() => {
+    if (!simKelas || !simKodeMapel) return [];
+    return getNilaiByKelasMapel(
+      madrasahId,
+      effectiveActivePeriod.tahun,
+      effectiveActivePeriod.semester,
+      simKelas,
+      simKodeMapel
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId, effectiveActivePeriod.tahun, effectiveActivePeriod.semester, simKelas, simKodeMapel, refreshTick]);
+
+  useEffect(() => {
+    if (simRealClassRows.length === 0) {
+      setSimNis("");
+      return;
+    }
+    setSimNis(prev =>
+      prev && simRealClassRows.some(r => r.nis === prev) ? prev : simRealClassRows[0].nis
+    );
+  }, [simRealClassRows]);
+
+  const simTrace: NilaiCalculationTrace = useMemo(() => {
+    const parseOptNum = (raw: string): number | null => {
+      const t = raw.trim();
+      if (t === "") return null;
+      const n = Number(t);
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+    };
+
+    if (simMode === "real" && simRealClassRows.length > 0) {
+      const selectedStudent =
+        simRealClassRows.find(r => r.nis === simNis) || simRealClassRows[0];
+      const mapelMeta = effectiveMapelHeaders.find(
+        m => m.kode.toLowerCase() === simKodeMapel.toLowerCase()
+      );
+      const bobotObj = getBobotNilai(
+        madrasahId,
+        "",
+        simKodeMapel,
+        simKelas,
+        effectiveActivePeriod.tahun,
+        effectiveActivePeriod.semester
+      );
+      const kktp = getKKTPConfig(
+        madrasahId,
+        simKodeMapel,
+        simKelas,
+        effectiveActivePeriod.tahun,
+        effectiveActivePeriod.semester,
+        mapelMeta?.nama
+      );
+      const activeKkm =
+        kktp.nilai_tuntas_minimal ??
+        mapelMeta?.kkm ??
+        getStandardKKM(simKodeMapel, mapelMeta?.nama);
+
+      const classRawScores = simRealClassRows.map(row => {
+        const t = traceNilaiCalculation(row, bobotObj, activeKkm);
+        return t.hasScore ? t.nilaiAkhirMurni : null;
+      });
+
+      return traceNilaiCalculation(selectedStudent, bobotObj, activeKkm, classRawScores, 98);
+    }
+
+    const manualItem = {
+      nilai_harian_1: parseOptNum(simPh1),
+      nilai_harian_2: parseOptNum(simPh2),
+      nilai_harian_3: parseOptNum(simPh3),
+      nilai_harian_4: parseOptNum(simPh4),
+      nilai_harian_5: parseOptNum(simPh5),
+      nilai_harian_6: parseOptNum(simPh6),
+      nilai_uts: parseOptNum(simSts),
+      nilai_uas: parseOptNum(simSas),
+    };
+    const bF = Number(simBobotF);
+    const bSts = Number(simBobotSts);
+    const bSas = Number(simBobotSas);
+    const manualBobot = {
+      bobot_formatif: Number.isFinite(bF) ? bF : 50,
+      bobot_sts: Number.isFinite(bSts) ? bSts : 25,
+      bobot_sas: Number.isFinite(bSas) ? bSas : 25,
+    };
+    const parsedKkm = Number(simKkm);
+    const activeKkm = Number.isFinite(parsedKkm) && parsedKkm > 0 ? parsedKkm : 75;
+    const minRaw = parseOptNum(simClassMinRaw);
+    const maxRaw = parseOptNum(simClassMaxRaw);
+    const sampleTrace = traceNilaiCalculation(manualItem, manualBobot, activeKkm);
+    const syntheticClassScores = [
+      minRaw,
+      sampleTrace.hasScore ? sampleTrace.nilaiAkhirMurni : null,
+      maxRaw,
+    ].filter((v): v is number => v !== null && v > 0);
+
+    return traceNilaiCalculation(
+      manualItem,
+      manualBobot,
+      activeKkm,
+      syntheticClassScores.length > 0 ? syntheticClassScores : undefined,
+      98
+    );
+  }, [
+    simMode,
+    simRealClassRows,
+    simNis,
+    simKodeMapel,
+    simKelas,
+    madrasahId,
+    effectiveActivePeriod.tahun,
+    effectiveActivePeriod.semester,
+    effectiveMapelHeaders,
+    simPh1,
+    simPh2,
+    simPh3,
+    simPh4,
+    simPh5,
+    simPh6,
+    simSts,
+    simSas,
+    simBobotF,
+    simBobotSts,
+    simBobotSas,
+    simKkm,
+    simClassMinRaw,
+    simClassMaxRaw,
+  ]);
+
+  const handleLoadRealToSimulator = (kelasTarget: string, kodeMapelTarget: string) => {
+    setSimMode("real");
+    setSimKelas(kelasTarget);
+    setSimKodeMapel(kodeMapelTarget);
+    setActiveTab("pembobotan");
+  };
 
   // Indikator Keterhubungan & Penugasan Guru Mengajar (untuk admin_mts, admin_ma & Super Admin)
   const teachersOverview: MadrasahTeachersOverview = useMemo(() => {
@@ -1434,6 +1682,15 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           onClick: () => setActiveTab("visualisasi"),
         },
         {
+          id: "pembobotan",
+          label: "Pembobotan & Rumus",
+          icon: Sliders,
+          badge: bobotAuditSummary.invalid > 0 ? `${bobotAuditSummary.invalid} Cek` : `${bobotAuditSummary.total}`,
+          badgeColor: bobotAuditSummary.invalid > 0 ? "bg-red-100 text-red-800" : "bg-teal-100 text-teal-800",
+          isActive: activeTab === "pembobotan",
+          onClick: () => setActiveTab("pembobotan"),
+        },
+        {
           id: "logs",
           label: "Riwayat & Log Login",
           icon: Shield,
@@ -1509,7 +1766,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
         },
       ],
     },
-  ], [activeTab, matriksOverview, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, allSiswa.length, mapelList.length, syncLogs.length]);
+  ], [activeTab, matriksOverview, bobotAuditSummary.invalid, bobotAuditSummary.total, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, allSiswa.length, mapelList.length, syncLogs.length]);
 
   const adminFooterActions = useMemo(() => [
     {
@@ -1598,7 +1855,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="badge-retro bg-brand-500 text-white">
-                OPERATOR • {config.jenjang}
+                {currentUser?.is_super_admin ? "ADMIN UTAMA" : "OPERATOR"} • {config.jenjang}
               </span>
               <span className="badge-retro bg-retro-yellow text-retro-black font-black">
                 {effectiveActivePeriod.label}
@@ -1658,6 +1915,54 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
             <span>{isDownloadingBulk ? "Membuat Excel..." : "Unduh Seluruh Leger"}</span>
           </button>
 
+          {onOpenLegger && (
+            <button
+              type="button"
+              onClick={() => onOpenLegger(sortedKelas[0])}
+              className="btn-retro-white py-2 px-3 text-xs flex items-center gap-1.5 shadow-retro-sm font-black"
+              title={`Buka Legger semua kelas ${config.jenjang}`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Legger</span>
+            </button>
+          )}
+
+          {onOpenCetakRapor && (
+            <button
+              type="button"
+              onClick={() => onOpenCetakRapor(sortedKelas[0])}
+              className="btn-retro bg-brand-600 hover:bg-brand-700 text-white py-2 px-3 text-xs flex items-center gap-1.5 shadow-retro-sm font-black"
+              title={`Buka Cetak Rapor seluruh siswa ${config.jenjang}`}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Cetak Rapor</span>
+            </button>
+          )}
+
+          {onOpenGuruAudit && (
+            <button
+              type="button"
+              onClick={onOpenGuruAudit}
+              className="btn-retro-white py-2 px-3 text-xs flex items-center gap-1.5 shadow-retro-sm font-black"
+              title="Audit Ruang Guru Mapel & Bobot per Kelas"
+            >
+              <GraduationCap className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Audit Guru</span>
+            </button>
+          )}
+
+          {onOpenWaliAudit && (
+            <button
+              type="button"
+              onClick={onOpenWaliAudit}
+              className="btn-retro-white py-2 px-3 text-xs flex items-center gap-1.5 shadow-retro-sm font-black"
+              title="Audit Ruang Wali Kelas"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-teal-700" />
+              <span>Audit Wali</span>
+            </button>
+          )}
+
           <div className="bg-white border-2 border-retro-border px-3 py-1.5 rounded-lg shadow-retro-sm hidden md:block">
             <span className="text-slate-500 block text-[9px] font-black uppercase">Guru</span>
             <span className="font-black text-retro-black text-sm">{teachers.length}</span>
@@ -1679,6 +1984,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           <span className="text-xs text-slate-500 font-bold hidden xs:inline">Bagian Aktif:</span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs">
             {activeTab === "visualisasi" && <><BarChart3 className="w-3.5 h-3.5 text-emerald-600" /> 1. Dashboard Nilai ({matriksOverview?.rata_rata_persen || 0}%)</>}
+            {activeTab === "pembobotan" && <><Sliders className="w-3.5 h-3.5 text-emerald-600" /> 1B. Audit Pembobotan &amp; Rumus Nilai</>}
             {activeTab === "guru" && <><Users className="w-3.5 h-3.5 text-emerald-600" /> 2. Guru &amp; Akun ({teachers.length})</>}
             {activeTab === "plotting" && <><ClipboardList className="w-3.5 h-3.5 text-emerald-600" /> 3. Plotting Mengajar ({assignments.length})</>}
             {activeTab === "wali" && <><UserCheck className="w-3.5 h-3.5 text-emerald-600" /> 4. Wali Kelas ({homerooms.length}/{sortedKelas.length})</>}
@@ -2353,6 +2659,690 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 1B: AUDIT REKAP PEMBOBOTAN & TRANSPARANSI LOGIKA NILAI ================= */}
+      {activeTab === "pembobotan" && (
+        <div className="space-y-5">
+          {/* Header & Ringkasan Audit Pembobotan */}
+          <div className="card-retro p-5 bg-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-retro-border pb-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="badge-retro bg-teal-600 text-white text-[10px]">
+                    AUDIT PEMBOBOTAN ({config.jenjang})
+                  </span>
+                  <span className="badge-retro bg-retro-yellow text-retro-black text-[10px]">
+                    {effectiveActivePeriod.label}
+                  </span>
+                </div>
+                <h4 className="text-sm sm:text-base font-black text-retro-black uppercase tracking-wider mt-1 flex items-center gap-1.5">
+                  <Sliders className="w-4 h-4 text-emerald-700" />
+                  <span>Rekap Pembobotan Guru Mapel &amp; Transparansi Rumus Nilai</span>
+                </h4>
+                <p className="text-[11px] text-slate-600 font-bold">
+                  Periksa komposisi bobot (Formatif / STS / SAS) setiap kelas &amp; mapel, sekaligus lacak atau simulasikan perhitungan NA hingga Katrol RDM.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsLogikaModalOpen(true)}
+                  className="btn-retro bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-black flex items-center gap-1.5 shadow-retro-sm"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Buka Ringkasan Rumus (Modal)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => refreshData(true)}
+                  className="btn-retro-white p-2 text-xs"
+                  title="Segarkan Data Pembobotan"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+              </div>
+            </div>
+
+            {/* 4 Kartu KPI Bobot */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 tabular-nums">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-slate-500 block">
+                  Total Slot Kelas–Mapel
+                </span>
+                <span className="text-2xl font-black text-slate-900">{bobotAuditSummary.total}</span>
+                <p className="text-[10px] text-slate-500 font-semibold">
+                  Kombinasi aktif jenjang {config.jenjang}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-emerald-800 block">
+                  Status Valid 100%
+                </span>
+                <span className="text-2xl font-black text-emerald-950">{bobotAuditSummary.valid}</span>
+                <p className="text-[10px] text-emerald-700 font-semibold">
+                  Total bobot tepat 100%
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-amber-800 block">
+                  Bobot Kustom Guru
+                </span>
+                <span className="text-2xl font-black text-amber-950">{bobotAuditSummary.custom}</span>
+                <p className="text-[10px] text-amber-700 font-semibold">
+                  Disesuaikan selain 50/25/25%
+                </p>
+              </div>
+              <div
+                className={`p-3.5 rounded-xl border space-y-1 ${
+                  bobotAuditSummary.invalid > 0
+                    ? "bg-red-50 border-red-300"
+                    : "bg-teal-50 border-teal-200"
+                }`}
+              >
+                <span
+                  className={`text-[10px] font-black uppercase block ${
+                    bobotAuditSummary.invalid > 0 ? "text-red-800" : "text-teal-800"
+                  }`}
+                >
+                  Perlu Periksa
+                </span>
+                <span
+                  className={`text-2xl font-black ${
+                    bobotAuditSummary.invalid > 0 ? "text-red-950" : "text-teal-950"
+                  }`}
+                >
+                  {bobotAuditSummary.invalid}
+                </span>
+                <p
+                  className={`text-[10px] font-semibold ${
+                    bobotAuditSummary.invalid > 0 ? "text-red-700" : "text-teal-700"
+                  }`}
+                >
+                  {bobotAuditSummary.invalid > 0
+                    ? "Ada total bobot ≠ 100%"
+                    : "Semua bobot valid 100%"}
+                </p>
+              </div>
+            </div>
+
+            {/* Filter & Pencarian Rekap Pembobotan */}
+            <div className="flex flex-wrap items-center gap-2.5 bg-retro-cream p-3 rounded-xl border border-slate-200">
+              <div className="relative flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  value={bobotAuditSearch}
+                  onChange={e => setBobotAuditSearch(e.target.value)}
+                  placeholder="Cari mapel, kelas, atau guru pengampu..."
+                  className="w-full text-xs py-1.5 pl-8 pr-3 rounded-lg border border-slate-300 bg-white font-semibold"
+                />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              </div>
+
+              <select
+                value={bobotFilterKelas}
+                onChange={e => setBobotFilterKelas(e.target.value)}
+                className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+              >
+                <option value="all">Semua Kelas ({sortedKelas.length})</option>
+                {sortedKelas.map(k => (
+                  <option key={k} value={k}>
+                    Kelas {k}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={bobotFilterMapel}
+                onChange={e => setBobotFilterMapel(e.target.value)}
+                className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold max-w-[220px]"
+              >
+                <option value="all">Semua Mapel ({effectiveMapelHeaders.length})</option>
+                {effectiveMapelHeaders.map(m => (
+                  <option key={m.kode} value={m.kode}>
+                    [{m.kode}] {m.nama}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={bobotFilterStatus}
+                onChange={e => setBobotFilterStatus(e.target.value as "all" | "valid" | "invalid")}
+                className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+              >
+                <option value="all">Semua Status</option>
+                <option value="valid">✓ Valid 100%</option>
+                <option value="invalid">⚠ Perlu Periksa</option>
+              </select>
+            </div>
+
+            {/* Tabel Rekap Pembobotan Guru Mapel */}
+            <div className="overflow-x-auto rounded-xl border-2 border-retro-border shadow-retro-sm max-h-[460px] overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-retro-yellow text-retro-black font-black border-b-2 border-retro-border uppercase sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2.5 px-3 w-10 text-center">No</th>
+                    <th className="py-2.5 px-3">Mata Pelajaran</th>
+                    <th className="py-2.5 px-3 w-28">Kelas / Rombel</th>
+                    <th className="py-2.5 px-3">Guru Pengampu</th>
+                    <th className="py-2.5 px-3 text-center">Bobot (Formatif / STS / SAS)</th>
+                    <th className="py-2.5 px-3 w-20 text-center">Total</th>
+                    <th className="py-2.5 px-3 w-32 text-center">Status Validitas</th>
+                    <th className="py-2.5 px-3 w-28 text-center">Lacak Nilai</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y-2 divide-slate-100 font-bold">
+                  {filteredBobotAuditRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500 italic">
+                        Tidak ada data pembobotan yang cocok dengan filter yang dipilih.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredBobotAuditRows.map((row, idx) => (
+                      <tr key={row.id} className="hover:bg-brand-50/30">
+                        <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                        <td className="py-2 px-3">
+                          <div className="font-black text-retro-black">{row.nama_mapel}</div>
+                          <div className="text-[10px] text-slate-500 font-mono">
+                            {row.kode_mapel} &bull; KKM {row.kkm}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3">
+                          <span className="badge-retro bg-slate-100 text-slate-900 border border-slate-300 text-[10px]">
+                            Kelas {row.kelas}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">
+                          {row.guru_nama || <span className="text-slate-400 italic">Belum Ditugaskan</span>}
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono tabular-nums">
+                          <div className="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              F {row.bobot_formatif}%
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                              STS {row.bobot_sts}%
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              SAS {row.bobot_sas}%
+                            </span>
+                            {row.is_custom && (
+                              <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-black uppercase">
+                                Kustom
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono tabular-nums">
+                          {row.total_bobot}%
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {row.is_valid ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Valid 100%</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800 border border-red-300">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>Perlu Periksa</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleLoadRealToSimulator(row.kelas, row.kode_mapel)}
+                            className="px-2 py-1 rounded bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-400 text-[10px] font-black text-emerald-800 transition inline-flex items-center gap-1"
+                            title={`Lacak hitungan nilai siswa ${row.nama_mapel} Kelas ${row.kelas}`}
+                          >
+                            <Calculator className="w-3 h-3" />
+                            <span>Lacak</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Panel Transparansi Logika & Alur Pengolahan Nilai + Simulasi Interaktif */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Kiri: Transparansi Rumus & Aturan Resmi */}
+            <div className="lg:col-span-5 card-retro p-5 bg-white space-y-4">
+              <div className="border-b-2 border-retro-border pb-3">
+                <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
+                  <Scale className="w-4 h-4 text-emerald-700" />
+                  <span>Transparansi Logika &amp; Alur Nilai</span>
+                </h4>
+                <p className="text-[11px] text-slate-600 font-bold">
+                  Aturan baku perhitungan nilai rapor dan katrol RDM di {config.nama_madrasah}.
+                </p>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-emerald-800 block">
+                    a. Rumus Nilai Akhir (NA) Terbobot
+                  </span>
+                  <div className="font-mono text-[11px] font-bold text-emerald-950 bg-white p-2 rounded-lg border border-emerald-200">
+                    NA = ((Rata PH × Bobot Formatif) + (STS × Bobot STS) + (SAS × Bobot SAS)) / 100
+                  </div>
+                  <p className="text-[11px] text-emerald-900 leading-relaxed">
+                    Rata PH hanya menghitung slot PH1–PH6 yang memiliki nilai (slot kosong tidak menurunkan rata-rata). Default standar: 50% / 25% / 25%.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-amber-900 block">
+                    b. Aturan KKM / KKTP Aktif
+                  </span>
+                  <ul className="space-y-1 text-[11px] text-amber-950 font-semibold">
+                    <li>&bull; <strong>KKM 75:</strong> Matematika (MTK), IPA (IPA/Bio/Fis/Kim), Bahasa Indonesia (BIN), Bahasa Inggris (BIG).</li>
+                    <li>&bull; <strong>KKM 80:</strong> Seluruh mata pelajaran lainnya (kecuali disesuaikan pada Kurikulum / KKTP).</li>
+                    <li>&bull; <strong>NA Olahan (Rapor):</strong> Siswa bernilai dengan NA Murni &lt; KKM otomatis diangkat minimal ke KKM untuk nilai rapor.</li>
+                  </ul>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-teal-900 block">
+                    c. Rumus Katrol Linear Proporsional RDM (.xlsx)
+                  </span>
+                  <div className="font-mono text-[11px] font-bold text-teal-950 bg-white p-2 rounded-lg border border-teal-200">
+                    Katrol = KKM + ((Skor - MinKelas) / (MaxKelas - MinKelas)) × (98 - KKM)
+                  </div>
+                  <p className="text-[11px] text-teal-900 leading-relaxed">
+                    Jika di kelas terdapat nilai di bawah KKM, seluruh nilai bernilai dipetakan proporsional di rentang <strong>[KKM .. 98]</strong> (batas atas 98, tidak melebihi 100) agar urutan peringkat tetap terjaga. Siswa tanpa nilai tetap kosong.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Kanan: Simulasi / Lacak Hitungan Nilai Interaktif */}
+            <div className="lg:col-span-7 card-retro p-5 bg-white space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-3">
+                <div>
+                  <h4 className="text-sm font-black text-retro-black uppercase tracking-wider flex items-center gap-1.5">
+                    <Calculator className="w-4 h-4 text-emerald-700" />
+                    <span>Simulasi / Lacak Hitungan Nilai</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-600 font-bold">
+                    Lacak proses nilai siswa asli atau uji simulasi angka secara bertahap.
+                  </p>
+                </div>
+                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setSimMode("real")}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
+                      simMode === "real" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
+                    }`}
+                  >
+                    Data Siswa Asli
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSimMode("manual")}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
+                      simMode === "manual" ? "bg-white text-emerald-800 shadow-xs" : "text-slate-600"
+                    }`}
+                  >
+                    Simulasi Bebas
+                  </button>
+                </div>
+              </div>
+
+              {simMode === "real" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-retro-cream p-3 rounded-xl border border-slate-200">
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-600 block mb-1">
+                      1. Kelas / Rombel
+                    </label>
+                    <select
+                      value={simKelas}
+                      onChange={e => setSimKelas(e.target.value)}
+                      className="w-full text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+                    >
+                      {sortedKelas.map(k => (
+                        <option key={k} value={k}>
+                          Kelas {k}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-600 block mb-1">
+                      2. Mata Pelajaran
+                    </label>
+                    <select
+                      value={simKodeMapel}
+                      onChange={e => setSimKodeMapel(e.target.value)}
+                      className="w-full text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold"
+                    >
+                      {effectiveMapelHeaders.map(m => (
+                        <option key={m.kode} value={m.kode}>
+                          [{m.kode}] {m.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-600 block mb-1">
+                      3. Pilih Siswa ({simRealClassRows.length})
+                    </label>
+                    <select
+                      value={simNis}
+                      onChange={e => setSimNis(e.target.value)}
+                      disabled={simRealClassRows.length === 0}
+                      className="w-full text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-50"
+                    >
+                      {simRealClassRows.length === 0 ? (
+                        <option value="">Belum ada data siswa</option>
+                      ) : (
+                        simRealClassRows.map(s => (
+                          <option key={s.nis} value={s.nis}>
+                            {s.nama_siswa} ({s.nis})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3 bg-retro-cream p-3.5 rounded-xl border border-slate-200">
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {[
+                      { label: "PH1", val: simPh1, set: setSimPh1 },
+                      { label: "PH2", val: simPh2, set: setSimPh2 },
+                      { label: "PH3", val: simPh3, set: setSimPh3 },
+                      { label: "PH4", val: simPh4, set: setSimPh4 },
+                      { label: "PH5", val: simPh5, set: setSimPh5 },
+                      { label: "PH6", val: simPh6, set: setSimPh6 },
+                    ].map(f => (
+                      <div key={f.label}>
+                        <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                          {f.label}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          placeholder="-"
+                          value={f.val}
+                          onChange={e => f.set(e.target.value)}
+                          className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        STS
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simSts}
+                        onChange={e => setSimSts(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        SAS
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simSas}
+                        onChange={e => setSimSas(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        Bobot F%
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simBobotF}
+                        onChange={e => setSimBobotF(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        Bobot STS%
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simBobotSts}
+                        onChange={e => setSimBobotSts(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        Bobot SAS%
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simBobotSas}
+                        onChange={e => setSimBobotSas(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-600 block mb-0.5">
+                        KKM
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={simKkm}
+                        onChange={e => setSimKkm(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-600 block mb-0.5">
+                        Nilai Terendah Kelas (Simulasi Katrol):
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simClassMinRaw}
+                        onChange={e => setSimClassMinRaw(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-600 block mb-0.5">
+                        Nilai Tertinggi Kelas (Simulasi Katrol):
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={simClassMaxRaw}
+                        onChange={e => setSimClassMaxRaw(e.target.value)}
+                        className="w-full text-xs py-1 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Hasil Pelacakan Bertahap: PH1-PH6 -> Rata LM -> NA Murni -> NA Olahan -> Katrol RDM */}
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center tabular-nums">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 block">1. PH1–PH6</span>
+                    <span className="text-base font-black text-slate-900">
+                      {simTrace.filledPhCount} Terisi
+                    </span>
+                    <span className="text-[10px] text-slate-500 block">
+                      {simTrace.phScores
+                        .filter((p: { slot: number; materi: string; score: number | null }) => p.score !== null)
+                        .map((p: { slot: number; materi: string; score: number | null }) => p.score)
+                        .join(", ") || "-"}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-[10px] font-bold text-emerald-800 block">2. Rata LM</span>
+                    <span className="text-base font-black text-emerald-950 font-mono">
+                      {simTrace.hasScore ? simTrace.avgFormatifRounded : "-"}
+                    </span>
+                    <span className="text-[10px] text-emerald-700 font-mono block">
+                      Eksak: {Number(simTrace.avgFormatifExact || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200">
+                    <span className="text-[10px] font-bold text-blue-800 block">3. NA Murni</span>
+                    <span className="text-base font-black text-blue-950 font-mono">
+                      {simTrace.hasScore ? simTrace.nilaiAkhirMurni : "-"}
+                    </span>
+                    <span className="text-[10px] text-blue-700 font-mono block">
+                      Eksak: {Number(simTrace.rawNaExact || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                    <span className="text-[10px] font-bold text-amber-900 block">4. NA Olahan</span>
+                    <span className="text-base font-black text-amber-950 font-mono">
+                      {simTrace.hasScore ? simTrace.nilaiAkhirOlahan : "-"}
+                    </span>
+                    <span className="text-[10px] text-amber-800 block">
+                      KKM {simTrace.kkm} &bull; Pred {simTrace.predikat || "-"}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-teal-600 text-white border border-teal-700">
+                    <span className="text-[10px] font-bold text-teal-100 block">5. Katrol RDM</span>
+                    <span className="text-base font-black font-mono">
+                      {simTrace.katrolRdm.katrolScore !== null
+                        ? simTrace.katrolRdm.katrolScore
+                        : "-"}
+                    </span>
+                    <span className="text-[10px] text-teal-100 block">
+                      {simTrace.katrolRdm.applied ? "Dikatrol ≥ KKM" : "Tetap / Kosong"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Rincian Kontribusi Bobot & Katrol */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">
+                      Komposisi Bobot:{" "}
+                      <span className="font-mono">
+                        F {simTrace.bobot.bobot_formatif}% | STS {simTrace.bobot.bobot_sts}% | SAS{" "}
+                        {simTrace.bobot.bobot_sas}%
+                      </span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        simTrace.bobot.is_valid
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-red-100 text-red-800"
+                      }`}
+                    >
+                      {simTrace.bobot.is_valid ? "Bobot Valid 100%" : "Bobot ≠ 100%"}
+                    </span>
+                  </div>
+                  <div className="font-mono text-slate-700 bg-white p-2 rounded border border-slate-200">
+                    {simTrace.formulaSummary || "-"}
+                  </div>
+                  <div className="text-slate-700">
+                    <strong>Penjelasan Katrol RDM:</strong> {simTrace.katrolRdm.reason}
+                    {simTrace.katrolRdm.formulaText && (
+                      <div className="font-mono text-teal-900 bg-teal-50 p-1.5 rounded border border-teal-200 mt-1">
+                        {simTrace.katrolRdm.formulaText}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL RINGKASAN TRANSPARANSI LOGIKA NILAI */}
+      {isLogikaModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+        >
+          <div className="card-retro bg-white max-w-2xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
+              <div>
+                <span className="badge-retro bg-emerald-600 text-white text-[10px]">
+                  TRANSPARANSI ALGORITMA PENILAIAN
+                </span>
+                <h3 className="text-base font-black text-retro-black uppercase mt-1">
+                  Alur &amp; Rumus Pengolahan Nilai Rapor &amp; RDM
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLogikaModalOpen(false)}
+                className="p-1.5 rounded-lg border-2 border-retro-border bg-slate-100 hover:bg-red-100 font-black text-retro-black"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs text-slate-700">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="font-black text-slate-900 mb-1">1. Nilai Akhir (NA) Terbobot</p>
+                <p className="font-mono text-[11px] bg-white p-2 rounded border border-slate-200 mb-1">
+                  NA = ((Rata PH × Bobot Formatif) + (STS × Bobot STS) + (SAS × Bobot SAS)) / 100
+                </p>
+                <p>Hanya menghitung slot PH1–PH6 yang sudah terisi nilai.</p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="font-black text-slate-900 mb-1">2. Standar KKM Resmi</p>
+                <p>
+                  <strong>75</strong> untuk Matematika (MTK), IPA (IPA/Biologi/Fisika/Kimia), Bahasa Indonesia (BIN), dan Bahasa Inggris (BIG);{" "}
+                  <strong>80</strong> untuk seluruh mata pelajaran lainnya.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="font-black text-slate-900 mb-1">3. Katrol RDM Proporsional Linear Di Atas KKM</p>
+                <p className="font-mono text-[11px] bg-white p-2 rounded border border-slate-200 mb-1">
+                  Katrol = KKM + ((Skor - MinKelas) / (MaxKelas - MinKelas)) × (98 - KKM)
+                </p>
+                <p>
+                  Nilai di bawah KKM diangkat proporsional di atas KKM dengan batas maksimal 98/100 pada file .xlsx RDM, mempertahankan peringkat kelas, dan membiarkan siswa belum dinilai tetap kosong.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setIsLogikaModalOpen(false)}
+                className="btn-retro-primary py-2 px-4 text-xs font-black uppercase"
+              >
+                Tutup
+              </button>
             </div>
           </div>
         </div>

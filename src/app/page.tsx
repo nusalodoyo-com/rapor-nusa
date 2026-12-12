@@ -26,6 +26,9 @@ import {
   getAcademicPeriods,
   getActivePeriod,
   setActivePeriod,
+  isAdminUser,
+  hasAdminAccessForMadrasah,
+  isSameKelas,
 } from "@/lib/storage";
 import Navbar from "@/components/Navbar";
 import AdminDashboard from "@/components/admin/AdminDashboard";
@@ -46,6 +49,9 @@ import {
   BarChart3,
   Printer,
   UserCog,
+  GraduationCap,
+  Users,
+  ShieldCheck,
 } from "lucide-react";
 
 const ProfilGuruModal = dynamic(() => import("@/components/guru/ProfilGuruModal"), {
@@ -211,8 +217,9 @@ export default function HomePage() {
   const [superAdminError, setSuperAdminError] = useState("");
   const [isSuperAdminLoggingIn, setIsSuperAdminLoggingIn] = useState(false);
 
-  // 3. Dual-role toggle for guru_walikelas
+  // 3. Dual-role toggle for guru_walikelas + Admin Audit Workspace switcher
   const [dualRoleMode, setDualRoleMode] = useState<"guru" | "wali">("guru");
+  const [adminViewMode, setAdminViewMode] = useState<"admin" | "guru" | "wali">("admin");
 
   // 4. Dropdowns & filters (scoped to selectedMadrasah)
   const [dropdowns, setDropdowns] = useState<{
@@ -462,6 +469,7 @@ export default function HomePage() {
         ...currentUser,
         madrasah_id: nextMid,
       });
+      setAdminViewMode("admin");
       setIsLeggerOpen(false);
       setIsCetakRaporOpen(false);
       setIsSearchOpen(false);
@@ -524,6 +532,7 @@ export default function HomePage() {
           setDualRoleMode("guru");
         }
 
+        setAdminViewMode("admin");
         setCurrentUser(user);
       } else {
         setLoginError(res.message || "Gagal login. Periksa username dan kata sandi.");
@@ -543,10 +552,11 @@ export default function HomePage() {
 
     try {
       const res = await loginUser("mts", superAdminUsername, superAdminPassword);
-      if (res.success && res.user && (res.user.role === "admin" || res.user.is_super_admin)) {
+      if (res.success && res.user && res.user.is_super_admin) {
         const opts = loadMadrasahContext("mts");
         setFilterKelas(opts.kelas[0] || "");
         setDualRoleMode("guru");
+        setAdminViewMode("admin");
         setCurrentUser({
           ...res.user,
           is_super_admin: true,
@@ -554,6 +564,10 @@ export default function HomePage() {
         });
         setSuperAdminPassword("");
         setIsSuperAdminModalOpen(false);
+      } else if (res.success && res.user && res.user.role === "admin") {
+        setSuperAdminError(
+          `Akun Operator jenjang (${res.user.username}) silakan masuk melalui kartu MTs atau MA.`
+        );
       } else {
         setSuperAdminError(res.message || "Gagal masuk. Username atau kata sandi admin utama salah!");
       }
@@ -568,6 +582,7 @@ export default function HomePage() {
     savePersistedSession(null);
     clearSkipAssignModalSessionKeys();
     setCurrentUser(null);
+    setAdminViewMode("admin");
     setUsernameInput("");
     setPasswordInput("");
     setSuperAdminPassword("");
@@ -608,32 +623,41 @@ export default function HomePage() {
   const handleChangeModalKelas = useCallback(
     (nextKelas: string) => {
       if (!selectedMadrasah || !nextKelas) return;
-      activeModalKelasRef.current = nextKelas;
       setCetakInitialNis(undefined);
-      invalidateQueryCache(selectedMadrasah);
-      setFilterKelas(nextKelas);
-      setLeggerData(getLeggerDataByKelas(selectedMadrasah, filterTahun, filterSemester, nextKelas));
+      loadFreshLeggerForModal(nextKelas);
     },
-    [selectedMadrasah, filterTahun, filterSemester]
+    [selectedMadrasah, loadFreshLeggerForModal]
   );
 
-  // Buka Modal Legger
+  // Buka Modal Legger (muat ulang dropdown kelas & data segar D1/storage)
   const handleOpenLegger = (targetKelas?: string) => {
     if (!selectedMadrasah) return;
-    const fallbackKelas = dropdowns.kelas[0] || "";
-    const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
-    const k = candidate || fallbackKelas;
+    const freshOpts = getDropdownOptions(selectedMadrasah);
+    setDropdowns(freshOpts);
+    const allK = freshOpts.kelas;
+    const matchedTarget = targetKelas ? allK.find(cls => isSameKelas(cls, targetKelas)) : undefined;
+    const matchedFilter =
+      filterKelas && filterKelas !== "Semua"
+        ? allK.find(cls => isSameKelas(cls, filterKelas))
+        : undefined;
+    const k = matchedTarget || matchedFilter || allK[0] || "";
     if (!k) return;
     loadFreshLeggerForModal(k);
     setIsLeggerOpen(true);
   };
 
-  // Buka Modal Cetak Rapor
+  // Buka Modal Cetak Rapor (muat ulang dropdown kelas & data segar D1/storage)
   const handleOpenCetakRapor = (targetKelas?: string, targetNis?: string) => {
     if (!selectedMadrasah) return;
-    const fallbackKelas = dropdowns.kelas[0] || "";
-    const candidate = targetKelas || (filterKelas && filterKelas !== "Semua" ? filterKelas : fallbackKelas);
-    const k = candidate || fallbackKelas;
+    const freshOpts = getDropdownOptions(selectedMadrasah);
+    setDropdowns(freshOpts);
+    const allK = freshOpts.kelas;
+    const matchedTarget = targetKelas ? allK.find(cls => isSameKelas(cls, targetKelas)) : undefined;
+    const matchedFilter =
+      filterKelas && filterKelas !== "Semua"
+        ? allK.find(cls => isSameKelas(cls, filterKelas))
+        : undefined;
+    const k = matchedTarget || matchedFilter || allK[0] || "";
     if (!k) return;
     setCetakInitialNis(targetNis);
     loadFreshLeggerForModal(k);
@@ -1078,7 +1102,7 @@ export default function HomePage() {
 
   // ================= VIEW 3: MAIN DASHBOARD POST-LOGIN =================
   const activeCfg = schoolConfig || getSchoolConfig(selectedMadrasah);
-  const isAdmin = currentUser.role === "admin";
+  const isAdmin = isAdminUser(currentUser) && hasAdminAccessForMadrasah(currentUser, selectedMadrasah);
   const isKamad = currentUser.role === "kamad";
   const isTeacherUser = !isAdmin && !isKamad;
   const hasHomeroom =
@@ -1090,11 +1114,14 @@ export default function HomePage() {
     );
   const canEditProfile = !currentUser.is_super_admin;
   const canAccessLeggerAndRapor = isAdmin || isKamad || isTeacherUser;
-  const showGuruView = isTeacherUser && dualRoleMode === "guru";
-  const showWaliView = isTeacherUser && dualRoleMode === "wali";
+  const showAdminPanel = isAdmin && adminViewMode === "admin";
+  const showGuruView = (isTeacherUser && dualRoleMode === "guru") || (isAdmin && adminViewMode === "guru");
+  const showWaliView = (isTeacherUser && dualRoleMode === "wali") || (isAdmin && adminViewMode === "wali");
   const modalSelectableKelas =
     isAdmin || isKamad
-      ? dropdowns.kelas
+      ? dropdowns.kelas.length > 0
+        ? dropdowns.kelas
+        : getDropdownOptions(selectedMadrasah).kelas
       : hasHomeroom && currentUser.kelas_diampu
         ? (() => {
             const assigned = currentUser.kelas_diampu
@@ -1129,8 +1156,75 @@ export default function HomePage() {
       </div>
 
       <main className="no-print flex-1 w-full flex flex-col">
+        {/* Bilah Navigasi Audit Admin saat meninjau Ruang Guru atau Ruang Wali */}
+        {isAdmin && adminViewMode !== "admin" && (
+          <div className="bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-6 py-2">
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="font-bold">
+                  Mode Audit Admin ({currentUser.is_super_admin ? "Admin Utama" : `Operator ${activeCfg.jenjang}`})
+                </span>
+                <span className="text-slate-400 hidden sm:inline">
+                  &bull; Akses penuh seluruh kelas &amp; mapel {activeCfg.jenjang}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAdminViewMode("admin")}
+                  className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-bold hover:bg-slate-100 transition inline-flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Panel Admin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminViewMode("guru")}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition inline-flex items-center gap-1 ${
+                    adminViewMode === "guru"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>Ruang Guru</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminViewMode("wali")}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition inline-flex items-center gap-1 ${
+                    adminViewMode === "wali"
+                      ? "bg-teal-600 text-white"
+                      : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Ruang Wali</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenLegger()}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold transition inline-flex items-center gap-1"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Legger</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCetakRapor()}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition inline-flex items-center gap-1"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Rapor</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* 1. VIEW ADMIN / OPERATOR */}
-        {isAdmin && (
+        {showAdminPanel && (
           <AdminDashboard
             madrasahId={selectedMadrasah}
             config={activeCfg}
@@ -1146,6 +1240,10 @@ export default function HomePage() {
             }}
             onMasterDataUpdated={handleMasterDataUpdated}
             onSwitchMadrasah={currentUser.is_super_admin ? handleSwitchMadrasah : undefined}
+            onOpenLegger={k => handleOpenLegger(k)}
+            onOpenCetakRapor={k => handleOpenCetakRapor(k)}
+            onOpenGuruAudit={() => setAdminViewMode("guru")}
+            onOpenWaliAudit={() => setAdminViewMode("wali")}
             isMobileSidebarOpen={isMobileSidebarOpen}
             onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
             onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
@@ -1165,7 +1263,7 @@ export default function HomePage() {
             tahun={filterTahun}
             semester={filterSemester}
             activePeriodLabel={activePeriod?.label}
-            onSwitchToWali={() => setDualRoleMode("wali")}
+            onSwitchToWali={() => (isAdmin ? setAdminViewMode("wali") : setDualRoleMode("wali"))}
             onUserUpdated={u => setCurrentUser(u)}
             onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
             onOpenWelcome={() => setIsWelcomeModalOpen(true)}
@@ -1192,7 +1290,7 @@ export default function HomePage() {
               activePeriodLabel={activePeriod?.label}
               onOpenLegger={k => handleOpenLegger(k)}
               onOpenCetakRapor={k => handleOpenCetakRapor(k)}
-              onSwitchToGuru={() => setDualRoleMode("guru")}
+              onSwitchToGuru={() => (isAdmin ? setAdminViewMode("guru") : setDualRoleMode("guru"))}
             />
           </div>
         )}

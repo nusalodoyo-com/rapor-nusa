@@ -35,6 +35,7 @@ import {
   setUploadLocked,
   getGuruKelasMapelProgress,
   getGuruAssignedPairsProgress,
+  isAdminUser,
 } from "@/lib/storage";
 import {
   isSameKelas,
@@ -42,6 +43,7 @@ import {
   validateAndNormalizeBobot,
   generateCapaianKompetensi,
   isLanguageDevMapel,
+  calculateNilaiMapel,
 } from "@/lib/grading";
 import {
   SEED_MAPEL_MTS,
@@ -56,6 +58,7 @@ import {
   downloadTemplateRdmSumatif,
   downloadTemplateRdmPAS,
   downloadTemplateRdmPTS,
+  downloadTemplateRdmSiapUnggah,
 } from "@/lib/excel/excelHandler";
 import NilaiMapelTable from "@/components/NilaiMapelTable";
 import NilaiEkskulTable from "@/components/NilaiEkskulTable";
@@ -242,12 +245,14 @@ export default function GuruDashboard({
   // Counter pembaruan penugasan mengajar guru (Admin plotting atau self-config guru)
   const [assignmentsVersion, setAssignmentsVersion] = useState(0);
 
+  const isAdminViewer = isAdminUser(currentUser);
+
   // Penugasan mengajar resmi / pilihan guru (TeacherAssignment)
   const myAssignments = useMemo(() => {
-    if (currentUser.role === "admin" || currentUser.is_super_admin) return [];
+    if (isAdminViewer) return [];
     return getGuruAssignmentsByGuru(madrasahId, currentUser.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [madrasahId, currentUser.id, currentUser.role, currentUser.is_super_admin, assignmentsVersion]);
+  }, [madrasahId, currentUser.id, isAdminViewer, assignmentsVersion]);
 
   const hasOfficialAssignments = myAssignments.length > 0;
 
@@ -881,16 +886,25 @@ export default function GuruDashboard({
       return;
     }
 
-    const validation = validateAndNormalizeBobot(
-      Number(updatedBobot.bobot_formatif),
-      Number(updatedBobot.bobot_sts),
-      Number(updatedBobot.bobot_sas)
-    );
+    const bF = Number(updatedBobot.bobot_formatif);
+    const bSts = Number(updatedBobot.bobot_sts);
+    const bSas = Number(updatedBobot.bobot_sas);
+    const totalCents = Math.round(bF * 100) + Math.round(bSts * 100) + Math.round(bSas * 100);
+    const validation = validateAndNormalizeBobot(bF, bSts, bSas);
 
-    if (!validation.valid) {
+    if (
+      !Number.isFinite(bF) ||
+      !Number.isFinite(bSts) ||
+      !Number.isFinite(bSas) ||
+      bF < 0 ||
+      bSts < 0 ||
+      bSas < 0 ||
+      totalCents !== 10000 ||
+      !validation.valid
+    ) {
       setNotification({
         type: "error",
-        message: `Total bobot harus tepat 100%! Saat ini total: ${formatWeightPct(validation.total)}%.`,
+        message: `Total bobot harus tepat 100%! Saat ini total: ${formatWeightPct(totalCents / 100)}%.`,
       });
       return;
     }
@@ -952,13 +966,14 @@ export default function GuruDashboard({
         selectedKelas,
         selectedKodeMapel
       );
-      if (latestFromStorage.length > 0) {
+      const targetRows = latestFromStorage.length > 0 ? latestFromStorage : dataNilai;
+      if (targetRows.length > 0) {
         simpanNilaiBatch(
           madrasahId,
           tahun,
           semester,
           selectedKodeMapel,
-          latestFromStorage,
+          targetRows,
           normalizedBobot
         );
         const reloaded = getNilaiByKelasMapel(
@@ -1232,6 +1247,46 @@ export default function GuruDashboard({
     setIsExcelDropdownOpen(false);
   };
 
+  // Unduh Template RDM Siap Unggah dengan Katrol Otomatis Di Atas KKM (maks. 98)
+  const handleDownloadRdmKatrol = async () => {
+    if (!activeMapelObj || !selectedKelas) return;
+    try {
+      const nm = activeMapelObj.nama;
+      const cfg = getKKTPConfig(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester, nm);
+      const km = cfg.nilai_tuntas_minimal ?? activeMapelObj.kkm ?? getStandardKKM(selectedKodeMapel, nm);
+      const freshData = getNilaiByKelasMapel(
+        madrasahId,
+        tahun,
+        semester,
+        selectedKelas,
+        selectedKodeMapel
+      );
+      await downloadTemplateRdmSiapUnggah({
+        kelas: selectedKelas,
+        kodeMapel: selectedKodeMapel,
+        namaMapel: nm,
+        semester,
+        tahun,
+        kkm: km,
+        dataNilai: freshData.length > 0 ? freshData : dataNilai,
+        allSiswaMap,
+        applyKatrol: true,
+        targetMax: 98,
+        format: "pas",
+      });
+      setIsExcelDropdownOpen(false);
+      setNotification({
+        type: "success",
+        message: `Template RDM (Katrol Di Atas KKM ${km}, maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
+      });
+    } catch (err: any) {
+      setNotification({
+        type: "error",
+        message: "Gagal mengunduh Template RDM Katrol: " + (err?.message || String(err)),
+      });
+    }
+  };
+
   // =====================================================================
   // LANGKAH 4: HANDLER TINJAU & GENERATE ULANG CAPAIAN KOMPETENSI OTOMATIS
   // =====================================================================
@@ -1329,8 +1384,12 @@ export default function GuruDashboard({
     ).length;
     const capaianAuto = Math.max(0, capaianFilled - capaianManual);
 
-    const olahanList = dataNilai.map((d) => Number(d.nilai_akhir) || 0).filter((v) => v > 0);
-    const murniList = dataNilai.map((d) => Number(d.nilai_akhir_murni) || 0).filter((v) => v > 0);
+    const olahanList = dataNilai
+      .map((d) => Number(d.nilai_akhir))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    const murniList = dataNilai
+      .map((d) => Number(d.nilai_akhir_murni))
+      .filter((v) => Number.isFinite(v) && v > 0);
     const avgOlahan =
       olahanList.length > 0
         ? Math.round(olahanList.reduce((a, b) => a + b, 0) / olahanList.length)
@@ -1340,6 +1399,18 @@ export default function GuruDashboard({
         ? Math.round(murniList.reduce((a, b) => a + b, 0) / murniList.length)
         : 0;
 
+    const kkmPreview =
+      kktpConfig?.nilai_tuntas_minimal ??
+      activeMapelObj?.kkm ??
+      getStandardKKM(selectedKodeMapel, activeMapelObj?.nama);
+    let belowKkmKatrolCount = 0;
+    for (const row of dataNilai) {
+      const calc = calculateNilaiMapel(row, bobot, { kkm: kkmPreview, useOlahan: true });
+      if (calc.hasScore && calc.nilaiAkhirMurni > 0 && calc.nilaiAkhirMurni < kkmPreview) {
+        belowKkmKatrolCount++;
+      }
+    }
+
     return {
       total,
       graded,
@@ -1348,8 +1419,9 @@ export default function GuruDashboard({
       capaianAuto,
       avgOlahan,
       avgMurni,
+      belowKkmKatrolCount,
     };
-  }, [dataNilai, capaianDraft]);
+  }, [dataNilai, capaianDraft, bobot, kktpConfig?.nilai_tuntas_minimal, activeMapelObj, selectedKodeMapel]);
 
   const bobotTotal = useMemo(() => {
     return Number(
@@ -2027,14 +2099,16 @@ export default function GuruDashboard({
                   </div>
                   <button
                     type="button"
-                    disabled={isEffectiveLocked}
+                    disabled={isEffectiveLocked && !isAdminViewer}
                     onClick={() => {
-                      if (!isEffectiveLocked) setIsBobotOpen(true);
+                      if (!isEffectiveLocked || isAdminViewer) setIsBobotOpen(true);
                     }}
                     className="w-full h-9 px-3 rounded-lg bg-white hover:bg-emerald-50/50 border border-slate-200 hover:border-emerald-300 text-[13px] font-medium text-slate-700 flex items-center justify-between transition-colors group disabled:opacity-60 disabled:cursor-not-allowed"
                     title={
                       isEffectiveLocked
-                        ? "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
+                        ? isAdminViewer
+                          ? "Lihat bobot penilaian (mode audit admin)"
+                          : "Terkunci: Buka kunci nilai terlebih dahulu untuk mengubah bobot"
                         : "Klik untuk mengatur bobot Formatif, STS, dan SAS"
                     }
                   >
@@ -2172,6 +2246,21 @@ export default function GuruDashboard({
                         <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                           Template Modular RDM Kemenag
                         </span>
+                        <button
+                          type="button"
+                          onClick={handleDownloadRdmKatrol}
+                          className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-start gap-2 text-emerald-950 mb-1.5"
+                        >
+                          <Download className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-emerald-950">
+                              Unduh Template RDM (Katrol Di Atas KKM)
+                            </div>
+                            <div className="text-[10px] text-emerald-800">
+                              Nilai &lt; KKM {activeKkm} dikatrol proporsional ≥ {activeKkm} (maks. 98); siswa kosong tetap kosong
+                            </div>
+                          </div>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDownloadRdm("ph")}
@@ -2375,7 +2464,19 @@ export default function GuruDashboard({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {currentUser.role !== "admin" && !currentUser.is_super_admin && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadRdmKatrol}
+                        className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+                      >
+                        <Download className="w-4 h-4 text-emerald-700" />
+                        <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
+                        <span className="px-1.5 py-0.2 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
+                          KKM {activeKkm}
+                        </span>
+                      </button>
+                      {!isAdminViewer && (
                         <button
                           type="button"
                           onClick={() => setIsSessionModalOpen(true)}
@@ -2786,12 +2887,18 @@ export default function GuruDashboard({
                     </button>
                     <button
                       type="button"
-                      disabled={isEffectiveLocked}
+                      disabled={isEffectiveLocked && !isAdminViewer}
                       onClick={() => setIsBobotOpen(true)}
                       className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
                       <Sliders className="w-4 h-4" />
-                      <span>{isEffectiveLocked ? "Bobot Terkunci" : "Atur Bobot Penilaian"}</span>
+                      <span>
+                        {isEffectiveLocked
+                          ? isAdminViewer
+                            ? "Lihat Bobot (Terkunci)"
+                            : "Bobot Terkunci"
+                          : "Atur Bobot Penilaian"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -2844,6 +2951,18 @@ export default function GuruDashboard({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      onClick={handleDownloadRdmKatrol}
+                      className="btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                      title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
+                      <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
+                        KKM {activeKkm}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDownloadTerintegrasi(true)}
                       className="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 bg-white"
                       title="Unduh Template Excel Terintegrasi PH1–PH6 berisi nilai saat ini"
@@ -2869,6 +2988,16 @@ export default function GuruDashboard({
                       <span>Riwayat</span>
                     </button>
                   </div>
+                  <div className="w-full pt-2 border-t border-emerald-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                    <span>
+                      <strong>Katrol RDM Otomatis (KKM {activeKkm}):</strong> nilai di bawah KKM {activeKkm} otomatis dikatrol proporsional di atas KKM (maks. 98) di file <code className="font-mono">.xlsx</code> RDM sambil menjaga urutan peringkat &amp; membiarkan siswa kosong tetap kosong.
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800 tabular-nums shrink-0">
+                      {classStats.belowKkmKatrolCount > 0
+                        ? `${classStats.belowKkmKatrolCount} siswa < KKM ${activeKkm} akan dikatrol`
+                        : `Semua siswa bernilai ≥ KKM ${activeKkm}`}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Tabel Utama Penilaian PH1–PH6 */}
@@ -2889,8 +3018,9 @@ export default function GuruDashboard({
                   semester={semester}
                   statusKirim={statusKirim}
                   onOpenBobot={() => {
-                    if (!isEffectiveLocked) setIsBobotOpen(true);
+                    if (!isEffectiveLocked || isAdminViewer) setIsBobotOpen(true);
                   }}
+                  onDownloadRdmKatrol={handleDownloadRdmKatrol}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">

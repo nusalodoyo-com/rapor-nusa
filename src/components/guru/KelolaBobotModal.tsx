@@ -15,6 +15,7 @@ import {
   Scale,
   Lock,
   Info,
+  AlertCircle,
 } from "lucide-react";
 
 interface Props {
@@ -151,6 +152,11 @@ export default function KelolaBobotModal({
   const [formatif, setFormatif] = useState<number>(initF);
   const [sts, setSts] = useState<number>(initSts);
   const [sas, setSas] = useState<number>(initSas);
+  const [rawInputs, setRawInputs] = useState<Record<WeightComponentKey, string>>({
+    formatif: formatWeight(initF),
+    sts: formatWeight(initSts),
+    sas: formatWeight(initSas),
+  });
   const [activeMap, setActiveMap] = useState<Record<WeightComponentKey, boolean>>(() =>
     deriveActiveComponents(initF, initSts, initSas)
   );
@@ -175,6 +181,11 @@ export default function KelolaBobotModal({
       setFormatif(f);
       setSts(s);
       setSas(a);
+      setRawInputs({
+        formatif: formatWeight(f),
+        sts: formatWeight(s),
+        sas: formatWeight(a),
+      });
       setActiveMap(nextActive);
       setIsProportionalMode(matchesProp);
       setSelectedClasses([currentKelas]);
@@ -188,10 +199,48 @@ export default function KelolaBobotModal({
     [activeList]
   );
 
-  const validation = useMemo(
-    () => validateAndNormalizeBobot(Number(formatif) || 0, Number(sts) || 0, Number(sas) || 0),
-    [formatif, sts, sas]
-  );
+  // Validasi ketat per-komponen & total tepat 100.00% (bebas floating-point drift / NaN / negatif / kosong)
+  const fieldErrors = useMemo(() => {
+    const errors: Partial<Record<WeightComponentKey, string>> = {};
+    const keys: WeightComponentKey[] = ["formatif", "sts", "sas"];
+    for (const k of keys) {
+      if (!activeMap[k]) continue;
+      const raw = rawInputs[k].trim();
+      if (raw === "") {
+        errors[k] = "Bobot komponen aktif tidak boleh kosong.";
+        continue;
+      }
+      const parsed = Number(raw.replace(",", "."));
+      if (!Number.isFinite(parsed)) {
+        errors[k] = "Masukkan angka bobot yang valid.";
+      } else if (parsed < 0) {
+        errors[k] = "Bobot tidak boleh bernilai negatif.";
+      } else if (parsed > 100) {
+        errors[k] = "Bobot tidak boleh melebihi 100%.";
+      }
+    }
+    return errors;
+  }, [activeMap, rawInputs]);
+
+  const hasFieldError = Object.keys(fieldErrors).length > 0;
+
+  const parseSafeWeight = (key: WeightComponentKey): number => {
+    if (!activeMap[key]) return 0;
+    const raw = rawInputs[key].trim();
+    if (raw === "") return NaN;
+    return Number(raw.replace(",", "."));
+  };
+
+  const fNum = parseSafeWeight("formatif");
+  const stsNum = parseSafeWeight("sts");
+  const sasNum = parseSafeWeight("sas");
+
+  const validation = useMemo(() => {
+    if (hasFieldError || !Number.isFinite(fNum) || !Number.isFinite(stsNum) || !Number.isFinite(sasNum)) {
+      return { valid: false, bobot_formatif: 0, bobot_sts: 0, bobot_sas: 0, total: 0 };
+    }
+    return validateAndNormalizeBobot(fNum, stsNum, sasNum);
+  }, [hasFieldError, fNum, stsNum, sasNum]);
 
   // Tutup modal saat menekan tombol Escape
   useEffect(() => {
@@ -205,21 +254,36 @@ export default function KelolaBobotModal({
 
   if (!isOpen) return null;
 
-  const totalRounded = Math.round(((Number(formatif) || 0) + (Number(sts) || 0) + (Number(sas) || 0)) * 100) / 100;
-  const diffRounded = Math.round((totalRounded - 100) * 100) / 100;
-  const isValid = validation.valid;
+  const safeF = Number.isFinite(fNum) && fNum >= 0 ? Math.round(fNum * 100) / 100 : 0;
+  const safeSts = Number.isFinite(stsNum) && stsNum >= 0 ? Math.round(stsNum * 100) / 100 : 0;
+  const safeSas = Number.isFinite(sasNum) && sasNum >= 0 ? Math.round(sasNum * 100) / 100 : 0;
+
+  const totalCents = Math.round(safeF * 100) + Math.round(safeSts * 100) + Math.round(safeSas * 100);
+  const totalRounded = totalCents / 100;
+  const diffRounded = (totalCents - 10000) / 100;
+  const isExact100 = !hasFieldError && totalCents === 10000 && validation.valid;
+  const isValid = isExact100;
 
   const isProportionalSelected =
     approxEqual(formatif, proportionalPreview.bobot_formatif) &&
     approxEqual(sts, proportionalPreview.bobot_sts) &&
     approxEqual(sas, proportionalPreview.bobot_sas);
 
+  const setAllWeights = (fVal: number, sVal: number, aVal: number, proportional: boolean) => {
+    setIsProportionalMode(proportional);
+    setFormatif(fVal);
+    setSts(sVal);
+    setSas(aVal);
+    setRawInputs({
+      formatif: formatWeight(fVal),
+      sts: formatWeight(sVal),
+      sas: formatWeight(aVal),
+    });
+  };
+
   const handleApplyFixedPreset = (preset: FixedPresetOption) => {
     if (readOnly) return;
-    setIsProportionalMode(false);
-    setFormatif(preset.formatif);
-    setSts(preset.sts);
-    setSas(preset.sas);
+    setAllWeights(preset.formatif, preset.sts, preset.sas, false);
     setActiveMap(deriveActiveComponents(preset.formatif, preset.sts, preset.sas));
   };
 
@@ -227,10 +291,7 @@ export default function KelolaBobotModal({
     if (readOnly) return;
     const keysToUse = overrideActive && overrideActive.length > 0 ? overrideActive : activeList;
     const weights = calculateProportionalWeights(keysToUse);
-    setIsProportionalMode(true);
-    setFormatif(weights.bobot_formatif);
-    setSts(weights.bobot_sts);
-    setSas(weights.bobot_sas);
+    setAllWeights(weights.bobot_formatif, weights.bobot_sts, weights.bobot_sas, true);
   };
 
   const handleToggleComponent = (key: WeightComponentKey) => {
@@ -248,22 +309,36 @@ export default function KelolaBobotModal({
 
     if (isProportionalMode || isProportionalSelected) {
       const weights = calculateProportionalWeights(nextList);
-      setIsProportionalMode(true);
-      setFormatif(weights.bobot_formatif);
-      setSts(weights.bobot_sts);
-      setSas(weights.bobot_sas);
+      setAllWeights(weights.bobot_formatif, weights.bobot_sts, weights.bobot_sas, true);
     } else if (currentlyActive) {
       // Komponen dinonaktifkan saat mode kustom → set bobotnya menjadi 0
       if (key === "formatif") setFormatif(0);
       else if (key === "sts") setSts(0);
       else setSas(0);
+      setRawInputs(prev => ({ ...prev, [key]: "0" }));
     }
   };
 
-  const handleManualValueChange = (key: WeightComponentKey, rawValue: number) => {
+  const handleManualInputTextChange = (key: WeightComponentKey, rawText: string) => {
+    if (readOnly) return;
+    setIsProportionalMode(false);
+    setRawInputs(prev => ({ ...prev, [key]: rawText }));
+    const trimmed = rawText.trim();
+    if (trimmed === "") return;
+    const parsed = Number(trimmed.replace(",", "."));
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+      const rounded = Math.round(parsed * 100) / 100;
+      if (key === "formatif") setFormatif(rounded);
+      else if (key === "sts") setSts(rounded);
+      else setSas(rounded);
+    }
+  };
+
+  const handleManualSliderChange = (key: WeightComponentKey, rawValue: number) => {
     if (readOnly) return;
     const clamped = Math.max(0, Math.min(100, Math.round((Number.isFinite(rawValue) ? rawValue : 0) * 100) / 100));
     setIsProportionalMode(false);
+    setRawInputs(prev => ({ ...prev, [key]: formatWeight(clamped) }));
     if (key === "formatif") setFormatif(clamped);
     else if (key === "sts") setSts(clamped);
     else setSas(clamped);
@@ -529,15 +604,47 @@ export default function KelolaBobotModal({
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 font-semibold pt-1">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-                Formatif ({formatWeight(formatif)}%)
+                Formatif ({formatWeight(safeF)}%)
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
-                STS ({formatWeight(sts)}%)
+                STS ({formatWeight(safeSts)}%)
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-                SAS ({formatWeight(sas)}%)
+                SAS ({formatWeight(safeSas)}%)
+              </span>
+            </div>
+
+            {!isValid && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-900 text-[11px] font-semibold flex items-start gap-2"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                <span>
+                  {hasFieldError
+                    ? "Periksa kembali isian bobot yang bertanda merah (tidak boleh kosong, negatif, atau lebih dari 100%)."
+                    : `Total bobot harus tepat 100%. Saat ini ${formatWeight(totalRounded)}% (${
+                        diffRounded > 0
+                          ? `kelebihan +${formatWeight(diffRounded)}%`
+                          : `kurang ${formatWeight(Math.abs(diffRounded))}%`
+                      }).`}
+                </span>
+              </div>
+            )}
+
+            {/* Pratinjau Hitungan NA Langsung */}
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Pratinjau NA</strong> (misal Rata PH 80, STS 76, SAS 84):
+              </span>
+              <span className="font-mono font-bold text-emerald-800 tabular-nums">
+                {(() => {
+                  if (hasFieldError || totalCents !== 10000) return "-";
+                  const sim = Math.round((80 * safeF + 76 * safeSts + 84 * safeSas) / 100);
+                  return `NA = ${Number.isFinite(sim) ? sim : "-"}`;
+                })()}
               </span>
             </div>
           </div>
@@ -548,14 +655,17 @@ export default function KelolaBobotModal({
               const isActive = activeMap[comp.key];
               const isOnlyActive = isActive && activeList.length <= 1;
               const val = getComponentValue(comp.key);
+              const fieldErr = fieldErrors[comp.key];
 
               return (
                 <div
                   key={comp.key}
                   className={`p-3 rounded-xl border transition space-y-1.5 ${
-                    isActive
-                      ? "bg-white border-slate-200"
-                      : "bg-slate-50/70 border-slate-200/70 opacity-75"
+                    fieldErr
+                      ? "bg-red-50/40 border-red-300"
+                      : isActive
+                        ? "bg-white border-slate-200"
+                        : "bg-slate-50/70 border-slate-200/70 opacity-75"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -589,14 +699,20 @@ export default function KelolaBobotModal({
                         max={100}
                         step="0.01"
                         disabled={readOnly || !isActive}
-                        value={val}
+                        value={isActive ? rawInputs[comp.key] : "0"}
                         onFocus={e => e.target.select()}
-                        onChange={e => handleManualValueChange(comp.key, parseFloat(e.target.value))}
-                        className={`w-20 py-1 px-2 text-right text-xs font-bold tabular-nums text-slate-900 border border-slate-300 rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${comp.focusClass}`}
+                        onChange={e => handleManualInputTextChange(comp.key, e.target.value)}
+                        className={`w-20 py-1 px-2 text-right text-xs font-bold tabular-nums text-slate-900 border rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${
+                          fieldErr ? "border-red-400 text-red-900 focus:border-red-500" : `border-slate-300 ${comp.focusClass}`
+                        }`}
                       />
                       <span className="text-xs font-bold text-slate-600">%</span>
                     </div>
                   </div>
+
+                  {fieldErr && (
+                    <p className="text-[11px] font-semibold text-red-700">{fieldErr}</p>
+                  )}
 
                   <input
                     type="range"
@@ -604,8 +720,8 @@ export default function KelolaBobotModal({
                     max={100}
                     step={1}
                     disabled={readOnly || !isActive}
-                    value={val}
-                    onChange={e => handleManualValueChange(comp.key, parseFloat(e.target.value))}
+                    value={Number.isFinite(val) ? val : 0}
+                    onChange={e => handleManualSliderChange(comp.key, parseFloat(e.target.value))}
                     className={`w-full ${comp.accentClass} cursor-pointer disabled:cursor-not-allowed`}
                   />
                 </div>
