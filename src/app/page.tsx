@@ -30,7 +30,7 @@ import {
   hasAdminAccessForMadrasah,
   isSameKelas,
 } from "@/lib/storage";
-import Navbar from "@/components/Navbar";
+import Navbar, { type NavbarNotification } from "@/components/Navbar";
 import AdminDashboard from "@/components/admin/AdminDashboard";
 import GuruDashboard from "@/components/guru/GuruDashboard";
 import WaliDashboard from "@/components/wali/WaliDashboard";
@@ -48,7 +48,6 @@ import {
   EyeOff,
   BarChart3,
   Printer,
-  UserCog,
   GraduationCap,
   Users,
   ShieldCheck,
@@ -670,6 +669,28 @@ export default function HomePage() {
     return getMatriksNilaiMadrasah(selectedMadrasah, filterTahun, filterSemester);
   }, [selectedMadrasah, currentUser?.role, filterTahun, filterSemester]);
 
+  const navbarNotifications = useMemo<NavbarNotification[]>(() => {
+    if (!currentUser || !selectedMadrasah) return [];
+    const items: NavbarNotification[] = [];
+    if (activePeriod) {
+      items.push({
+        id: `period-${activePeriod.id}`,
+        title: `Periode aktif: ${activePeriod.label}`,
+        description: `Jenjang ${schoolConfig?.jenjang || selectedMadrasah.toUpperCase()} siap menerima input nilai.`,
+        tone: "info",
+      });
+    }
+    if (kamadMatriks && kamadMatriks.kelas_kosong > 0) {
+      items.push({
+        id: "kamad-empty-classes",
+        title: `${kamadMatriks.kelas_kosong} kelas belum terisi nilai`,
+        description: "Pantau progres rombel untuk mempercepat kelengkapan rapor.",
+        tone: "warning",
+      });
+    }
+    return items;
+  }, [currentUser, selectedMadrasah, activePeriod, schoolConfig?.jenjang, kamadMatriks]);
+
   // ================= VIEW 0: LOADING SCREEN =================
   if (isLoadingApp) {
     return (
@@ -1113,7 +1134,7 @@ export default function HomePage() {
         currentUser.kelas_diampu !== "Semua"
     );
   const canEditProfile = !currentUser.is_super_admin;
-  const canAccessLeggerAndRapor = isAdmin || isKamad || isTeacherUser;
+  const canSwitchMadrasah = Boolean(currentUser.is_super_admin);
   const showAdminPanel = isAdmin && adminViewMode === "admin";
   const showGuruView = (isTeacherUser && dualRoleMode === "guru") || (isAdmin && adminViewMode === "guru");
   const showWaliView = (isTeacherUser && dualRoleMode === "wali") || (isAdmin && adminViewMode === "wali");
@@ -1133,7 +1154,7 @@ export default function HomePage() {
         : undefined;
 
   return (
-    <div className={`min-h-screen bg-slate-50 flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
+    <div className={`min-h-screen bg-[var(--mcm-bg)] flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
       <div className="no-print">
         <Navbar
           currentUser={currentUser}
@@ -1142,16 +1163,15 @@ export default function HomePage() {
           academicPeriods={academicPeriods}
           onSelectPeriod={handleSelectPeriod}
           onLogout={handleLogout}
-          onSwitchMadrasah={() => handleSwitchMadrasah()}
-          onOpenLegger={() => handleOpenLegger()}
-          onOpenCetakRapor={() => handleOpenCetakRapor()}
+          onSwitchMadrasah={handleSwitchMadrasah}
+          canSwitchMadrasah={canSwitchMadrasah}
           onOpenSearch={() => setIsSearchOpen(true)}
           onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
-          isWali={canAccessLeggerAndRapor}
           dualRoleMode={dualRoleMode}
-          onToggleDualRole={isTeacherUser ? mode => setDualRoleMode(mode) : undefined}
+          onToggleDualRole={hasHomeroom ? mode => setDualRoleMode(mode) : undefined}
           kelasDiampu={hasHomeroom ? currentUser.kelas_diampu : undefined}
           onToggleMobileMenu={() => setIsMobileSidebarOpen(prev => !prev)}
+          notifications={navbarNotifications}
         />
       </div>
 
@@ -1208,7 +1228,7 @@ export default function HomePage() {
                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold transition inline-flex items-center gap-1"
                 >
                   <BarChart3 className="w-3.5 h-3.5" />
-                  <span>Legger</span>
+                  <span>Leger</span>
                 </button>
                 <button
                   type="button"
@@ -1309,9 +1329,9 @@ export default function HomePage() {
                   </span>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-                  {currentUser.nama_user}
+                  Ringkasan Progres Madrasah
                 </h2>
-                <p className="text-xs text-slate-500 font-medium mt-1">
+                <p className="text-xs text-slate-500 font-medium mt-1 tabular-nums">
                   {activeCfg.nama_madrasah} &bull; NSM: {activeCfg.nsm} &bull; Progres Pengisian: {kamadMatriks?.rata_rata_persen ?? 0}%
                 </p>
               </div>
@@ -1320,8 +1340,8 @@ export default function HomePage() {
                 <select
                   value={filterKelas}
                   onChange={e => setFilterKelas(e.target.value)}
-                  className="text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-xs"
-                  title="Pilih kelas untuk tinjau legger atau cetak rapor"
+                  className="text-xs min-h-[44px] px-3 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-800 shadow-xs"
+                  title="Pilih kelas untuk tinjau leger atau cetak rapor"
                 >
                   {dropdowns.kelas.map(k => (
                     <option key={k} value={k}>
@@ -1332,27 +1352,18 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => handleOpenLegger(filterKelas)}
-                  className="btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                  className="btn-secondary min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <BarChart3 className="w-4 h-4 text-emerald-600" />
-                  <span>Tinjau Legger</span>
+                  <span>Tinjau Leger</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenCetakRapor(filterKelas)}
-                  className="btn-primary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                  className="btn-primary min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Printer className="w-4 h-4" />
                   <span>Cetak Rapor</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsProfileModalOpen(true)}
-                  className="btn-secondary px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
-                  title="Ubah Profil & Kata Sandi"
-                >
-                  <UserCog className="w-4 h-4 text-slate-600" />
-                  <span>Profil</span>
                 </button>
               </div>
             </div>
@@ -1442,14 +1453,14 @@ export default function HomePage() {
                         <button
                           type="button"
                           onClick={() => handleOpenLegger(k.kelas)}
-                          className="py-1.5 px-2 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-900 text-[11px] font-semibold transition"
+                          className="min-h-[44px] px-2 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-900 text-[11px] font-semibold transition"
                         >
-                          Legger
+                          Leger
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenCetakRapor(k.kelas)}
-                          className="py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition"
+                          className="min-h-[44px] px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition"
                         >
                           Rapor
                         </button>

@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from "react";
 import { User, SchoolConfig } from "@/types";
+import { Badge, type BadgeTone } from "@/components/ui";
 import {
-  ChevronLeft,
-  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   X,
 } from "lucide-react";
 
@@ -14,7 +15,14 @@ export interface SidebarItem {
   shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string | number;
+  /** Jenis badge sidebar sesuai UX_RULES: "count" (hitungan netral) atau "status" (ikon + teks) */
+  badgeKind?: "count" | "status";
+  /** Nada semantik badge */
+  badgeTone?: BadgeTone;
+  /** Kompatibilitas lama untuk warna badge; gunakan badgeTone untuk kode baru */
   badgeColor?: string;
+  /** Titik indikator item belum selesai (mis. Plotting 0, Wali 0/35) */
+  dotTone?: "amber" | "danger";
   onClick: () => void;
   isActive?: boolean;
   description?: string;
@@ -25,10 +33,20 @@ export interface SidebarGroup {
   items: SidebarItem[];
 }
 
+export interface MobileBottomNavItem {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  onClick: () => void;
+  isActive?: boolean;
+  badge?: string | number;
+  dotTone?: "amber" | "danger";
+}
+
 interface DashboardSidebarProps {
   roleTitle: string;
   config: SchoolConfig;
-  currentUser: User;
+  currentUser?: User;
   groups: SidebarGroup[];
   isMobileOpen: boolean;
   onCloseMobile: () => void;
@@ -41,15 +59,25 @@ interface DashboardSidebarProps {
   activePeriodLabel?: string;
 }
 
+function inferBadgeTone(badgeTone?: BadgeTone, badgeColor?: string): BadgeTone {
+  if (badgeTone) return badgeTone;
+  if (!badgeColor) return "neutral";
+  const lower = badgeColor.toLowerCase();
+  if (lower.includes("red") || lower.includes("rose") || lower.includes("danger")) return "danger";
+  if (lower.includes("amber") || lower.includes("yellow") || lower.includes("warn")) return "warning";
+  if (lower.includes("emerald") || lower.includes("green") || lower.includes("teal") || lower.includes("success")) {
+    return "success";
+  }
+  if (lower.includes("blue") || lower.includes("sky") || lower.includes("info")) return "info";
+  return "neutral";
+}
+
 export default function DashboardSidebar({
   roleTitle,
-  config,
-  currentUser,
   groups,
   isMobileOpen,
   onCloseMobile,
   footerActions,
-  activePeriodLabel,
 }: DashboardSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
 
@@ -62,6 +90,15 @@ export default function DashboardSidebar({
     }
   }, []);
 
+  useEffect(() => {
+    if (!isMobileOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseMobile();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isMobileOpen, onCloseMobile]);
+
   const toggleCollapse = () => {
     setIsCollapsed(prev => {
       const next = !prev;
@@ -72,46 +109,49 @@ export default function DashboardSidebar({
     });
   };
 
-  const isMts = config.id === "mts";
-  const logoSrc = config.logo_url || (isMts ? "/logo-mts.png" : "/logo-ma.png");
-
   const renderContent = (isMobileView: boolean) => {
     const expanded = isMobileView || !isCollapsed;
 
     return (
-      <div className="flex flex-col h-full bg-white text-slate-800 select-none">
-        {/* 1. Compact Identity Header */}
-        <div className="px-3 py-3 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
-          <div className={`flex items-center gap-2.5 min-w-0 ${!expanded ? "justify-center w-full" : ""}`}>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-800 font-semibold flex items-center justify-center text-xs shrink-0 border border-emerald-200/70">
-              {currentUser.nama_user?.charAt(0)?.toUpperCase() || "U"}
+      <div className="flex flex-col h-full bg-[var(--mcm-surface)] text-[var(--mcm-text)] select-none">
+        {/* 1. Compact Workspace Header (tanpa duplikasi nama pengguna / pemilih lembaga) */}
+        <div
+          className={`px-3 py-2.5 border-b border-[var(--mcm-border)] flex items-center gap-2 shrink-0 ${
+            expanded ? "justify-between" : "justify-center"
+          }`}
+        >
+          {expanded && (
+            <div className="min-w-0 flex-1 pl-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--mcm-text-muted)] truncate">
+                {roleTitle}
+              </p>
             </div>
-            {expanded && (
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="text-[13px] font-semibold text-slate-900 truncate">
-                  {currentUser.nama_user}
-                </p>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 truncate">
-                  <span className="font-medium text-emerald-700">{roleTitle}</span>
-                  {activePeriodLabel && (
-                    <>
-                      <span className="text-slate-300">&bull;</span>
-                      <span className="truncate">{activePeriodLabel}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          )}
 
-          {isMobileView && (
+          {isMobileView ? (
             <button
               type="button"
               onClick={onCloseMobile}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors"
               aria-label="Tutup menu navigasi"
+              title="Tutup Menu Navigasi"
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleCollapse}
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0"
+              aria-label={isCollapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+              aria-expanded={!isCollapsed}
+              title={isCollapsed ? "Perluas Menu" : "Ciutkan Menu"}
+            >
+              {isCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+              )}
             </button>
           )}
         </div>
@@ -121,17 +161,25 @@ export default function DashboardSidebar({
           {groups.map((group, gIdx) => (
             <div key={gIdx} className="space-y-1">
               {expanded ? (
-                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--mcm-text-muted)]">
                   {group.title}
                 </div>
               ) : (
-                gIdx > 0 && <div className="mx-2 border-t border-slate-100 my-2" />
+                gIdx > 0 && <div className="mx-2 border-t border-[var(--mcm-border)] my-2" />
               )}
 
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 {group.items.map(item => {
                   const Icon = item.icon;
                   const active = Boolean(item.isActive);
+                  const badgeKind = item.badgeKind ?? "count";
+                  const badgeTone = inferBadgeTone(item.badgeTone, item.badgeColor);
+                  const dotLabel =
+                    item.dotTone === "danger"
+                      ? "Perlu tindakan segera"
+                      : item.dotTone === "amber"
+                      ? "Belum lengkap"
+                      : undefined;
 
                   return (
                     <button
@@ -142,45 +190,78 @@ export default function DashboardSidebar({
                         if (isMobileView) onCloseMobile();
                       }}
                       aria-current={active ? "page" : undefined}
-                      aria-label={!expanded ? item.label : undefined}
-                      title={
+                      aria-label={
                         !expanded
-                          ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ""}`
+                          ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ""}${
+                              dotLabel ? ` - ${dotLabel}` : ""
+                            }`
                           : undefined
                       }
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-colors duration-150 text-left relative group ${
+                      title={
+                        !expanded
+                          ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ""}${
+                              dotLabel ? ` • ${dotLabel}` : ""
+                            }`
+                          : undefined
+                      }
+                      className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--mcm-radius-sm)] text-[14px] transition-colors duration-150 text-left relative group ${
                         active
-                          ? "bg-emerald-50/90 text-emerald-900 font-semibold before:content-[''] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r-full before:bg-emerald-600"
-                          : "text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium"
+                          ? "bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] font-semibold before:content-[''] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r-full before:bg-[var(--mcm-primary)]"
+                          : "text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] font-medium"
                       } ${!expanded ? "justify-center px-0" : ""}`}
                     >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 transition-colors ${
-                          active
-                            ? "text-emerald-700"
-                            : "text-slate-400 group-hover:text-slate-700"
-                        }`}
-                      />
+                      <span className="relative shrink-0 inline-flex items-center justify-center">
+                        <Icon
+                          className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                            active
+                              ? "text-[var(--mcm-primary)]"
+                              : "text-[var(--mcm-text-muted)] group-hover:text-[var(--mcm-text)]"
+                          }`}
+                        />
+                        {!expanded && item.dotTone && (
+                          <span
+                            className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--mcm-surface)] ${
+                              item.dotTone === "danger" ? "bg-red-600" : "bg-amber-500"
+                            }`}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
 
                       {expanded && (
                         <>
-                          <span className="truncate flex-1">{item.label}</span>
+                          <span className="truncate flex-1 flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{item.label}</span>
+                            {item.dotTone && (
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                                  item.dotTone === "danger"
+                                    ? "bg-red-600 ring-2 ring-red-100"
+                                    : "bg-amber-500 ring-2 ring-amber-100"
+                                }`}
+                                title={dotLabel}
+                                aria-label={dotLabel}
+                              />
+                            )}
+                          </span>
+
                           {item.badge !== undefined && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums shrink-0 ${
-                                active
-                                  ? "bg-emerald-100/90 text-emerald-800"
-                                  : item.badgeColor || "bg-slate-100 text-slate-600"
-                              }`}
+                            <Badge
+                              kind={badgeKind}
+                              tone={badgeTone}
+                              className="shrink-0 text-[11px] leading-4"
                             >
                               {item.badge}
-                            </span>
+                            </Badge>
                           )}
                         </>
                       )}
 
-                      {!expanded && active && (
-                        <span className="absolute right-1.5 top-1.5 w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                      {!expanded && active && !item.dotTone && (
+                        <span
+                          className="absolute right-1.5 top-1.5 w-1.5 h-1.5 rounded-full bg-[var(--mcm-primary)]"
+                          aria-hidden="true"
+                        />
                       )}
                     </button>
                   );
@@ -190,10 +271,10 @@ export default function DashboardSidebar({
           ))}
         </nav>
 
-        {/* 3. Footer Actions & Collapse Toggle */}
-        <div className="p-2.5 border-t border-slate-100 shrink-0 bg-slate-50/40 space-y-1">
-          {footerActions &&
-            footerActions.map((action, aIdx) => {
+        {/* 3. Footer Actions (opsional) */}
+        {footerActions && footerActions.length > 0 && (
+          <div className="p-2.5 border-t border-[var(--mcm-border)] shrink-0 bg-[var(--mcm-surface-muted)]/50 space-y-1">
+            {footerActions.map((action, aIdx) => {
               const ActionIcon = action.icon;
               const isDanger = action.variant === "danger";
               const isWarning = action.variant === "warning";
@@ -209,14 +290,14 @@ export default function DashboardSidebar({
                   }}
                   aria-label={!expanded ? action.label : undefined}
                   title={!expanded ? action.label : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                  className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--mcm-radius-sm)] text-[13px] font-medium transition-colors ${
                     isDanger
-                      ? "text-slate-600 hover:bg-red-50 hover:text-red-700"
+                      ? "text-[var(--mcm-danger-text)] hover:bg-[var(--mcm-danger-bg)]"
                       : isWarning
-                      ? "text-amber-700 hover:bg-amber-50 hover:text-amber-800"
+                      ? "text-[var(--mcm-warning-text)] hover:bg-[var(--mcm-warning-bg)]"
                       : isBrand
-                      ? "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      ? "text-[var(--mcm-primary)] hover:bg-[var(--mcm-primary-soft)]"
+                      : "text-[var(--mcm-text-secondary)] hover:bg-[var(--mcm-surface-muted)] hover:text-[var(--mcm-text)]"
                   } ${!expanded ? "justify-center px-0" : ""}`}
                 >
                   <ActionIcon className="w-4 h-4 shrink-0" />
@@ -224,39 +305,8 @@ export default function DashboardSidebar({
                 </button>
               );
             })}
-
-          {expanded && (
-            <div className="flex items-center gap-2 px-2.5 pt-2 mt-1 border-t border-slate-100">
-              <img
-                src={logoSrc}
-                alt={`Logo ${config.jenjang}`}
-                className="w-4 h-4 object-contain opacity-80 shrink-0"
-              />
-              <span className="text-[11px] text-slate-400 truncate">
-                {config.nama_madrasah}
-              </span>
-            </div>
-          )}
-
-          {!isMobileView && (
-            <button
-              type="button"
-              onClick={toggleCollapse}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 mt-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-[11px] font-medium transition-colors"
-              aria-label={isCollapsed ? "Perluas sidebar" : "Kecilkan sidebar"}
-              title={isCollapsed ? "Perluas Sidebar" : "Kecilkan Sidebar"}
-            >
-              {isCollapsed ? (
-                <ChevronRight className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <>
-                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Kecilkan Menu</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -264,25 +314,89 @@ export default function DashboardSidebar({
   return (
     <>
       <aside
-        className={`hidden md:flex flex-col shrink-0 border-r border-slate-200/80 sticky top-14 h-[calc(100vh-3.5rem)] transition-[width] duration-200 ease-out z-20 bg-white ${
-          isCollapsed ? "w-[68px]" : "w-60"
+        className={`hidden md:flex flex-col shrink-0 border-r border-[var(--mcm-border)] sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 ease-out z-20 bg-[var(--mcm-surface)] ${
+          isCollapsed ? "w-[72px]" : "w-64"
         }`}
       >
         {renderContent(false)}
       </aside>
 
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Menu navigasi">
+        <div
+          className="fixed inset-0 z-50 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi"
+        >
           <div
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity duration-200"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative w-72 max-w-[82vw] h-full shadow-2xl flex flex-col z-10">
+          <div className="relative w-72 max-w-[85vw] h-full shadow-[var(--mcm-shadow-lg)] flex flex-col z-10">
             {renderContent(true)}
           </div>
         </div>
       )}
     </>
+  );
+}
+
+export function MobileBottomNav({
+  items,
+  ariaLabel = "Navigasi bawah",
+}: {
+  items: MobileBottomNavItem[];
+  ariaLabel?: string;
+}) {
+  if (!items.length) return null;
+
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--mcm-surface)]/95 backdrop-blur-xs border-t border-[var(--mcm-border)] shadow-[var(--mcm-shadow-md)] pb-[env(safe-area-inset-bottom)] no-print"
+    >
+      <div
+        className="grid items-stretch"
+        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      >
+        {items.map(item => {
+          const Icon = item.icon;
+          const active = Boolean(item.isActive);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              aria-current={active ? "page" : undefined}
+              className={`min-h-[56px] min-w-[44px] px-1.5 py-2 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors relative ${
+                active
+                  ? "text-[var(--mcm-primary)]"
+                  : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
+              }`}
+            >
+              {active && (
+                <span
+                  className="absolute top-0 left-3 right-3 h-[2.5px] rounded-b-full bg-[var(--mcm-primary)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative inline-flex items-center justify-center">
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                {item.dotTone && (
+                  <span
+                    className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ring-2 ring-[var(--mcm-surface)] ${
+                      item.dotTone === "danger" ? "bg-red-600" : "bg-amber-500"
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+              <span className="truncate max-w-full leading-tight">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
   );
 }
