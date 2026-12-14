@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { User, MadrasahId } from "@/types";
 import {
-  updateUserProfile,
+  updateUserProfileAsync,
   changeUserPassword,
 } from "@/lib/storage";
 import {
@@ -78,7 +78,8 @@ export default function ProfilGuruModal({
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Reset seluruh state form, tab, sandi, dan feedback setiap kali modal dibuka atau currentUser berubah
+  // Reset seluruh state form, tab, sandi, dan feedback HANYA saat modal baru dibuka atau akun berganti
+  // (JANGAN ikut reset saat currentUser object reference berubah sesudah simpan, agar banner sukses tetap tampil!)
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab("biodata");
@@ -87,7 +88,7 @@ export default function ProfilGuruModal({
     setGelarBelakang(currentUser.gelar_belakang || "");
     setTempatLahir(currentUser.tempat_lahir || "");
     setTanggalLahir(currentUser.tanggal_lahir || "");
-    setJenisKelamin(currentUser.jenis_kelamin || "L");
+    setJenisKelamin(currentUser.jenis_kelamin === "P" ? "P" : "L");
     setNip(currentUser.nip || "");
     setAlamat(currentUser.alamat || "");
     setNoWa(currentUser.no_wa || "");
@@ -101,14 +102,24 @@ export default function ProfilGuruModal({
     setShowConfirmPass(false);
     setFeedback(null);
     setIsSubmitting(false);
-  }, [isOpen, currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, currentUser.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   // Nama Lengkap Gabungan Pratinjau (anti-duplikasi gelar)
   const previewFullName = formatPreviewFullName(namaUser, gelarDepan, gelarBelakang);
 
-  const handleSaveBiodata = (e: React.FormEvent) => {
+  const handleSaveBiodata = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     setIsSubmitting(true);
@@ -120,42 +131,43 @@ export default function ProfilGuruModal({
         return;
       }
 
-      const cleanWaDigits = noWa.replace(/\D/g, "");
-      if (!noWa.trim() || cleanWaDigits.length < 9 || cleanWaDigits.length > 15) {
-        setFeedback({ type: "error", message: "Nomor WhatsApp wajib diisi 9–15 digit angka aktif!" });
+      const trimmedWa = noWa.trim();
+      const cleanWaDigits = trimmedWa.replace(/\D/g, "");
+      if (trimmedWa && (cleanWaDigits.length < 9 || cleanWaDigits.length > 15)) {
+        setFeedback({ type: "error", message: "Format Nomor WhatsApp harus 9–15 digit angka aktif!" });
         setIsSubmitting(false);
         return;
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        setFeedback({ type: "error", message: "Alamat Email aktif wajib diisi dengan format yang valid!" });
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setFeedback({ type: "error", message: "Format Alamat Email tidak valid!" });
         setIsSubmitting(false);
         return;
       }
 
-      const res = updateUserProfile(madrasahId, currentUser.id, {
+      const res = await updateUserProfileAsync(madrasahId, currentUser.id, {
+        username: currentUser.username,
         nama_user: namaUser.trim(),
         gelar_depan: gelarDepan.trim(),
         gelar_belakang: gelarBelakang.trim(),
         tempat_lahir: tempatLahir.trim(),
         tanggal_lahir: tanggalLahir,
-        jenis_kelamin: jenisKelamin,
+        jenis_kelamin: jenisKelamin === "P" ? "P" : "L",
         nip: nip.trim(),
         alamat: alamat.trim(),
-        no_wa: noWa.trim(),
+        no_wa: trimmedWa,
         email: cleanEmail,
       });
 
       if (res.success && res.user) {
         onUserUpdated(res.user);
         setFeedback({ type: "success", message: "Identitas biodata berhasil disimpan!" });
-        setTimeout(() => setFeedback(null), 3000);
       } else {
-        setFeedback({ type: "error", message: res.message });
+        setFeedback({ type: "error", message: res.message || "Gagal menyimpan biodata." });
       }
     } catch (err: any) {
-      setFeedback({ type: "error", message: "Gagal menyimpan biodata: " + err.message });
+      setFeedback({ type: "error", message: "Gagal menyimpan biodata: " + (err?.message || String(err)) });
     } finally {
       setIsSubmitting(false);
     }
@@ -217,8 +229,13 @@ export default function ProfilGuruModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden my-auto animate-in fade-in zoom-in-95">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pengaturan Profil dan Akun"
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto"
+    >
+      <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden my-auto animate-in fade-in zoom-in-95">
         {/* Header Modal */}
         <div className="p-4 sm:p-5 border-b border-emerald-700 bg-emerald-800 text-white flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -238,7 +255,8 @@ export default function ProfilGuruModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+            aria-label="Tutup pengaturan profil"
+            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
             title="Tutup Modal"
           >
             <X className="w-4 h-4" />
@@ -316,7 +334,7 @@ export default function ProfilGuruModal({
                   value={gelarDepan}
                   onChange={e => setGelarDepan(e.target.value)}
                   placeholder="Dr. / Drs. / K.H."
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
               </div>
 
@@ -330,7 +348,7 @@ export default function ProfilGuruModal({
                   value={namaUser}
                   onChange={e => setNamaUser(e.target.value)}
                   placeholder="Masukkan nama lengkap"
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
               </div>
 
@@ -343,7 +361,7 @@ export default function ProfilGuruModal({
                   value={gelarBelakang}
                   onChange={e => setGelarBelakang(e.target.value)}
                   placeholder="S.Pd. / M.Pd."
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
               </div>
             </div>
@@ -359,7 +377,7 @@ export default function ProfilGuruModal({
                   value={tempatLahir}
                   onChange={e => setTempatLahir(e.target.value)}
                   placeholder="Contoh: Blitar"
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
               </div>
 
@@ -371,7 +389,7 @@ export default function ProfilGuruModal({
                   type="date"
                   value={tanggalLahir}
                   onChange={e => setTanggalLahir(e.target.value)}
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
               </div>
 
@@ -382,7 +400,7 @@ export default function ProfilGuruModal({
                 <select
                   value={jenisKelamin}
                   onChange={e => setJenisKelamin(e.target.value as "L" | "P")}
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 >
                   <option value="L">Laki-laki (L)</option>
                   <option value="P">Perempuan (P)</option>
@@ -401,7 +419,7 @@ export default function ProfilGuruModal({
                   value={nip}
                   onChange={e => setNip(e.target.value)}
                   placeholder="16 digit NIP / NIK"
-                  className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-mono font-bold"
+                  className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-mono font-bold"
                 />
               </div>
 
@@ -412,14 +430,13 @@ export default function ProfilGuruModal({
                 <div className="relative">
                   <input
                     type="tel"
-                    required
                     value={noWa}
                     onChange={e => setNoWa(e.target.value)}
                     placeholder="Contoh: 085651126412"
-                    className={`w-full text-xs p-2 pl-8 rounded-lg border-2 font-bold ${
+                    className={`w-full text-xs p-2 pl-8 rounded-lg border-2 font-bold text-slate-900 placeholder:text-slate-400 ${
                       !noWa.trim()
                         ? "border-amber-500 bg-amber-50/70"
-                        : "border-retro-border bg-white"
+                        : "border-slate-300 bg-white"
                     }`}
                   />
                   <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
@@ -438,14 +455,13 @@ export default function ProfilGuruModal({
               <div className="relative">
                 <input
                   type="email"
-                  required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="nama@nusalodoyo.com"
-                  className={`w-full text-xs p-2 pl-8 rounded-lg border-2 font-bold ${
+                  className={`w-full text-xs p-2 pl-8 rounded-lg border-2 font-bold text-slate-900 placeholder:text-slate-400 ${
                     !email.trim()
                       ? "border-amber-500 bg-amber-50/70"
-                      : "border-retro-border bg-white"
+                      : "border-slate-300 bg-white"
                   }`}
                 />
                 <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
@@ -464,7 +480,7 @@ export default function ProfilGuruModal({
                 value={alamat}
                 onChange={e => setAlamat(e.target.value)}
                 placeholder="Dusun, RT/RW, Desa/Kelurahan, Kecamatan, Kabupaten/Kota"
-                className="w-full text-xs p-2 rounded-lg border-2 border-retro-border bg-white font-bold resize-none"
+                className="w-full text-xs p-2 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold resize-none"
               />
             </div>
 
@@ -512,7 +528,7 @@ export default function ProfilGuruModal({
                   value={oldPassword}
                   onChange={e => setOldPassword(e.target.value)}
                   placeholder="Masukkan kata sandi saat ini"
-                  className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-retro-border bg-white font-bold"
+                  className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                 />
                 <button
                   type="button"
@@ -537,7 +553,7 @@ export default function ProfilGuruModal({
                     value={newPassword}
                     onChange={e => setNewPassword(e.target.value)}
                     placeholder="Minimal 6 karakter"
-                    className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-retro-border bg-white font-bold"
+                    className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                   />
                   <button
                     type="button"
@@ -561,7 +577,7 @@ export default function ProfilGuruModal({
                     value={confirmPassword}
                     onChange={e => setConfirmPassword(e.target.value)}
                     placeholder="Ulangi kata sandi baru"
-                    className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-retro-border bg-white font-bold"
+                    className="w-full text-xs p-2.5 pr-10 rounded-lg border-2 border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 font-bold"
                   />
                   <button
                     type="button"

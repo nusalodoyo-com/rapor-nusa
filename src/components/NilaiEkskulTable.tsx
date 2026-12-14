@@ -249,7 +249,7 @@ export default function NilaiEkskulTable({
                     disabled={!item.checked || readOnly}
                     value={item.predikat || "Baik"}
                     onChange={e => handleRowChange(item.nis, "predikat", e.target.value)}
-                    className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 font-semibold bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-emerald-600"
+                    className="w-full text-xs py-1.5 px-2 rounded-lg border border-slate-200 font-semibold bg-white text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-emerald-600"
                   >
                     <option value="Sangat Baik">Sangat Baik</option>
                     <option value="Baik">Baik</option>
@@ -264,7 +264,7 @@ export default function NilaiEkskulTable({
                     value={item.keterangan || ""}
                     onChange={e => handleRowChange(item.nis, "keterangan", e.target.value)}
                     placeholder={item.checked ? "Aktif, disiplin, dan menunjukkan dedikasi..." : "Centang siswa untuk mengisi capaian..."}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-emerald-600"
+                    className="w-full text-xs px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 font-medium disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-emerald-600"
                   />
                 </td>
               </tr>

@@ -90,6 +90,7 @@ export async function apiFetch<T = unknown>(
     const res = await fetch(targetUrl, {
       ...fetchInit,
       headers: mergedHeaders,
+      credentials: "include",
       cache: "no-store",
     });
 
@@ -165,8 +166,16 @@ export const d1Client = {
       !Array.isArray(bodyOrParams) &&
       !("_useBody" in (bodyOrParams as Record<string, unknown>))
     ) {
+      const rec = bodyOrParams as Record<string, unknown>;
+      const queryParams: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(rec)) {
+        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+          queryParams[k] = v;
+        }
+      }
       return apiFetch<T>(path, {
         method: "DELETE",
+        params: queryParams,
         body: JSON.stringify(bodyOrParams),
       });
     }

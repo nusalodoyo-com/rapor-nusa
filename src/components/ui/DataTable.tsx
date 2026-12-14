@@ -95,7 +95,7 @@ export function DataTable<T>({
                   col.tabular ? "tabular-nums" : ""
                 } ${
                   isFirst
-                    ? "sticky left-0 z-10 bg-[var(--mcm-surface)] group-hover:bg-[#fdfcf9] font-medium border-r border-[var(--mcm-border)] shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] whitespace-nowrap"
+                    ? "sticky left-0 z-10 bg-[var(--mcm-surface)] group-hover:bg-[var(--mcm-surface-muted)] font-medium border-r border-[var(--mcm-border)] shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] whitespace-nowrap"
                     : ""
                 }`;
 

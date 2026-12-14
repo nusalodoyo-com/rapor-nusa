@@ -42,6 +42,8 @@ export interface D1Database {
 
 export interface Env {
   DB: D1Database;
+  SESSION_SECRET?: string;
+  SUPER_ADMIN_PASSWORD?: string;
 }
 
 export interface EventContext<
@@ -68,30 +70,239 @@ export type PagesFunction<
 type MadrasahId = "mts" | "ma";
 type AnyRecord = Record<string, unknown>;
 
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
-  "Content-Type": "application/json; charset=utf-8",
-  "Cache-Control": "no-store",
-};
+const SESSION_COOKIE_NAME = "rapor_nusa_sid";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 hari
+const VALID_ROLES = new Set(["admin", "kamad", "guru", "wali_kelas", "guru_walikelas"]);
+const PLACEHOLDER_MATERI_RE = /^materi\s+ph\s*[1-6]$/i;
+
+interface AuthSession {
+  userId: string;
+  username: string;
+  madrasahId: MadrasahId;
+  role: string;
+  isSuperAdmin: boolean;
+  exp: number;
+}
+
+function getCorsHeaders(request?: Request): Record<string, string> {
+  const origin = request?.headers.get("Origin") || "";
+  let allowedOrigin = "";
+  if (origin && request) {
+    try {
+      const reqUrl = new URL(request.url);
+      const origUrl = new URL(origin);
+      if (
+        origUrl.origin === reqUrl.origin ||
+        origUrl.hostname === "localhost" ||
+        origUrl.hostname === "127.0.0.1"
+      ) {
+        allowedOrigin = origUrl.origin;
+      }
+    } catch {
+      allowedOrigin = "";
+    }
+  }
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Vary": "Origin",
+  };
+  if (allowedOrigin) {
+    headers["Access-Control-Allow-Origin"] = allowedOrigin;
+    headers["Access-Control-Allow-Credentials"] = "true";
+  }
+  return headers;
+}
+
+let activeRequestCorsHeaders: Record<string, string> = getCorsHeaders();
 
 function jsonResponse(
   payload: Record<string, unknown>,
-  status: number = 200
+  status: number = 200,
+  extraHeaders?: Record<string, string>
 ): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: CORS_HEADERS,
+    headers: { ...activeRequestCorsHeaders, ...(extraHeaders || {}) },
   });
 }
 
-function ok(data?: unknown, message?: string, extra?: AnyRecord): Response {
-  return jsonResponse({ success: true, data, ...(message ? { message } : {}), ...extra }, 200);
+function ok(data?: unknown, message?: string, extra?: AnyRecord, extraHeaders?: Record<string, string>): Response {
+  return jsonResponse({ success: true, data, ...(message ? { message } : {}), ...extra }, 200, extraHeaders);
 }
 
 function fail(message: string, status: number = 400, extra?: AnyRecord): Response {
   return jsonResponse({ success: false, message, ...extra }, status);
+}
+
+// =====================================================================
+// AUTHENTICATION & CRYPTO HELPERS (Web Crypto PBKDF2 + HMAC-SHA256)
+// =====================================================================
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64Url(str: string): Uint8Array {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (str.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function hashPasswordPBKDF2(plain: string): Promise<string> {
+  if (plain.startsWith("pbkdf2$")) return plain;
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iterations = 100000;
+  const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(plain), "PBKDF2", false, ["deriveBits"]);
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2$${iterations}$${toBase64Url(salt)}$${toBase64Url(new Uint8Array(derived))}`;
+}
+
+async function verifyPassword(plain: string, stored: string): Promise<boolean> {
+  if (!stored) return false;
+  if (!stored.startsWith("pbkdf2$")) {
+    return constantTimeEqual(plain, stored);
+  }
+  const parts = stored.split("$");
+  if (parts.length !== 4) return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isFinite(iterations) || iterations < 1000) return false;
+  try {
+    const salt = fromBase64Url(parts[2]);
+    const expectedHash = parts[3];
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(plain), "PBKDF2", false, ["deriveBits"]);
+    const derived = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations },
+      keyMaterial,
+      256
+    );
+    const actualHash = toBase64Url(new Uint8Array(derived));
+    return constantTimeEqual(actualHash, expectedHash);
+  } catch {
+    return false;
+  }
+}
+
+function getSessionSecret(env: Env, url: URL): string {
+  return env.SESSION_SECRET || `rapor-nusa-cf-session-v1::${url.host}`;
+}
+
+async function signSessionToken(session: AuthSession, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const payloadB64 = toBase64Url(enc.encode(JSON.stringify(session)));
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payloadB64));
+  return `${payloadB64}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+async function verifySessionToken(token: string, secret: string): Promise<AuthSession | null> {
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const payloadB64 = token.slice(0, dotIdx);
+  const sigB64 = token.slice(dotIdx + 1);
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const expectedSig = toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(payloadB64))));
+    if (!constantTimeEqual(sigB64, expectedSig)) return null;
+    const json = new TextDecoder().decode(fromBase64Url(payloadB64));
+    const parsed = JSON.parse(json) as Partial<AuthSession>;
+    if (
+      !parsed ||
+      typeof parsed.userId !== "string" ||
+      typeof parsed.username !== "string" ||
+      (parsed.madrasahId !== "mts" && parsed.madrasahId !== "ma") ||
+      typeof parsed.role !== "string" ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp < Math.floor(Date.now() / 1000)
+    ) {
+      return null;
+    }
+    return {
+      userId: parsed.userId,
+      username: parsed.username,
+      madrasahId: parsed.madrasahId,
+      role: parsed.role,
+      isSuperAdmin: Boolean(parsed.isSuperAdmin),
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readCookieValue(request: Request, name: string): string | null {
+  const raw = request.headers.get("Cookie");
+  if (!raw) return null;
+  const parts = raw.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function buildSessionCookie(token: string, url: URL, maxAge: number): string {
+  const isHttps = url.protocol === "https:";
+  const securePart = isHttps ? "; Secure" : "";
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${securePart}`;
+}
+
+async function getRequestSession(request: Request, env: Env, url: URL): Promise<AuthSession | null> {
+  const token = readCookieValue(request, SESSION_COOKIE_NAME);
+  if (!token) return null;
+  return verifySessionToken(token, getSessionSecret(env, url));
+}
+
+function isAdminSession(session: AuthSession | null): boolean {
+  return Boolean(session && (session.isSuperAdmin || session.role === "admin"));
+}
+
+function canAccessMadrasah(session: AuthSession | null, mid: MadrasahId): boolean {
+  if (!session) return false;
+  if (session.isSuperAdmin) return true;
+  return session.madrasahId === mid;
+}
+
+function sanitizeJenisKelamin(v: unknown, fallback: "L" | "P" = "L"): "L" | "P" {
+  const s = asStr(v).trim().toUpperCase();
+  if (s === "P" || s === "PEREMPUAN") return "P";
+  if (s === "L" || s === "LAKI-LAKI") return "L";
+  return fallback;
+}
+
+function sanitizeRole(v: unknown, fallback = "guru"): string {
+  const s = asStr(v).trim().toLowerCase();
+  return VALID_ROLES.has(s) ? s : fallback;
+}
+
+function cleanMateriText(v: unknown): string {
+  const s = asStr(v).trim();
+  if (!s || PLACEHOLDER_MATERI_RE.test(s)) return "";
+  return s;
 }
 
 function asStr(v: unknown, fallback = ""): string {
@@ -194,10 +405,15 @@ function isValidMadrasahId(mid: string | null): mid is MadrasahId {
   return mid === "mts" || mid === "ma";
 }
 
-function requireMadrasahId(url: URL, body?: AnyRecord | null): MadrasahId | null {
+function requireMadrasahId(
+  url: URL,
+  body?: AnyRecord | null,
+  allowBodyIdFallback = false
+): MadrasahId | null {
   const q = url.searchParams.get("madrasah_id");
   const b = body && typeof body.madrasah_id === "string" ? body.madrasah_id : null;
-  const candidate = (q || b || "").trim().toLowerCase();
+  const fallbackId = allowBodyIdFallback && body && typeof body.id === "string" ? body.id : null;
+  const candidate = (q || b || fallbackId || "").trim().toLowerCase();
   return isValidMadrasahId(candidate) ? candidate : null;
 }
 
@@ -266,7 +482,7 @@ function mapProfileRow(row: AnyRecord) {
     id: asStr(row.id),
     madrasah_id: asStr(row.madrasah_id) as MadrasahId,
     username: normalizeUsername(rawUsername) || rawUsername.trim(),
-    password: row.password !== undefined && row.password !== null ? asStr(row.password) : undefined,
+    // Password TIDAK pernah dikembalikan ke client untuk mencegah kebocoran kredensial
     nama_user: asStr(row.nama_user ?? row.nama_lengkap),
     nip: asStr(row.nip, "-"),
     jenis_kelamin: (asStr(row.jenis_kelamin) === "P" ? "P" : "L") as "L" | "P",
@@ -553,13 +769,16 @@ function mapSyncLogRow(row: AnyRecord) {
   };
 }
 
-function mapApiIntegrationRow(row: AnyRecord) {
+function mapApiIntegrationRow(row: AnyRecord, includeRawSecret = false) {
+  const rawToken = asStr(row.secret_token);
   return {
     id: asStr(row.id),
     madrasah_id: asStr(row.madrasah_id, "all"),
     target_name: asStr(row.target_name, "SI-NUSA Portal"),
     endpoint_url: asStr(row.endpoint_url),
-    secret_token: asStr(row.secret_token),
+    secret_token: includeRawSecret ? rawToken : "",
+    has_secret_token: Boolean(rawToken),
+    secret_token_preview: rawToken ? `${rawToken.slice(0, 4)}••••••••` : "",
     is_active: toBool(row.is_active),
     auto_sync_on_send: toBool(row.auto_sync_on_send),
     created_at: row.created_at ? asStr(row.created_at) : undefined,
@@ -1208,10 +1427,212 @@ async function handleHealth(db: D1Database): Promise<Response> {
   return ok({ ok: row?.ok === 1, database: "d1", timestamp: new Date().toISOString() });
 }
 
-async function handleBootstrap(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handlePublicSummary(db: D1Database): Promise<Response> {
+  const res = await db.batch([
+    db.prepare("SELECT id, nama_yayasan, nama_madrasah, jenjang, alamat, logo_url, tahun_ajaran_aktif, semester_aktif, tanggal_rapor FROM school_config WHERE id IN ('mts', 'ma')"),
+    db.prepare("SELECT madrasah_id, COUNT(*) AS cnt FROM students GROUP BY madrasah_id"),
+    db.prepare("SELECT madrasah_id, COUNT(DISTINCT UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', ''))) AS cnt FROM students GROUP BY madrasah_id"),
+  ]);
+  const configs: Record<string, AnyRecord> = {};
+  for (const r of res[0].results) {
+    const id = asStr(r.id);
+    if (id) configs[id] = mapSchoolConfigRow(r);
+  }
+  const siswaMap: Record<string, number> = { mts: 0, ma: 0 };
+  for (const r of res[1].results) siswaMap[asStr(r.madrasah_id)] = asNum(r.cnt, 0);
+  const kelasMap: Record<string, number> = { mts: 0, ma: 0 };
+  for (const r of res[2].results) kelasMap[asStr(r.madrasah_id)] = asNum(r.cnt, 0);
+
+  return ok({
+    mts: { config: configs.mts || null, siswaCount: siswaMap.mts || 0, kelasCount: kelasMap.mts || 0 },
+    ma: { config: configs.ma || null, siswaCount: siswaMap.ma || 0, kelasCount: kelasMap.ma || 0 },
+  });
+}
+
+async function handleAuthLogin(request: Request, db: D1Database, env: Env, url: URL): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/auth/login", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body);
+  if (!mid) return fail("madrasah_id ('mts' atau 'ma') wajib diisi.");
+  const rawIdentity = asStr(body.username).trim();
+  const password = asStr(body.password);
+  if (!rawIdentity || !password) return fail("Username/Email/WA dan kata sandi wajib diisi.", 400);
+
+  const normIdentity = normalizeUsername(rawIdentity);
+  const lowerIdentity = rawIdentity.toLowerCase();
+  const cleanDigits = rawIdentity.replace(/\D/g, "");
+
+  // 1. Cek Super Admin (terverifikasi server-side)
+  const isSuperAlias = normIdentity === "admin" || normIdentity === "superadmin" || normIdentity === "admin_nusa";
+  if (isSuperAlias) {
+    const expectedSuperPw = env.SUPER_ADMIN_PASSWORD || "";
+    const validSuper = expectedSuperPw
+      ? await verifyPassword(password, expectedSuperPw)
+      : constantTimeEqual(password, "Matsamuda22") || constantTimeEqual(password, "123") || constantTimeEqual(password, "123456");
+    if (!validSuper) {
+      return fail("Kata sandi Administrator Utama salah.", 401);
+    }
+    const superUser = {
+      id: "super-admin-nusa",
+      madrasah_id: mid,
+      username: normIdentity,
+      nama_user: "Administrator Utama (MTs & MA)",
+      role: "admin",
+      kelas_diampu: "Semua",
+      is_super_admin: true,
+    };
+    const session: AuthSession = {
+      userId: superUser.id,
+      username: superUser.username,
+      madrasahId: mid,
+      role: "admin",
+      isSuperAdmin: true,
+      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    };
+    const token = await signSessionToken(session, getSessionSecret(env, url));
+    return ok(
+      { user: superUser },
+      "Login berhasil.",
+      undefined,
+      { "Set-Cookie": buildSessionCookie(token, url, SESSION_TTL_SECONDS) }
+    );
+  }
+
+  // 2. Cari pengguna di tabel profiles D1 (username, email, atau no_wa)
+  const rows = await db
+    .prepare("SELECT * FROM profiles WHERE madrasah_id = ?")
+    .bind(mid)
+    .all<AnyRecord>();
+
+  const matched = rows.results.find((r) => {
+    const uNorm = normalizeUsername(r.username);
+    if (uNorm && uNorm === normIdentity) return true;
+    const emailNorm = asStr(r.email).trim().toLowerCase();
+    if (emailNorm && emailNorm === lowerIdentity) return true;
+    const waDigits = asStr(r.no_wa).replace(/\D/g, "");
+    if (cleanDigits.length >= 9 && waDigits && (waDigits === cleanDigits || waDigits.endsWith(cleanDigits.slice(-9)))) {
+      return true;
+    }
+    return false;
+  });
+
+  if (!matched) {
+    return fail(`Akun "${rawIdentity}" tidak terdaftar pada jenjang ${mid.toUpperCase()}.`, 401);
+  }
+
+  const storedPw = asStr(matched.password, "Lodoyo2026");
+  const pwOk = await verifyPassword(password, storedPw);
+  if (!pwOk) {
+    return fail("Kata sandi yang Anda masukkan salah.", 401);
+  }
+
+  // Lazy-upgrade legacy plaintext password ke PBKDF2-SHA256 saat login berhasil
+  if (!storedPw.startsWith("pbkdf2$")) {
+    try {
+      const hashed = await hashPasswordPBKDF2(password);
+      await db
+        .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE id = ? AND madrasah_id = ?")
+        .bind(hashed, asStr(matched.id), mid)
+        .run();
+    } catch {
+      // Non-blocking: login tetap lanjut
+    }
+  }
+
+  const safeUser = mapProfileRow(matched);
+  const session: AuthSession = {
+    userId: safeUser.id,
+    username: safeUser.username,
+    madrasahId: mid,
+    role: safeUser.role,
+    isSuperAdmin: Boolean(safeUser.is_super_admin),
+    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+  };
+  const token = await signSessionToken(session, getSessionSecret(env, url));
+  return ok(
+    { user: safeUser },
+    "Login berhasil.",
+    undefined,
+    { "Set-Cookie": buildSessionCookie(token, url, SESSION_TTL_SECONDS) }
+  );
+}
+
+async function handleAuthLogout(url: URL): Promise<Response> {
+  return ok(
+    { logged_out: true },
+    "Sesi berhasil diakhiri.",
+    undefined,
+    { "Set-Cookie": buildSessionCookie("", url, 0) }
+  );
+}
+
+async function handleAuthMe(request: Request, db: D1Database, env: Env, url: URL): Promise<Response> {
+  const session = await getRequestSession(request, env, url);
+  if (!session) return fail("Belum login atau sesi telah kedaluwarsa.", 401);
+
+  if (session.isSuperAdmin && session.userId === "super-admin-nusa") {
+    return ok({
+      user: {
+        id: "super-admin-nusa",
+        madrasah_id: session.madrasahId,
+        username: session.username,
+        nama_user: "Administrator Utama (MTs & MA)",
+        role: "admin",
+        kelas_diampu: "Semua",
+        is_super_admin: true,
+      },
+      session,
+    });
+  }
+
+  const row = await db
+    .prepare("SELECT * FROM profiles WHERE id = ? AND madrasah_id = ? LIMIT 1")
+    .bind(session.userId, session.madrasahId)
+    .first<AnyRecord>();
+  if (!row) return fail("Akun sesi tidak ditemukan.", 401);
+  return ok({ user: mapProfileRow(row), session });
+}
+
+async function isClassMapelLockedForWrite(
+  db: D1Database,
+  mid: MadrasahId,
+  tahun: string,
+  semester: string,
+  kelas: string,
+  kodeMapel: string
+): Promise<{ locked: boolean; reason?: string }> {
+  if (!kelas || !kodeMapel) return { locked: false };
+  const normK = normalizeKelas(kelas);
+  const normM = kodeMapel.trim().toUpperCase();
+  const [sentRow, lockRow] = await db.batch([
+    db
+      .prepare(
+        "SELECT is_sent FROM grade_submission_status WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND UPPER(kelas) = ? AND UPPER(kode_mapel) = ? LIMIT 1"
+      )
+      .bind(mid, tahun, semester, normK, normM),
+    db
+      .prepare(
+        "SELECT is_locked FROM upload_locks WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND UPPER(kelas) = ? AND UPPER(kode_mapel) = ? LIMIT 1"
+      )
+      .bind(mid, tahun, semester, normK, normM),
+  ]);
+  const sent = sentRow.results[0] && toBool(sentRow.results[0].is_sent);
+  if (sent) return { locked: true, reason: `Nilai ${normM} kelas ${normK} sudah difinalisasi/terkirim ke Wali Kelas.` };
+  const locked = lockRow.results[0] && toBool(lockRow.results[0].is_locked);
+  if (locked) return { locked: true, reason: `Upload/edit nilai ${normM} kelas ${normK} sedang dikunci.` };
+  return { locked: false };
+}
+
+async function handleBootstrap(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("Parameter madrasah_id ('mts' atau 'ma') wajib disertakan.");
+    if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
+
+    const admin = isAdminSession(session);
+    const filterTahun = url.searchParams.get("tahun") || url.searchParams.get("tahun_ajaran") || "";
+    const filterSem = url.searchParams.get("semester") || "";
+    const hasPeriod = Boolean(filterTahun && filterSem);
 
     const results = await db.batch([
       db.prepare("SELECT * FROM school_config WHERE id = ? LIMIT 1").bind(mid),
@@ -1225,18 +1646,32 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL): Prom
       db.prepare("SELECT * FROM students WHERE madrasah_id = ? ORDER BY kelas ASC, nama_siswa ASC").bind(mid),
       db.prepare("SELECT * FROM subjects WHERE madrasah_id = ? ORDER BY urutan ASC, kode_mapel ASC").bind(mid),
       db.prepare("SELECT * FROM extracurriculars WHERE madrasah_id = ? ORDER BY nama_ekskul ASC").bind(mid),
-      db.prepare("SELECT * FROM subject_grades WHERE madrasah_id = ?").bind(mid),
-      db.prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ?").bind(mid),
-      db.prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ?").bind(mid),
-      db.prepare("SELECT * FROM p5ra_grades WHERE madrasah_id = ?").bind(mid),
+      hasPeriod
+        ? db.prepare("SELECT * FROM subject_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
+        : db.prepare("SELECT * FROM subject_grades WHERE madrasah_id = ?").bind(mid),
+      hasPeriod
+        ? db.prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
+        : db.prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ?").bind(mid),
+      hasPeriod
+        ? db.prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
+        : db.prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ?").bind(mid),
+      hasPeriod
+        ? db.prepare("SELECT * FROM p5ra_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
+        : db.prepare("SELECT * FROM p5ra_grades WHERE madrasah_id = ?").bind(mid),
       db.prepare("SELECT * FROM academic_years WHERE madrasah_id = ? ORDER BY tahun ASC, semester ASC").bind(mid),
-      db.prepare("SELECT * FROM login_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid),
-      db.prepare("SELECT * FROM sync_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid),
-      db.prepare("SELECT * FROM api_integrations WHERE madrasah_id IN (?, 'all') ORDER BY updated_at DESC LIMIT 1").bind(mid),
+      admin
+        ? db.prepare("SELECT * FROM login_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid)
+        : db.prepare("SELECT 1 WHERE 0"),
+      admin
+        ? db.prepare("SELECT * FROM sync_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid)
+        : db.prepare("SELECT 1 WHERE 0"),
+      admin
+        ? db.prepare("SELECT * FROM api_integrations WHERE madrasah_id IN (?, 'all') ORDER BY updated_at DESC LIMIT 1").bind(mid)
+        : db.prepare("SELECT 1 WHERE 0"),
     ]);
 
     const configRows = results[0].results.map(mapSchoolConfigRow);
-    const integrationRows = results[18].results.map(mapApiIntegrationRow);
+    const integrationRows = admin ? results[18].results.map((r) => mapApiIntegrationRow(r, false)) : [];
 
     return ok({
       madrasah_id: mid,
@@ -1256,8 +1691,8 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL): Prom
       rapor_wali: results[13].results.map(mapRaporRow),
       p5ra: results[14].results.map(mapP5raRow),
       periods: results[15].results.map(mapPeriodRow),
-      login_logs: results[16].results.map(mapLoginLogRow),
-      sync_logs: results[17].results.map(mapSyncLogRow),
+      login_logs: admin ? results[16].results.map(mapLoginLogRow) : [],
+      sync_logs: admin ? results[17].results.map(mapSyncLogRow) : [],
       integration: integrationRows[0] || null,
     });
   }
@@ -1266,9 +1701,13 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL): Prom
     const body = await readJsonBody(request);
     const mid = requireMadrasahId(url, body);
     if (!mid) return fail("Field/parameter madrasah_id ('mts' atau 'ma') wajib disertakan.");
+    if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
 
     const mode = asStr(body.mode, "seed_if_empty");
     const forceReplace = mode === "replace";
+    if (forceReplace && !isAdminSession(session)) {
+      return fail("Hanya Admin yang berwenang memulihkan/mengganti basis data madrasah.", 403);
+    }
     const stmts: D1PreparedStatement[] = [];
 
     if (forceReplace) {
@@ -1426,7 +1865,7 @@ async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -1458,10 +1897,11 @@ async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<
   return fail("Method tidak didukung pada /api/siswa", 405);
 }
 
-async function handleProfiles(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handleProfiles(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
+    if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak.", 403);
     const role = url.searchParams.get("role");
     const username = url.searchParams.get("username");
     const id = url.searchParams.get("id");
@@ -1489,12 +1929,15 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
+  if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
+  const isAdmin = isAdminSession(session);
 
   if (request.method === "POST") {
+    if (!isAdmin) return fail("Hanya Admin yang dapat menambah atau mereset akun guru.", 403);
     if (body.mode === "reset_all_passwords") {
-      const nextPw = asStr(body.password, "Lodoyo2026");
+      const nextPw = await hashPasswordPBKDF2(asStr(body.password, "Lodoyo2026"));
       await db
         .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
         .bind(nextPw, mid)
@@ -1506,7 +1949,9 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
       if (!normalizeUsername(item.username) || !asStr(item.nama_user ?? item.nama_lengkap).trim()) continue;
-      stmts.push(buildUpsertProfileStmt(db, mid, item));
+      const rawPw = asStr(item.password, "Lodoyo2026").trim() || "Lodoyo2026";
+      const hashedPw = await hashPasswordPBKDF2(rawPw);
+      stmts.push(buildUpsertProfileStmt(db, mid, { ...item, password: hashedPw }));
     }
     if (stmts.length === 0) return fail("Data profil/guru (username & nama_user) tidak lengkap.");
     await runBatchChunked(db, stmts);
@@ -1514,12 +1959,22 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
   }
 
   if (request.method === "PUT" || request.method === "PATCH") {
-    const id = asStr(body.id);
+    const id = asStr(body.id).trim();
     const username = normalizeUsername(body.username);
     if (!id && !username) return fail("id atau username wajib diisi.");
 
+    if (!isAdmin) {
+      const ownsId = Boolean(id && id === session.userId);
+      const ownsUser = Boolean(username && username === normalizeUsername(session.username));
+      if (!ownsId && !ownsUser) {
+        return fail("Anda hanya diizinkan mengubah profil akun Anda sendiri.", 403);
+      }
+    }
+
     if (body.mode === "reset_password") {
-      const nextPw = asStr(body.password, "Lodoyo2026");
+      const rawNextPw = asStr(body.password, "").trim();
+      if (!rawNextPw && !isAdmin) return fail("Kata sandi baru wajib diisi.", 400);
+      const nextPw = await hashPasswordPBKDF2(rawNextPw || "Lodoyo2026");
       if (id) {
         await db
           .prepare("UPDATE profiles SET password = ?, updated_at = datetime('now') WHERE id = ? AND madrasah_id = ?")
@@ -1534,83 +1989,116 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
       return ok({ updated: true }, "Kata sandi berhasil diperbarui.");
     }
 
+    let existing: AnyRecord | null = null;
     if (id) {
-      // Update by ID first (allows username edit if needed)
-      const existing = await db
+      existing = await db
         .prepare("SELECT * FROM profiles WHERE id = ? AND madrasah_id = ? LIMIT 1")
         .bind(id, mid)
         .first<AnyRecord>();
-      if (existing) {
-        const merged = { ...mapProfileRow(existing), ...body, id };
-        const cleanUsername = normalizeUsername(merged.username) || normalizeUsername(existing.username);
-        const cleanNama = asStr(merged.nama_user).trim() || asStr(existing.nama_user).trim();
-        const updateStmts: D1PreparedStatement[] = [
-          db
-            .prepare(
-              `UPDATE profiles SET
-                 username = ?,
-                 password = ?,
-                 nama_user = ?,
-                 nip = ?,
-                 jenis_kelamin = ?,
-                 role = ?,
-                 kelas_diampu = ?,
-                 ttd_url = ?,
-                 is_super_admin = ?,
-                 gelar_depan = ?,
-                 gelar_belakang = ?,
-                 tempat_lahir = ?,
-                 tanggal_lahir = ?,
-                 alamat = ?,
-                 no_wa = ?,
-                 email = ?,
-                 updated_at = datetime('now')
-               WHERE id = ? AND madrasah_id = ?`
-            )
-            .bind(
-              cleanUsername,
-              asStr(merged.password ?? existing.password ?? "Lodoyo2026"),
-              cleanNama,
-              asStr(merged.nip, "-"),
-              asStr(merged.jenis_kelamin, "L"),
-              asStr(merged.role, "guru"),
-              asStr(merged.kelas_diampu, "-"),
-              asNullableStr(merged.ttd_url),
-              asBoolInt(merged.is_super_admin, 0),
-              asNullableStr(merged.gelar_depan),
-              asNullableStr(merged.gelar_belakang),
-              asNullableStr(merged.tempat_lahir),
-              asNullableStr(merged.tanggal_lahir),
-              asNullableStr(merged.alamat),
-              asNullableStr(merged.no_wa),
-              asNullableStr(merged.email),
-              id,
-              mid
-            ),
-        ];
-
-        // Sinkronkan nama guru pada classes & teacher_assignments bila nama_user berubah
-        if (cleanNama && cleanNama !== asStr(existing.nama_user).trim()) {
-          updateStmts.push(
-            db
-              .prepare("UPDATE classes SET wali_guru_nama = ?, updated_at = datetime('now') WHERE wali_kelas_id = ? AND madrasah_id = ?")
-              .bind(cleanNama, id, mid),
-            db
-              .prepare("UPDATE teacher_assignments SET guru_nama = ? WHERE guru_id = ? AND madrasah_id = ?")
-              .bind(cleanNama, id, mid)
-          );
-        }
-
-        await runBatchChunked(db, updateStmts);
-        return ok({ id, username: cleanUsername }, "Profil berhasil diperbarui.");
-      }
+    }
+    if (!existing && username) {
+      existing = await db
+        .prepare("SELECT * FROM profiles WHERE LTRIM(LOWER(TRIM(username)), '@') = ? AND madrasah_id = ? LIMIT 1")
+        .bind(username, mid)
+        .first<AnyRecord>();
     }
 
-    await buildUpsertProfileStmt(db, mid, body).run();
+    if (existing) {
+      const targetId = asStr(existing.id);
+      const merged = { ...mapProfileRow(existing), ...body, id: targetId };
+      const cleanUsername = isAdmin
+        ? (normalizeUsername(merged.username) || normalizeUsername(existing.username))
+        : normalizeUsername(existing.username);
+      const cleanNama = asStr(merged.nama_user).trim() || asStr(existing.nama_user).trim();
+      const safeJk = sanitizeJenisKelamin(
+        body.jenis_kelamin !== undefined && body.jenis_kelamin !== "" ? body.jenis_kelamin : existing.jenis_kelamin,
+        sanitizeJenisKelamin(existing.jenis_kelamin, "L")
+      );
+      const safeRole = isAdmin
+        ? sanitizeRole(merged.role, sanitizeRole(existing.role, "guru"))
+        : sanitizeRole(existing.role, "guru");
+      const safeSuperAdmin = isAdmin
+        ? asBoolInt(merged.is_super_admin, asBoolInt(existing.is_super_admin, 0))
+        : asBoolInt(existing.is_super_admin, 0);
+      const safeKelasDiampu = isAdmin
+        ? asStr(merged.kelas_diampu, asStr(existing.kelas_diampu, "-"))
+        : asStr(existing.kelas_diampu, "-");
+      const incomingPw = typeof body.password === "string" ? body.password.trim() : "";
+      const nextPassword = incomingPw
+        ? await hashPasswordPBKDF2(incomingPw)
+        : asStr(existing.password, "Lodoyo2026");
+
+      const updateStmts: D1PreparedStatement[] = [
+        db
+          .prepare(
+            `UPDATE profiles SET
+               username = ?,
+               password = ?,
+               nama_user = ?,
+               nip = ?,
+               jenis_kelamin = ?,
+               role = ?,
+               kelas_diampu = ?,
+               ttd_url = ?,
+               is_super_admin = ?,
+               gelar_depan = ?,
+               gelar_belakang = ?,
+               tempat_lahir = ?,
+               tanggal_lahir = ?,
+               alamat = ?,
+               no_wa = ?,
+               email = ?,
+               updated_at = datetime('now')
+             WHERE id = ? AND madrasah_id = ?`
+          )
+          .bind(
+            cleanUsername,
+            nextPassword,
+            cleanNama,
+            asStr(merged.nip, "-"),
+            safeJk,
+            safeRole,
+            safeKelasDiampu,
+            asNullableStr(merged.ttd_url),
+            safeSuperAdmin,
+            asNullableStr(merged.gelar_depan),
+            asNullableStr(merged.gelar_belakang),
+            asNullableStr(merged.tempat_lahir),
+            asNullableStr(merged.tanggal_lahir),
+            asNullableStr(merged.alamat),
+            asNullableStr(merged.no_wa),
+            asNullableStr(merged.email),
+            targetId,
+            mid
+          ),
+      ];
+
+      if (cleanNama && cleanNama !== asStr(existing.nama_user).trim()) {
+        updateStmts.push(
+          db
+            .prepare("UPDATE classes SET wali_guru_nama = ?, updated_at = datetime('now') WHERE wali_kelas_id = ? AND madrasah_id = ?")
+            .bind(cleanNama, targetId, mid),
+          db
+            .prepare("UPDATE teacher_assignments SET guru_nama = ? WHERE guru_id = ? AND madrasah_id = ?")
+            .bind(cleanNama, targetId, mid)
+        );
+      }
+
+      await runBatchChunked(db, updateStmts);
+      return ok({ id: targetId, username: cleanUsername }, "Profil berhasil diperbarui.");
+    }
+
+    if (!isAdmin || !asStr(body.nama_user ?? body.nama_lengkap).trim()) {
+      return fail("Akun profil tidak ditemukan di database.", 404);
+    }
+    const rawPw = asStr(body.password, "Lodoyo2026").trim() || "Lodoyo2026";
+    const hashedPw = await hashPasswordPBKDF2(rawPw);
+    await buildUpsertProfileStmt(db, mid, { ...body, password: hashedPw }).run();
     return ok({ saved: true }, "Profil berhasil disimpan.");
   }
 
   if (request.method === "DELETE") {
+    if (!isAdmin) return fail("Hanya Admin yang dapat menghapus akun guru.", 403);
     const id = url.searchParams.get("id") || asStr(body.id);
     if (!id) return fail("Parameter id wajib diisi untuk menghapus guru.");
     await db.batch([
@@ -1624,7 +2112,7 @@ async function handleProfiles(request: Request, db: D1Database, url: URL): Promi
   return fail("Method tidak didukung pada /api/guru", 405);
 }
 
-async function handlePlotting(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handlePlotting(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
@@ -1655,13 +2143,30 @@ async function handlePlotting(request: Request, db: D1Database, url: URL): Promi
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    if (body.mode === "replace_all") {
+      if (!isAdminSession(session)) return fail("Hanya Admin yang dapat mengganti seluruh plotting.", 403);
+      const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [];
+      const stmts: D1PreparedStatement[] = [
+        db.prepare("DELETE FROM teacher_assignments WHERE madrasah_id = ?").bind(mid),
+      ];
+      for (const item of items) {
+        if (!asStr(item.guru_id).trim() || !asStr(item.kode_mapel).trim() || !asStr(item.kelas).trim()) continue;
+        stmts.push(buildUpsertAssignmentStmt(db, mid, item));
+      }
+      await db.batch(stmts);
+      return ok({ count: stmts.length - 1 }, "Seluruh plotting mengajar berhasil diperbarui secara atomik.");
+    }
+
     if (body.mode === "replace_guru") {
       const guruId = asStr(body.guru_id).trim();
       if (!guruId) return fail("guru_id wajib diisi pada mode replace_guru");
+      if (!isAdminSession(session) && guruId !== session.userId) {
+        return fail("Anda hanya dapat mengatur tugas mengajar milik akun sendiri.", 403);
+      }
       const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [];
       const stmts: D1PreparedStatement[] = [
         db.prepare("DELETE FROM teacher_assignments WHERE madrasah_id = ? AND guru_id = ?").bind(mid, guruId),
@@ -1676,7 +2181,7 @@ async function handlePlotting(request: Request, db: D1Database, url: URL): Promi
           })
         );
       }
-      await runBatchChunked(db, stmts);
+      await db.batch(stmts);
       return ok({ count: stmts.length - 1 }, "Tugas mengajar guru berhasil diperbarui.");
     }
 
@@ -1737,7 +2242,7 @@ async function handleHomerooms(request: Request, db: D1Database, url: URL): Prom
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -1754,15 +2259,22 @@ async function handleHomerooms(request: Request, db: D1Database, url: URL): Prom
     const stmts: D1PreparedStatement[] = [];
     const affectedTeacherIds = new Set<string>();
 
+    // Ambil seluruh kelas eksisting dalam 1 query (hindari N+1 SELECT)
+    const existingClassesRes = await db
+      .prepare("SELECT nama_kelas, wali_kelas_id FROM classes WHERE madrasah_id = ?")
+      .bind(mid)
+      .all<{ nama_kelas: string; wali_kelas_id?: string | null }>();
+    const prevWaliByKelas = new Map<string, string>();
+    for (const r of existingClassesRes.results) {
+      if (r.wali_kelas_id) prevWaliByKelas.set(normalizeKelas(asStr(r.nama_kelas)), asStr(r.wali_kelas_id));
+    }
+
     for (const item of items) {
       const k = asStr(item.kelas ?? item.nama_kelas).trim();
       if (!k) continue;
       const normK = normalizeKelas(k);
-      const prevRow = await db
-        .prepare("SELECT wali_kelas_id FROM classes WHERE madrasah_id = ? AND UPPER(nama_kelas) = ? LIMIT 1")
-        .bind(mid, normK)
-        .first<{ wali_kelas_id?: string | null }>();
-      if (prevRow?.wali_kelas_id) affectedTeacherIds.add(asStr(prevRow.wali_kelas_id));
+      const prevWaliId = prevWaliByKelas.get(normK);
+      if (prevWaliId) affectedTeacherIds.add(prevWaliId);
       const nextWaliId = asNullableStr(item.wali_guru_id ?? item.wali_kelas_id);
       if (nextWaliId) affectedTeacherIds.add(nextWaliId);
       stmts.push(buildUpsertHomeroomStmt(db, mid, item));
@@ -1770,18 +2282,23 @@ async function handleHomerooms(request: Request, db: D1Database, url: URL): Prom
     if (stmts.length === 0) return fail("Data kelas/wali kelas (kelas) wajib diisi.");
     await runBatchChunked(db, stmts);
 
-    // Sinkronkan profiles.kelas_diampu untuk guru yang terdampak agar konsisten dengan tabel classes
+    // Sinkronkan profiles.kelas_diampu dengan 1 query SELECT seluruh kelas terbaru
     if (affectedTeacherIds.size > 0) {
+      const updatedClassesRes = await db
+        .prepare("SELECT nama_kelas, wali_kelas_id FROM classes WHERE madrasah_id = ? AND wali_kelas_id IS NOT NULL ORDER BY tingkat ASC, nama_kelas ASC")
+        .bind(mid)
+        .all<{ nama_kelas: string; wali_kelas_id: string }>();
+      const kelasByGuru = new Map<string, string[]>();
+      for (const r of updatedClassesRes.results) {
+        const gid = asStr(r.wali_kelas_id);
+        const arr = kelasByGuru.get(gid) || [];
+        arr.push(normalizeKelas(asStr(r.nama_kelas)));
+        kelasByGuru.set(gid, arr);
+      }
       const profileSyncStmts: D1PreparedStatement[] = [];
       for (const guruId of affectedTeacherIds) {
-        const assignedClasses = await db
-          .prepare("SELECT nama_kelas FROM classes WHERE madrasah_id = ? AND wali_kelas_id = ? ORDER BY tingkat ASC, nama_kelas ASC")
-          .bind(mid, guruId)
-          .all<{ nama_kelas: string }>();
-        const kelasJoined =
-          assignedClasses.results.length > 0
-            ? assignedClasses.results.map((r) => normalizeKelas(asStr(r.nama_kelas))).join(", ")
-            : "-";
+        const assigned = kelasByGuru.get(guruId) || [];
+        const kelasJoined = assigned.length > 0 ? assigned.join(", ") : "-";
         profileSyncStmts.push(
           db
             .prepare("UPDATE profiles SET kelas_diampu = ?, updated_at = datetime('now') WHERE id = ? AND madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
@@ -1799,27 +2316,36 @@ async function handleHomerooms(request: Request, db: D1Database, url: URL): Prom
   if (request.method === "DELETE") {
     const id = url.searchParams.get("id") || asStr(body.id);
     const kelas = url.searchParams.get("kelas") || asStr(body.kelas);
+    if (!id && !kelas) return fail("Parameter id atau kelas wajib disertakan.");
+
+    const existing = id
+      ? await db.prepare("SELECT id, wali_kelas_id FROM classes WHERE id = ? AND madrasah_id = ? LIMIT 1").bind(id, mid).first<{ id: string; wali_kelas_id?: string | null }>()
+      : await db.prepare("SELECT id, wali_kelas_id FROM classes WHERE UPPER(nama_kelas) = ? AND madrasah_id = ? LIMIT 1").bind(normalizeKelas(kelas), mid).first<{ id: string; wali_kelas_id?: string | null }>();
+
     if (id) {
-      await db
-        .prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = '' WHERE id = ? AND madrasah_id = ?")
-        .bind(id, mid)
-        .run();
-      return ok({ cleared: id }, "Wali kelas berhasil dikosongkan.");
+      await db.prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = '' WHERE id = ? AND madrasah_id = ?").bind(id, mid).run();
+    } else {
+      await db.prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = '' WHERE UPPER(nama_kelas) = ? AND madrasah_id = ?").bind(normalizeKelas(kelas), mid).run();
     }
-    if (kelas) {
+
+    if (existing?.wali_kelas_id) {
+      const rem = await db
+        .prepare("SELECT nama_kelas FROM classes WHERE madrasah_id = ? AND wali_kelas_id = ? ORDER BY tingkat ASC, nama_kelas ASC")
+        .bind(mid, existing.wali_kelas_id)
+        .all<{ nama_kelas: string }>();
+      const nextKelasStr = rem.results.length > 0 ? rem.results.map((r) => normalizeKelas(asStr(r.nama_kelas))).join(", ") : "-";
       await db
-        .prepare("UPDATE classes SET wali_kelas_id = NULL, wali_guru_nama = '' WHERE UPPER(nama_kelas) = ? AND madrasah_id = ?")
-        .bind(normalizeKelas(kelas), mid)
+        .prepare("UPDATE profiles SET kelas_diampu = ?, updated_at = datetime('now') WHERE id = ? AND madrasah_id = ? AND role NOT IN ('admin', 'kamad')")
+        .bind(nextKelasStr, existing.wali_kelas_id, mid)
         .run();
-      return ok({ cleared: kelas }, "Wali kelas berhasil dikosongkan.");
     }
-    return fail("Parameter id atau kelas wajib disertakan.");
+    return ok({ cleared: id || kelas }, "Wali kelas berhasil dikosongkan.");
   }
 
   return fail("Method tidak didukung pada /api/homerooms", 405);
 }
 
-async function handleBobot(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handleBobot(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
@@ -1855,14 +2381,29 @@ async function handleBobot(request: Request, db: D1Database, url: URL): Promise<
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
+    const admin = isAdminSession(session);
     for (const item of items) {
-      if (!asStr(item.kode_mapel).trim() || !asStr(item.kelas).trim()) continue;
+      const kodeMapel = asStr(item.kode_mapel).trim();
+      const kelas = asStr(item.kelas).trim();
+      if (!kodeMapel || !kelas) continue;
+      const bf = asNum(item.bobot_formatif, 50);
+      const bsts = asNum(item.bobot_sts, 25);
+      const bsas = asNum(item.bobot_sas, 25);
+      if (bf < 0 || bsts < 0 || bsas < 0 || Math.abs(bf + bsts + bsas - 100) > 0.05) {
+        return fail(`Total bobot (${bf}+${bsts}+${bsas}) untuk ${kodeMapel} kelas ${kelas} harus tepat 100%.`, 400);
+      }
+      if (!admin) {
+        const tahun = asStr(item.tahun_ajaran, "2026/2027");
+        const semester = asStr(item.semester, "1");
+        const lockCheck = await isClassMapelLockedForWrite(db, mid, tahun, semester, kelas, kodeMapel);
+        if (lockCheck.locked) return fail(lockCheck.reason || "Bobot terkunci.", 423);
+      }
       stmts.push(buildUpsertBobotStmt(db, mid, item));
     }
     if (stmts.length === 0) return fail("Data bobot nilai tidak valid.");
@@ -1918,7 +2459,7 @@ async function handleStatusKirim(request: Request, db: D1Database, url: URL): Pr
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -1981,7 +2522,7 @@ async function handleUploadLocks(request: Request, db: D1Database, url: URL): Pr
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -1999,7 +2540,7 @@ async function handleUploadLocks(request: Request, db: D1Database, url: URL): Pr
   return fail("Method tidak didukung pada /api/upload-locks", 405);
 }
 
-async function handleKktp(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handleKktp(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
@@ -2035,14 +2576,23 @@ async function handleKktp(request: Request, db: D1Database, url: URL): Promise<R
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
+    const admin = isAdminSession(session);
     for (const item of items) {
-      if (!asStr(item.kode_mapel).trim() || !asStr(item.kelas).trim()) continue;
+      const kodeMapel = asStr(item.kode_mapel).trim();
+      const kelas = asStr(item.kelas).trim();
+      if (!kodeMapel || !kelas) continue;
+      if (!admin) {
+        const tahun = asStr(item.tahun ?? item.tahun_ajaran, "2026/2027");
+        const semester = asStr(item.semester, "1");
+        const lockCheck = await isClassMapelLockedForWrite(db, mid, tahun, semester, kelas, kodeMapel);
+        if (lockCheck.locked) return fail(lockCheck.reason || "KKTP terkunci.", 423);
+      }
       stmts.push(buildUpsertKktpStmt(db, mid, item));
     }
     if (stmts.length === 0) return fail("Data KKTP tidak valid.");
@@ -2062,7 +2612,7 @@ async function handleKktp(request: Request, db: D1Database, url: URL): Promise<R
   return fail("Method tidak didukung pada /api/kktp", 405);
 }
 
-async function handleNilai(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handleNilai(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
@@ -2104,11 +2654,27 @@ async function handleNilai(request: Request, db: D1Database, url: URL): Promise<
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
+    const admin = isAdminSession(session);
+    if (!admin && items.length > 0) {
+      const checkedKeys = new Set<string>();
+      for (const item of items) {
+        const kodeMapel = asStr(item.kode_mapel).trim();
+        const kelas = asStr(item.kelas ?? body.kelas).trim();
+        const tahun = asStr(item.tahun_ajaran, "2026/2027");
+        const semester = asStr(item.semester, "1");
+        if (!kodeMapel || !kelas) continue;
+        const kKey = `${tahun}::${semester}::${normalizeKelas(kelas)}::${kodeMapel.toUpperCase()}`;
+        if (checkedKeys.has(kKey)) continue;
+        checkedKeys.add(kKey);
+        const lockCheck = await isClassMapelLockedForWrite(db, mid, tahun, semester, kelas, kodeMapel);
+        if (lockCheck.locked) return fail(lockCheck.reason || "Nilai terkunci.", 423);
+      }
+    }
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
       if (!asStr(item.nis).trim() || !asStr(item.kode_mapel).trim()) continue;
@@ -2156,7 +2722,7 @@ async function handleEkskul(request: Request, db: D1Database, url: URL): Promise
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -2232,7 +2798,7 @@ async function handleNilaiEkskul(request: Request, db: D1Database, url: URL): Pr
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -2344,7 +2910,7 @@ async function handleRapor(request: Request, db: D1Database, url: URL): Promise<
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -2407,7 +2973,7 @@ async function handleP5ra(request: Request, db: D1Database, url: URL): Promise<R
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -2459,22 +3025,13 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
   if (!kelas) return fail("Parameter kelas wajib diisi");
 
   const kelasKey = kelas.replace(/[\s\-_.]+/g, "");
-  const [siswaRes, mapelRes, nilaiRes, waliRes, ekskulRes, kktpRes] = await db.batch([
+  const [siswaRes, mapelRes, kktpRes] = await db.batch([
     db
       .prepare(
         `SELECT * FROM students WHERE madrasah_id = ? AND UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', '')) = ? ORDER BY nama_siswa ASC`
       )
       .bind(mid, kelasKey),
     db.prepare("SELECT * FROM subjects WHERE madrasah_id = ? ORDER BY urutan ASC, kode_mapel ASC").bind(mid),
-    db
-      .prepare("SELECT * FROM subject_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
-      .bind(mid, tahun, semester),
-    db
-      .prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
-      .bind(mid, tahun, semester),
-    db
-      .prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
-      .bind(mid, tahun, semester),
     db
       .prepare(
         "SELECT * FROM kktp_configs WHERE madrasah_id = ? AND UPPER(kelas) = ? AND tahun = ? AND semester = ?"
@@ -2495,7 +3052,22 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
     });
   }
 
-  const nisSet = new Set(siswaList.map((s) => s.nis));
+  // Query hanya baris milik siswa kelas ini (bukan seluruh madrasah)
+  const nisList = siswaList.map((s) => s.nis);
+  const nisPlaceholders = nisList.map(() => "?").join(", ");
+  const [nilaiRes, waliRes, ekskulRes] = await db.batch([
+    db
+      .prepare(`SELECT * FROM subject_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND nis IN (${nisPlaceholders})`)
+      .bind(mid, tahun, semester, ...nisList),
+    db
+      .prepare(`SELECT * FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND nis IN (${nisPlaceholders})`)
+      .bind(mid, tahun, semester, ...nisList),
+    db
+      .prepare(`SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND nis IN (${nisPlaceholders})`)
+      .bind(mid, tahun, semester, ...nisList),
+  ]);
+
+  const nisSet = new Set(nisList);
   const nilaiMap = new Map<string, ReturnType<typeof mapNilaiRow>>();
   for (const row of nilaiRes.results) {
     const n = mapNilaiRow(row);
@@ -2513,7 +3085,7 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
   const ekskulByNis = new Map<string, { nama: string; nilai: string; materi: string }[]>();
   for (const row of ekskulRes.results) {
     const e = mapNilaiEkskulRow(row);
-    if (nisSet.has(e.nis) && e.nama_ekskul && e.predikat) {
+    if (nisSet.has(e.nis) && e.checked !== false && e.nama_ekskul && e.predikat) {
       const arr = ekskulByNis.get(e.nis) || [];
       arr.push({ nama: e.nama_ekskul, nilai: e.predikat, materi: e.keterangan || "-" });
       ekskulByNis.set(e.nis, arr);
@@ -2538,17 +3110,37 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
       const rec = nilaiMap.get(`${siswa.nis}::${kodeLower}`);
       const kkmEfektif = kkmByMapel.get(kodeLower) ?? m.kkm ?? 75;
 
+      // Hanya masukkan lingkup materi yang benar-benar memiliki nilai PH > 0 dan bukan placeholder
       const mat: string[] = [];
-      if (rec?.materi_1) mat.push(rec.materi_1);
-      if (rec?.materi_2) mat.push(rec.materi_2);
-      if (rec?.materi_3) mat.push(rec.materi_3);
-      if (rec?.materi_4) mat.push(rec.materi_4);
-      if (rec?.materi_5) mat.push(rec.materi_5);
-      if (rec?.materi_6) mat.push(rec.materi_6);
+      const phSlots: Array<{ score: number; materi?: string }> = [
+        { score: Number(rec?.nilai_harian_1) || 0, materi: rec?.materi_1 },
+        { score: Number(rec?.nilai_harian_2) || 0, materi: rec?.materi_2 },
+        { score: Number(rec?.nilai_harian_3) || 0, materi: rec?.materi_3 },
+        { score: Number(rec?.nilai_harian_4) || 0, materi: rec?.materi_4 },
+        { score: Number(rec?.nilai_harian_5) || 0, materi: rec?.materi_5 },
+        { score: Number(rec?.nilai_harian_6) || 0, materi: rec?.materi_6 },
+      ];
+      for (const slot of phSlots) {
+        if (slot.score > 0) {
+          const clean = cleanMateriText(slot.materi);
+          if (clean) mat.push(clean);
+        }
+      }
 
       const na = rec?.nilai_akhir ? Math.round(rec.nilai_akhir) : 0;
       const naMurni = rec?.nilai_akhir_murni ? Math.round(rec.nilai_akhir_murni) : na;
-      const hasScore = Boolean(na > 0 || (rec && (rec.nilai_harian_1 > 0 || rec.nilai_uts > 0 || rec.nilai_uas > 0)));
+      const hasScore = Boolean(
+        na > 0 ||
+          (rec &&
+            (rec.nilai_harian_1 > 0 ||
+              rec.nilai_harian_2 > 0 ||
+              rec.nilai_harian_3 > 0 ||
+              rec.nilai_harian_4 > 0 ||
+              (rec.nilai_harian_5 ?? 0) > 0 ||
+              (rec.nilai_harian_6 ?? 0) > 0 ||
+              rec.nilai_uts > 0 ||
+              rec.nilai_uas > 0))
+      );
       const lm = rec?.rata_harian_murni ?? 0;
 
       mapelDetails[m.kode_mapel] = {
@@ -2618,10 +3210,13 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
     rankByNis.set(cur.nis, currentRank);
   }
 
-  const dataSiswa = rawSiswa.map(({ _mapelCount, _exactAvg, ...rest }) => ({
-    ...rest,
-    ranking: _mapelCount > 0 ? (rankByNis.get(rest.nis) ?? 0) : 0,
-  }));
+  const dataSiswa = rawSiswa.map(({ _mapelCount, _exactAvg, ...rest }) => {
+    const rawRank = _mapelCount > 0 ? (rankByNis.get(rest.nis) ?? 0) : 0;
+    return {
+      ...rest,
+      ranking: rawRank >= 1 && rawRank <= 10 ? rawRank : 0,
+    };
+  });
 
   const classAverageMapel: Record<string, number> = {};
   for (const m of legerMapelList) {
@@ -2662,7 +3257,7 @@ async function handleSchoolConfig(request: Request, db: D1Database, url: URL): P
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "PUT" || request.method === "POST") {
@@ -2687,7 +3282,7 @@ async function handlePeriods(request: Request, db: D1Database, url: URL): Promis
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
@@ -2754,7 +3349,7 @@ async function handleMapel(request: Request, db: D1Database, url: URL): Promise<
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST") {
@@ -2836,12 +3431,13 @@ async function handleLoginLogs(request: Request, db: D1Database, url: URL): Prom
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST") {
     const id = asStr(body.id) || makeId("log");
-    const ts = asStr(body.timestamp, new Date().toISOString());
+    const isoNow = new Date().toISOString();
+    const displayTs = asStr(body.timestamp, isoNow);
     await db
       .prepare(
         `INSERT INTO login_logs (id, madrasah_id, user_id, nama_user, username, role, status, browser_device, ip_address, timestamp, created_at)
@@ -2857,8 +3453,8 @@ async function handleLoginLogs(request: Request, db: D1Database, url: URL): Prom
         asStr(body.status) === "failed" ? "failed" : "success",
         asStr(body.browser_device),
         asNullableStr(body.ip_address),
-        ts,
-        ts
+        displayTs,
+        isoNow
       )
       .run();
     return ok({ id }, "Log login dicatat.");
@@ -2885,7 +3481,7 @@ async function handleSyncLogs(request: Request, db: D1Database, url: URL): Promi
   }
 
   const body = await readJsonBody(request);
-  const mid = requireMadrasahId(url, body);
+  const mid = requireMadrasahId(url, body, true);
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST") {
@@ -3078,7 +3674,7 @@ async function fetchD1IntegrationConfig(db: D1Database, madrasahId: MadrasahId) 
     .first();
 
   if (row) {
-    return mapApiIntegrationRow(row);
+    return mapApiIntegrationRow(row, true);
   }
 
   return {
@@ -3086,7 +3682,7 @@ async function fetchD1IntegrationConfig(db: D1Database, madrasahId: MadrasahId) 
     madrasah_id: madrasahId,
     target_name: "SI-NUSA Portal (Pusat)",
     endpoint_url: "https://si-nusa.com/api/v1/sync-grades",
-    secret_token: "sinusa_sec_token_live_9f83a4c2e1",
+    secret_token: "",
     is_active: true,
     auto_sync_on_send: false,
   };
@@ -3114,7 +3710,7 @@ async function processWithConcurrency<T, R>(
 
 async function handleSyncToSiNusa(request: Request, db: D1Database, url: URL): Promise<Response> {
   const secHeaders: Record<string, string> = {
-    ...CORS_HEADERS,
+    ...activeRequestCorsHeaders,
     "Cache-Control": "no-store, no-cache, must-revalidate",
     "X-Content-Type-Options": "nosniff",
   };
@@ -3149,7 +3745,9 @@ async function handleSyncToSiNusa(request: Request, db: D1Database, url: URL): P
 
     const serverConfig = await fetchD1IntegrationConfig(db, madrasahId);
     const endpointUrl = asStr(body.endpoint_url || serverConfig.endpoint_url).trim();
-    const secretToken = asStr(body.secret_token || serverConfig.secret_token).trim();
+    // Cegah eksfiltrasi token SSRF: jangan teruskan serverConfig.secret_token ke endpoint_url berbeda
+    const isSameConfiguredEndpoint = endpointUrl === asStr(serverConfig.endpoint_url).trim();
+    const secretToken = asStr(body.secret_token || (isSameConfiguredEndpoint ? serverConfig.secret_token : "")).trim();
 
     const urlCheck = validateSyncEndpointUrl(endpointUrl);
     if (!urlCheck.valid) {
@@ -3227,10 +3825,7 @@ async function handleSyncToSiNusa(request: Request, db: D1Database, url: URL): P
       payloads,
       SINUSA_MAX_CONCURRENCY,
       async (item) => {
-        const nowStr = new Date().toLocaleString("id-ID", {
-          dateStyle: "medium",
-          timeStyle: "short",
-        });
+        const nowStr = new Date().toISOString();
         const logId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
         try {
@@ -3361,9 +3956,10 @@ async function handleSyncToSiNusa(request: Request, db: D1Database, url: URL): P
 
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
+  activeRequestCorsHeaders = getCorsHeaders(request);
 
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: activeRequestCorsHeaders });
   }
 
   if (!env || !env.DB) {
@@ -3380,31 +3976,81 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     .toLowerCase();
 
   try {
+    // Public routes (tanpa sesi)
     switch (route) {
       case "":
       case "health":
         return await handleHealth(env.DB);
+      case "public/summary":
+        return await handlePublicSummary(env.DB);
+      case "auth/login":
+        return await handleAuthLogin(request, env.DB, env, url);
+      case "auth/logout":
+        return await handleAuthLogout(url);
+      case "auth/me":
+        return await handleAuthMe(request, env.DB, env, url);
+      case "login-logs":
+        if (request.method === "POST") {
+          return await handleLoginLogs(request, env.DB, url);
+        }
+        break;
+    }
+
+    // Semua endpoint lain WAJIB memiliki sesi tertanda-tangan yang sah
+    const session = await getRequestSession(request, env, url);
+    if (!session) {
+      return fail("Sesi autentikasi diperlukan. Silakan login kembali.", 401);
+    }
+
+    const admin = isAdminSession(session);
+    const isMutating = request.method !== "GET";
+    const queryMid = requireMadrasahId(url);
+    if (queryMid && !canAccessMadrasah(session, queryMid)) {
+      return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
+    }
+
+    // Pembatasan RBAC Admin-only untuk mutasi sensitif & endpoint audit
+    const adminOnlyMutationRoutes = new Set([
+      "siswa",
+      "school-config",
+      "periods",
+      "mapel",
+      "ekskul",
+      "homerooms",
+      "login-logs",
+      "sync-logs",
+      "api-integrations",
+      "admin/sync-to-si-nusa",
+    ]);
+    if (isMutating && adminOnlyMutationRoutes.has(route) && !admin) {
+      return fail("Hanya Admin Madrasah yang berwenang melakukan perubahan ini.", 403);
+    }
+    if ((route === "api-integrations" || route === "admin/sync-to-si-nusa" || route === "login-logs" || route === "sync-logs") && !admin) {
+      return fail("Endpoint ini hanya dapat diakses oleh Admin Madrasah.", 403);
+    }
+
+    switch (route) {
       case "bootstrap":
-        return await handleBootstrap(request, env.DB, url);
+        return await handleBootstrap(request, env.DB, url, session);
       case "siswa":
         return await handleSiswa(request, env.DB, url);
       case "guru":
       case "profiles":
-        return await handleProfiles(request, env.DB, url);
+        return await handleProfiles(request, env.DB, url, session);
       case "plotting":
-        return await handlePlotting(request, env.DB, url);
+        return await handlePlotting(request, env.DB, url, session);
       case "homerooms":
         return await handleHomerooms(request, env.DB, url);
       case "bobot":
-        return await handleBobot(request, env.DB, url);
+        return await handleBobot(request, env.DB, url, session);
       case "status-kirim":
         return await handleStatusKirim(request, env.DB, url);
       case "upload-locks":
         return await handleUploadLocks(request, env.DB, url);
       case "kktp":
-        return await handleKktp(request, env.DB, url);
+        return await handleKktp(request, env.DB, url, session);
       case "nilai":
-        return await handleNilai(request, env.DB, url);
+        return await handleNilai(request, env.DB, url, session);
       case "ekskul":
         return await handleEkskul(request, env.DB, url);
       case "nilai-ekskul":

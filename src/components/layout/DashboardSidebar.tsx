@@ -236,8 +236,8 @@ export default function DashboardSidebar({
                               <span
                                 className={`inline-block w-2 h-2 rounded-full shrink-0 ${
                                   item.dotTone === "danger"
-                                    ? "bg-red-600 ring-2 ring-red-100"
-                                    : "bg-amber-500 ring-2 ring-amber-100"
+                                    ? "bg-red-600 ring-2 ring-[var(--mcm-surface)]"
+                                    : "bg-amber-500 ring-2 ring-[var(--mcm-surface)]"
                                 }`}
                                 title={dotLabel}
                                 aria-label={dotLabel}

@@ -206,6 +206,19 @@ export function parseCellValue(val: any): ParsedCellValue {
     return { isBlank: false, isDelete: true, isInvalid: false, numericValue: null, rawString: str };
   }
 
+  // Tolak format ribuan Indonesia (mis. "1.000") agar tidak keliru dibaca sebagai 1
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(str)) {
+    const thousandsVal = Number(str.replace(/\./g, ""));
+    return {
+      isBlank: false,
+      isDelete: false,
+      isInvalid: true,
+      numericValue: thousandsVal,
+      rawString: str,
+      errorMessage: `Nilai ${str} (${thousandsVal}) di luar rentang sah (0 - 100)`,
+    };
+  }
+
   // Dukungan desimal koma Indonesia (mis. "85,5" -> 85.5)
   const normalizedNumStr = /^-?\d+,\d+$/.test(str) ? str.replace(",", ".") : str;
 
@@ -849,7 +862,7 @@ export function applyImportDiff(
     if (h6 > 0) { tot += h6; count++; }
 
     const avg = count > 0 ? tot / count : 0;
-    const rataHarianMurni = count > 0 ? Math.round(avg) : 0;
+    const rataHarianMurni = count > 0 ? Math.round(avg + 1e-9) : 0;
     const uts = Number(item.nilai_uts) || 0;
     const uas = Number(item.nilai_uas) || 0;
     const hasComponentScore = count > 0 || uts > 0 || uas > 0;
@@ -859,11 +872,11 @@ export function applyImportDiff(
     let isManualNa = false;
 
     if (hasComponentScore) {
-      na = Math.round(Math.min(100, Math.max(0, (avg * wFormatif) + (uts * wSts) + (uas * wSas))));
+      na = Math.round(Math.min(100, Math.max(0, (avg * wFormatif) + (uts * wSts) + (uas * wSas))) + 1e-9);
       predikat = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
       isManualNa = false;
     } else if ((item.is_manual_na || (Number(item.nilai_akhir) || 0) > 0) && (Number(item.nilai_akhir) || 0) > 0) {
-      na = Math.round(Math.min(100, Math.max(0, Number(item.nilai_akhir) || 0)));
+      na = Math.round(Math.min(100, Math.max(0, Number(item.nilai_akhir) || 0)) + 1e-9);
       predikat = na >= 90 ? "A" : na >= 80 ? "B" : na >= 70 ? "C" : "D";
       isManualNa = true;
     }

@@ -81,8 +81,13 @@ export default function RaporWaliTable({
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    // Batalkan auto-save timer basi saat berganti kelas/semester agar tidak menimpa kelas baru
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setData(initialData);
-  }, [initialData]);
+  }, [initialData, kelas, semester]);
 
   useEffect(() => {
     return () => {

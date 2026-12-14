@@ -358,7 +358,7 @@ export default function SessionLockModal({
                         value={mapelSearch}
                         onChange={(e) => setMapelSearch(e.target.value)}
                         placeholder="Cari mata pelajaran..."
-                        className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-emerald-500"
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                   )}
@@ -374,7 +374,7 @@ export default function SessionLockModal({
                       const isActive =
                         activeMapelObj?.kode.toLowerCase() === m.kode.toLowerCase();
                       const count = countByMapel.get(m.kode.toLowerCase()) || 0;
-                      const kkm = m.kkm || getStandardKKM(m.kode, m.nama);
+                      const kkm = m.kkm && m.kkm >= 60 ? m.kkm : getStandardKKM(m.kode, m.nama);
 
                       return (
                         <button
@@ -514,7 +514,7 @@ export default function SessionLockModal({
                       Kelas tidak ditemukan.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {filteredKelas.map((k) => {
                         const isChecked =
                           Boolean(activeMapelObj) &&
@@ -524,14 +524,15 @@ export default function SessionLockModal({
                           <button
                             key={k}
                             type="button"
+                            title={`Kelas ${k}`}
                             onClick={() => toggleKelasForActiveMapel(k)}
-                            className={`px-2.5 py-2 rounded-lg border text-xs font-bold transition flex items-center justify-between gap-1.5 ${
+                            className={`min-h-[44px] px-3 py-2 rounded-lg border text-xs font-bold transition flex items-center justify-between gap-2 ${
                               isChecked
                                 ? "bg-emerald-50 text-emerald-950 border-emerald-500 ring-1 ring-emerald-500/30 shadow-2xs"
-                                : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-slate-50"
+                                : "bg-white text-slate-800 border-slate-200 hover:border-emerald-300 hover:bg-slate-50"
                             }`}
                           >
-                            <span className="truncate">Kelas {k}</span>
+                            <span className="whitespace-nowrap">Kelas {k}</span>
                             <span
                               className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
                                 isChecked

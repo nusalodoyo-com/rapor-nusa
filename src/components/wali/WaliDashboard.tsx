@@ -289,6 +289,11 @@ export default function WaliDashboard({
 
   // Muat ulang data saat kelas / periode / madrasah berubah
   useEffect(() => {
+    if (p5raTimerRef.current) {
+      clearTimeout(p5raTimerRef.current);
+      p5raTimerRef.current = null;
+    }
+    setPreviewReviewed(false);
     if (!activeKelas) {
       setRekapKirim([]);
       setDataWali([]);

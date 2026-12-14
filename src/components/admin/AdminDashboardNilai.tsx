@@ -210,6 +210,14 @@ export function AdminDashboardNilai({
     description?: string;
   } | null>(null);
 
+  // Reset filter & detail modal saat pindah madrasah (MTs <-> MA) agar tidak muncul empty state palsu
+  useEffect(() => {
+    setStatusFilter("all");
+    setTingkatFilter("all");
+    setSearchQuery("");
+    setDetailState(null);
+  }, [madrasahId]);
+
   // Hydrate persisted view preference per user
   useEffect(() => {
     try {
@@ -1353,21 +1361,23 @@ export function AdminDashboardNilai({
                                 </Badge>
                               </td>
 
-                              {mapelHeaders.map(m => {
-                                const item = k.details.find(
-                                  d => d.kode_mapel.toLowerCase() === m.kode.toLowerCase()
+                              {(() => {
+                                const detailByKode = new Map(
+                                  k.details.map((d) => [d.kode_mapel.toLowerCase(), d])
                                 );
-                                const isFull = item?.status === "lengkap";
-                                const isHalf = item?.status === "sebagian";
-                                const isOverdueCell = isPastDeadline && !isFull;
+                                return mapelHeaders.map(m => {
+                                  const item = detailByKode.get(m.kode.toLowerCase());
+                                  const isFull = item?.status === "lengkap";
+                                  const isHalf = item?.status === "sebagian";
+                                  const isOverdueCell = isPastDeadline && !isFull;
 
-                                const cellStyle = isFull
-                                  ? "bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)] border-[var(--mcm-success-border)] hover:bg-emerald-100"
-                                  : isOverdueCell
-                                  ? "bg-[var(--mcm-danger-bg)] text-[var(--mcm-danger-text)] border-[var(--mcm-danger-border)] hover:bg-red-100"
-                                  : isHalf
-                                  ? "bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border-[var(--mcm-warning-border)] hover:bg-amber-100"
-                                  : "bg-[var(--mcm-neutral-bg)] text-[var(--mcm-neutral-text)] border-[var(--mcm-neutral-border)] hover:bg-slate-200/70";
+                                  const cellStyle = isFull
+                                    ? "bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)] border-[var(--mcm-success-border)] hover:brightness-95"
+                                    : isOverdueCell
+                                    ? "bg-[var(--mcm-danger-bg)] text-[var(--mcm-danger-text)] border-[var(--mcm-danger-border)] hover:brightness-95"
+                                    : isHalf
+                                    ? "bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border-[var(--mcm-warning-border)] hover:brightness-95"
+                                    : "bg-[var(--mcm-neutral-bg)] text-[var(--mcm-neutral-text)] border-[var(--mcm-neutral-border)] hover:brightness-95";
 
                                 const statusText = isFull
                                   ? "Lengkap"
@@ -1417,7 +1427,8 @@ export function AdminDashboardNilai({
                                     </button>
                                   </td>
                                 );
-                              })}
+                                });
+                              })()}
                             </tr>
                           );
                         })}

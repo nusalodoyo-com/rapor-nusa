@@ -203,13 +203,22 @@ function toBool(v: unknown, defaultVal = false): boolean {
 }
 
 let d1WriteQueue: Promise<void> = Promise.resolve();
+let pendingD1Writes = 0;
+
+export function getPendingD1WriteCount(): number {
+  return pendingD1Writes;
+}
 
 function enqueueD1Write(task: () => Promise<void>): void {
   if (!isD1Configured) return;
+  pendingD1Writes++;
   d1WriteQueue = d1WriteQueue
     .catch(() => {})
     .then(task)
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      pendingD1Writes = Math.max(0, pendingD1Writes - 1);
+    });
 }
 
 export async function flushD1Writes(): Promise<void> {
@@ -235,9 +244,71 @@ function syncD1(
           : d1Client.del(path, body);
     const res = await req;
     if (!res.success && res.status && res.status >= 400) {
-      console.warn(`D1 sync [${method} ${path}] note:`, res.message);
+      console.warn(`D1 sync [${method} ${path}] failed (${res.status}):`, res.message);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("rapor-d1-sync-error", {
+            detail: { method, path, status: res.status, message: res.message },
+          })
+        );
+      }
     }
   });
+}
+
+export async function fetchPublicSummary(): Promise<{
+  mts: { config: SchoolConfig; siswaCount: number; kelasCount: number };
+  ma: { config: SchoolConfig; siswaCount: number; kelasCount: number };
+} | null> {
+  if (!isD1Configured) return null;
+  const res = await d1Client.get<{
+    mts?: { config?: SchoolConfig | null; siswaCount?: number; kelasCount?: number };
+    ma?: { config?: SchoolConfig | null; siswaCount?: number; kelasCount?: number };
+  }>("/api/public/summary");
+  if (!res.success || !res.data) return null;
+  return {
+    mts: {
+      config: res.data.mts?.config || getSchoolConfig("mts"),
+      siswaCount: res.data.mts?.siswaCount ?? getAllSiswa("mts").length,
+      kelasCount: res.data.mts?.kelasCount ?? getDropdownOptions("mts").kelas.length,
+    },
+    ma: {
+      config: res.data.ma?.config || getSchoolConfig("ma"),
+      siswaCount: res.data.ma?.siswaCount ?? getAllSiswa("ma").length,
+      kelasCount: res.data.ma?.kelasCount ?? getDropdownOptions("ma").kelas.length,
+    },
+  };
+}
+
+export async function fetchServerSession(): Promise<{
+  authenticated: boolean;
+  available: boolean;
+  user?: User;
+  madrasahId?: MadrasahId;
+}> {
+  if (!isD1Configured) return { authenticated: false, available: false };
+  const res = await d1Client.get<{ user?: User; session?: { madrasahId?: MadrasahId } }>("/api/auth/me");
+  if (res.status === 404 || res.status === 0) {
+    return { authenticated: false, available: false };
+  }
+  if (!res.success || !res.data?.user) {
+    return { authenticated: false, available: true };
+  }
+  return {
+    authenticated: true,
+    available: true,
+    user: res.data.user,
+    madrasahId: res.data.session?.madrasahId || res.data.user.madrasah_id,
+  };
+}
+
+export async function logoutServerSession(): Promise<void> {
+  if (!isD1Configured) return;
+  try {
+    await d1Client.post("/api/auth/logout", {});
+  } catch {
+    // Abaikan error jaringan saat logout
+  }
 }
 
 // =====================================================================
@@ -267,7 +338,12 @@ export function invalidateQueryCache(prefixPattern?: string): void {
     return;
   }
   for (const key of memoryCache.keys()) {
-    if (key.includes(prefixPattern)) {
+    if (
+      key === prefixPattern ||
+      key.startsWith(`${prefixPattern}:`) ||
+      key.includes(`:${prefixPattern}:`) ||
+      key.endsWith(`:${prefixPattern}`)
+    ) {
       memoryCache.delete(key);
     }
   }
@@ -892,8 +968,47 @@ export async function loginUser(
   const uInput = normalizeUsername(username);
   const pInput = pass.trim();
 
-  // Super Administrator Tunggal Web (Akses Terpadu MTs & MA)
-  // admin_mts dan admin_ma dipisahkan agar tetap terisolasi per madrasah melalui keys.USERS
+  // 1. Prioritaskan autentikasi server-side (/api/auth/login -> HttpOnly cookie)
+  if (isD1Configured) {
+    await flushD1Writes();
+    const authRes = await d1Client.post<{ user?: User }>("/api/auth/login", {
+      madrasah_id: madrasahId,
+      username: username.trim(),
+      password: pInput,
+    });
+
+    // Jika endpoint /api/auth/login aktif (bukan 404/offline local dev)
+    if (authRes.status !== 404 && authRes.status !== 0) {
+      if (!authRes.success || !authRes.data?.user) {
+        recordLoginLog(madrasahId, { nama_user: uInput || "Pengguna", username: uInput, role: "guru" }, "failed");
+        return { success: false, message: authRes.message || "Username atau kata sandi salah!" };
+      }
+
+      // Hidrasi data madrasah setelah cookie sesi sah terpasang
+      await hydrateFromD1(madrasahId, { force: true });
+      const serverUser = authRes.data.user;
+      const enrichedUser = serverUser.is_super_admin
+        ? serverUser
+        : enrichUserWithHomeroom(madrasahId, serverUser);
+      recordLoginLog(madrasahId, enrichedUser, "success");
+
+      const isAdm = isAdminUser(enrichedUser);
+      const isKmd = enrichedUser.role === "kamad";
+      const isWl = isAdm || enrichedUser.role === "wali_kelas" || enrichedUser.role === "guru_walikelas";
+      const isGr = isAdm || enrichedUser.role === "guru" || enrichedUser.role === "guru_walikelas";
+
+      return {
+        success: true,
+        user: enrichedUser,
+        isGuru: isGr,
+        isWali: isWl,
+        isAdmin: isAdm,
+        isKamad: isKmd,
+      };
+    }
+  }
+
+  // Fallback lokal (hanya saat `next dev` tanpa Cloudflare Pages Functions /api/auth/login)
   const isSuperAdminAlias =
     uInput === "admin" ||
     uInput === "superadmin" ||
@@ -926,7 +1041,6 @@ export async function loginUser(
   }
 
   if (isD1Configured) {
-    await flushD1Writes();
     if (!d1HydratedMap.get(madrasahId)) {
       await hydrateFromD1(madrasahId);
     }
@@ -1198,11 +1312,15 @@ export function resetAllTeachersPassword(
 export function updateUserProfile(
   madrasahId: MadrasahId,
   userId: string,
-  profile: Partial<User>
+  profile: Partial<User>,
+  options?: { skipSyncD1?: boolean }
 ): { success: boolean; message: string; user?: User } {
   const keys = getStorageKeys(madrasahId);
   const all = getAllUsers(madrasahId);
-  const idx = all.findIndex((u) => u.id === userId);
+  const normProfileUser = profile.username ? normalizeUsername(profile.username) : "";
+  const idx = all.findIndex(
+    (u) => u.id === userId || (normProfileUser && normalizeUsername(u.username) === normProfileUser)
+  );
   if (idx < 0) return { success: false, message: "Pengguna tidak ditemukan!" };
 
   const hasEmailField = profile.email !== undefined;
@@ -1226,9 +1344,17 @@ export function updateUserProfile(
     }
   }
 
+  const resolvedJk: "L" | "P" =
+    profile.jenis_kelamin === "P" || profile.jenis_kelamin === "L"
+      ? profile.jenis_kelamin
+      : all[idx].jenis_kelamin === "P"
+        ? "P"
+        : "L";
+
   const nextUser: User = {
     ...all[idx],
     ...profile,
+    jenis_kelamin: resolvedJk,
     ...(hasEmailField ? { email: cleanEmail } : {}),
   };
 
@@ -1237,10 +1363,11 @@ export function updateUserProfile(
 
   if (profile.nama_user && profile.nama_user.trim()) {
     const cleanName = profile.nama_user.trim();
+    const targetUid = all[idx].id;
     const homerooms = getHomeroomAssignments(madrasahId);
     let hChanged = false;
     const updatedHomerooms = homerooms.map((h) => {
-      if (h.wali_guru_id === userId && h.wali_guru_nama !== cleanName) {
+      if (h.wali_guru_id === targetUid && h.wali_guru_nama !== cleanName) {
         hChanged = true;
         return { ...h, wali_guru_nama: cleanName };
       }
@@ -1251,7 +1378,7 @@ export function updateUserProfile(
     const assignments = getTeacherAssignments(madrasahId);
     let aChanged = false;
     const updatedAssignments = assignments.map((a) => {
-      if (a.guru_id === userId && a.guru_nama !== cleanName) {
+      if (a.guru_id === targetUid && a.guru_nama !== cleanName) {
         aChanged = true;
         return { ...a, guru_nama: cleanName };
       }
@@ -1262,14 +1389,42 @@ export function updateUserProfile(
 
   invalidateQueryCache(madrasahId);
 
-  syncD1("PUT", "/api/profiles", {
-    ...all[idx],
-    madrasah_id: madrasahId,
-  });
+  if (!options?.skipSyncD1) {
+    const { password: _omitPw, ...safeProfilePayload } = all[idx];
+    void _omitPw;
+    syncD1("PUT", "/api/profiles", {
+      ...safeProfilePayload,
+      madrasah_id: madrasahId,
+    });
+  }
 
   // Re-enrich dengan homerooms agar simpan profil tidak pernah mencabut peran Wali Kelas
   const enriched = enrichUserWithHomeroom(madrasahId, all[idx]);
   return { success: true, message: "Identitas profil berhasil diperbarui!", user: enriched };
+}
+
+export async function updateUserProfileAsync(
+  madrasahId: MadrasahId,
+  userId: string,
+  profile: Partial<User>
+): Promise<{ success: boolean; message: string; user?: User }> {
+  const localRes = updateUserProfile(madrasahId, userId, profile, { skipSyncD1: true });
+  if (!localRes.success || !localRes.user) return localRes;
+  if (!isD1Configured) return localRes;
+
+  const { password: _omitPw, ...safePayload } = localRes.user;
+  void _omitPw;
+  const res = await d1Client.put("/api/profiles", {
+    ...safePayload,
+    madrasah_id: madrasahId,
+  });
+  if (!res.success && res.status && res.status !== 404 && res.status !== 0) {
+    return {
+      success: false,
+      message: res.message || `Gagal menyimpan profil ke server (HTTP ${res.status}).`,
+    };
+  }
+  return localRes;
 }
 
 export function changeUserPassword(
@@ -1330,13 +1485,12 @@ export function saveTeacherAssignments(
       madrasah_id: madrasahId,
       all: true,
     });
-  } else if (isD1Configured) {
-    enqueueD1Write(async () => {
-      await d1Client.del("/api/plotting", { madrasah_id: madrasahId, all: true });
-      await d1Client.post("/api/plotting", {
-        madrasah_id: madrasahId,
-        items: assignments,
-      });
+  } else {
+    // Atomik 1 request replace_all (hindari jendela data kosong antara DELETE dan POST)
+    syncD1("PUT", "/api/plotting", {
+      madrasah_id: madrasahId,
+      mode: "replace_all",
+      items: assignments,
     });
   }
 }
@@ -2834,16 +2988,23 @@ export function simpanNilaiBatch(
     const kodeLower = kodeMapel.toLowerCase();
     const isLangDev = isLanguageDevMapel(kodeMapel);
     const mapelObj = getMapelList(madrasahId).find((m) => m.kode_mapel.toLowerCase() === kodeLower);
-    const kkm = mapelObj?.kkm || getStandardKKM(kodeMapel, mapelObj?.nama_mapel);
+    const sampleNis = dataNilai[0]?.nis;
+    const sampleSiswa = sampleNis ? getAllSiswa(madrasahId).find((s) => s.nis === sampleNis) : undefined;
+    const sampleKelas = sampleSiswa?.kelas ? normalizeKelas(sampleSiswa.kelas) : "";
+    const kktpCfg = sampleKelas
+      ? getKKTPConfig(madrasahId, kodeMapel, sampleKelas, tahun, semester, mapelObj?.nama_mapel)
+      : undefined;
+    const kkm = kktpCfg?.nilai_tuntas_minimal ?? mapelObj?.kkm ?? getStandardKKM(kodeMapel, mapelObj?.nama_mapel);
 
     let effectiveBobot: Partial<BobotNilai> | undefined = bobot;
-    if (!effectiveBobot && dataNilai.length > 0) {
-      const sampleNis = dataNilai[0]?.nis;
-      const sampleSiswa = sampleNis ? getAllSiswa(madrasahId).find((s) => s.nis === sampleNis) : undefined;
-      if (sampleSiswa?.kelas) {
-        effectiveBobot = getBobotNilai(madrasahId, "", kodeMapel, sampleSiswa.kelas, tahun, semester);
-      }
+    if (!effectiveBobot && sampleKelas) {
+      effectiveBobot = getBobotNilai(madrasahId, "", kodeMapel, sampleKelas, tahun, semester);
     }
+
+    const cleanMateri = (val?: string): string => {
+      const s = (val || "").trim();
+      return /^materi\s+ph\s*[1-6]$/i.test(s) ? "" : s;
+    };
 
     const indexByKey = new Map<string, number>();
     for (let i = 0; i < allNilai.length; i++) {
@@ -2875,18 +3036,22 @@ export function simpanNilaiBatch(
         tahun_ajaran: tahun,
         semester: semester,
         kode_mapel: kodeMapel,
+        materi_1: cleanMateri(item.materi_1),
         nilai_harian_1: Number(item.nilai_harian_1) || 0,
         self_report_1: item.self_report_1 || "",
+        materi_2: cleanMateri(item.materi_2),
         nilai_harian_2: Number(item.nilai_harian_2) || 0,
         self_report_2: item.self_report_2 || "",
+        materi_3: cleanMateri(item.materi_3),
         nilai_harian_3: Number(item.nilai_harian_3) || 0,
         self_report_3: item.self_report_3 || "",
+        materi_4: cleanMateri(item.materi_4),
         nilai_harian_4: Number(item.nilai_harian_4) || 0,
         self_report_4: item.self_report_4 || "",
-        materi_5: item.materi_5 ?? "",
+        materi_5: cleanMateri(item.materi_5),
         nilai_harian_5: nh5,
         self_report_5: item.self_report_5 || "",
-        materi_6: item.materi_6 ?? "",
+        materi_6: cleanMateri(item.materi_6),
         nilai_harian_6: nh6,
         self_report_6: item.self_report_6 || "",
         rata_harian_murni: calc.rataHarianMurni,
@@ -2937,6 +3102,7 @@ export function simpanNilaiBatch(
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester,
+        kelas: sampleKelas || undefined,
         kode_mapel: kodeMapel,
         items: enrichedBatch,
       });
@@ -3127,7 +3293,12 @@ export function simpanRaporWaliBatch(
       indexByKey.set(`${w.tahun_ajaran}::${w.semester}::${w.nis}`, i);
     }
 
-    const syncedItems: RaporWaliItem[] = [];
+    const kelasByNis = new Map<string, string>();
+    for (const s of getAllSiswa(madrasahId)) {
+      kelasByNis.set(s.nis, normalizeKelas(s.kelas));
+    }
+
+    const syncedItems: Array<RaporWaliItem & { kelas?: string }> = [];
     for (const item of dataWali) {
       const payload: RaporWaliItem = {
         id: item.id || `rapor-${madrasahId}-${tahun}-${semester}-${item.nis}`,
@@ -3150,7 +3321,7 @@ export function simpanRaporWaliBatch(
         indexByKey.set(key, allWali.length);
         allWali.push(payload);
       }
-      syncedItems.push(payload);
+      syncedItems.push({ ...payload, kelas: kelasByNis.get(item.nis) });
     }
 
     setStoreData(keys.RAPOR_WALI, allWali);
@@ -3225,7 +3396,12 @@ export function saveNilaiP5RABatch(
     indexByKey.set(`${p.tahun_ajaran}::${p.semester}::${p.nis}`, i);
   }
 
-  const syncedItems: NilaiP5RAItem[] = [];
+  const kelasByNisP5 = new Map<string, string>();
+  for (const s of getAllSiswa(madrasahId)) {
+    kelasByNisP5.set(s.nis, normalizeKelas(s.kelas));
+  }
+
+  const syncedItems: Array<NilaiP5RAItem & { kelas?: string }> = [];
   for (const item of data) {
     const t = tahun || item.tahun_ajaran || active.tahun;
     const s = semester || item.semester || active.semester;
@@ -3243,7 +3419,7 @@ export function saveNilaiP5RABatch(
       indexByKey.set(key, allP5.length);
       allP5.push(payload);
     }
-    syncedItems.push(payload);
+    syncedItems.push({ ...payload, kelas: kelasByNisP5.get(item.nis) });
   }
 
   setStoreData(keys.P5RA, allP5);
@@ -3350,26 +3526,39 @@ export function getLeggerDataByKelas(
         const rec = nilaiMap.get(`${siswa.nis}::${kodeLower}`);
         const kkmEfektif = kkmEfektifByMapel.get(kodeLower) ?? getStandardKKM(m.kode_mapel, m.nama_mapel);
 
+        // Hanya tampilkan lingkup materi yang benar-benar dinilai (skor > 0) dan bukan teks placeholder default
         const mat: string[] = [];
-        if (rec?.materi_1) mat.push(rec.materi_1);
-        if (rec?.materi_2) mat.push(rec.materi_2);
-        if (rec?.materi_3) mat.push(rec.materi_3);
-        if (rec?.materi_4) mat.push(rec.materi_4);
-        if (rec?.materi_5) mat.push(rec.materi_5);
-        if (rec?.materi_6) mat.push(rec.materi_6);
+        const phMateriPairs: Array<{ score: number; materi?: string }> = [
+          { score: Number(rec?.nilai_harian_1) || 0, materi: rec?.materi_1 },
+          { score: Number(rec?.nilai_harian_2) || 0, materi: rec?.materi_2 },
+          { score: Number(rec?.nilai_harian_3) || 0, materi: rec?.materi_3 },
+          { score: Number(rec?.nilai_harian_4) || 0, materi: rec?.materi_4 },
+          { score: Number(rec?.nilai_harian_5) || 0, materi: rec?.materi_5 },
+          { score: Number(rec?.nilai_harian_6) || 0, materi: rec?.materi_6 },
+        ];
+        for (const pair of phMateriPairs) {
+          const cleanM = (pair.materi || "").trim();
+          if (pair.score > 0 && cleanM && !/^materi\s+ph\s*[1-6]$/i.test(cleanM)) {
+            mat.push(cleanM);
+          }
+        }
 
         const calc = rec
           ? calculateNilaiMapel(rec, bobotByMapel.get(kodeLower), { kkm: kkmEfektif, useOlahan: true })
           : null;
-        const na = rec && rec.nilai_akhir !== undefined && rec.nilai_akhir > 0
-          ? Math.round(Number(rec.nilai_akhir))
-          : calc?.nilaiAkhirOlahan ?? 0;
-        const naMurni =
-          rec && rec.nilai_akhir_murni !== undefined && rec.nilai_akhir_murni > 0
+        // Prioritaskan kalkulasi live dari bobot & komponen aktif (hindari nilai_akhir basi)
+        const na = calc?.hasScore
+          ? calc.nilaiAkhirOlahan
+          : rec && rec.nilai_akhir !== undefined && rec.nilai_akhir > 0
+            ? Math.round(Number(rec.nilai_akhir))
+            : 0;
+        const naMurni = calc?.hasScore
+          ? calc.nilaiAkhirMurni
+          : rec && rec.nilai_akhir_murni !== undefined && rec.nilai_akhir_murni > 0
             ? Math.round(Number(rec.nilai_akhir_murni))
-            : calc?.nilaiAkhirMurni ?? 0;
+            : 0;
         const hasScore = Boolean(calc?.hasScore || na > 0);
-        const predikat = hasScore ? (rec?.predikat || calculatePredikat(na)) : undefined;
+        const predikat = hasScore ? calculatePredikat(na, kkmEfektif) : undefined;
         const resolvedCatatan =
           (rec?.catatan_mapel || "").trim() ||
           (rec && hasScore
@@ -3508,7 +3697,11 @@ export function updateSchoolConfig(madrasahId: MadrasahId, config: SchoolConfig)
   setStoreData(keys.CONFIG, config);
   invalidateQueryCache(madrasahId);
 
-  syncD1("PUT", "/api/school-config", config);
+  syncD1("PUT", "/api/school-config", {
+    ...config,
+    id: madrasahId,
+    madrasah_id: madrasahId,
+  });
 }
 
 export function saveKamadTtd(madrasahId: MadrasahId, ttdBase64: string): SchoolConfig {
@@ -3776,7 +3969,8 @@ export function getMatriksNilaiMadrasah(
         const siswaTernilai = gradedNisMap.get(cellKey)?.size ?? 0;
 
         let statusItem: "lengkap" | "sebagian" | "kosong" = "kosong";
-        if (isSent || (totalSiswaKelas > 0 && siswaTernilai >= totalSiswaKelas)) {
+        const isFullyGraded = totalSiswaKelas > 0 && siswaTernilai >= totalSiswaKelas;
+        if (isFullyGraded || (isSent && siswaTernilai > 0)) {
           statusItem = "lengkap";
           mapelLengkap++;
         } else if (siswaTernilai > 0) {
@@ -3800,7 +3994,14 @@ export function getMatriksNilaiMadrasah(
       });
 
       const totalMapel = mapelList.length;
-      const persenProgres = totalMapel > 0 ? Math.round((mapelLengkap / totalMapel) * 100) : 0;
+      const weightedMapelSum = details.reduce((acc, d) => {
+        if (d.status === "lengkap") return acc + 1;
+        if (d.total_siswa > 0 && d.siswa_ternilai > 0) {
+          return acc + Math.min(0.99, d.siswa_ternilai / d.total_siswa);
+        }
+        return acc;
+      }, 0);
+      const persenProgres = totalMapel > 0 ? Math.round((weightedMapelSum / totalMapel) * 100) : 0;
       totalPersenSum += persenProgres;
 
       let statusKelas: "lengkap" | "sebagian" | "kosong" = "kosong";
@@ -3951,14 +4152,16 @@ export function getGuruKelasMapelProgress(
       const cellKey = `${kKey}::${m.kode.toLowerCase()}`;
       const isSent = Boolean(statusObjByCell.get(cellKey)?.is_sent);
       const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
-      const percent = isSent
-        ? 100
-        : totalSiswa > 0
-          ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
-          : 0;
+      const isFullyGraded = totalSiswa > 0 && siswaTernilai >= totalSiswa;
+      const percent =
+        isFullyGraded || (isSent && siswaTernilai > 0)
+          ? 100
+          : totalSiswa > 0
+            ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+            : 0;
 
       const status: KelasMapelProgressItem["status"] =
-        isSent || (totalSiswa > 0 && siswaTernilai >= totalSiswa)
+        isFullyGraded || (isSent && siswaTernilai > 0)
           ? "lengkap"
           : siswaTernilai > 0
             ? "sebagian"
@@ -4018,14 +4221,16 @@ export function getGuruAssignedPairsProgress(
     const totalSiswa = totalSiswaByKelasKey.get(kKey) ?? 0;
     const isSent = Boolean(statusObjByCell.get(cellKey)?.is_sent);
     const siswaTernilai = gradedByCell.get(cellKey)?.size ?? 0;
-    const percent = isSent
-      ? 100
-      : totalSiswa > 0
-        ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
-        : 0;
+    const isFullyGraded = totalSiswa > 0 && siswaTernilai >= totalSiswa;
+    const percent =
+      isFullyGraded || (isSent && siswaTernilai > 0)
+        ? 100
+        : totalSiswa > 0
+          ? Math.min(100, Math.round((siswaTernilai / totalSiswa) * 100))
+          : 0;
 
     const status: KelasMapelProgressItem["status"] =
-      isSent || (totalSiswa > 0 && siswaTernilai >= totalSiswa)
+      isFullyGraded || (isSent && siswaTernilai > 0)
         ? "lengkap"
         : siswaTernilai > 0
           ? "sebagian"
@@ -4639,7 +4844,12 @@ export function getDefaultKKTPConfig(
 ): KKTPConfig {
   const mapelTitle = nama_mapel || kode_mapel;
   const normKelas = normalizeKelas(kelas);
-  const stdKkm = getStandardKKM(kode_mapel, nama_mapel);
+  const mapelObj = getMapelList(madrasahId).find(
+    (m) => m.kode_mapel.toLowerCase() === kode_mapel.toLowerCase()
+  );
+  // Satu sumber KKM: warisi mapel.kkm bila ada dan valid (>= 60), lalu fallback ke standar KMA 1503 (75/80)
+  const rawMapelKkm = mapelObj?.kkm && mapelObj.kkm >= 60 ? mapelObj.kkm : undefined;
+  const stdKkm = rawMapelKkm ?? getStandardKKM(kode_mapel, nama_mapel || mapelObj?.nama_mapel);
 
   return {
     id: `kktp-${madrasahId}-${kode_mapel}-${normKelas}-${tahun.replace("/", "-")}-${semester}`,

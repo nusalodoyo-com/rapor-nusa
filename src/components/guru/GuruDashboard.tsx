@@ -1161,12 +1161,31 @@ export default function GuruDashboard({
   const handleKirimNilai = (latestData?: NilaiMapelItem[]) => {
     if (!selectedKelas || !selectedKodeMapel || !activeMapelObj) return;
 
+    if (isUploadLockedState) {
+      setNotification({
+        type: "error",
+        message: "Upload/pengiriman nilai untuk kelas & mapel ini sedang dikunci.",
+      });
+      return;
+    }
+
     const toPersist =
       latestData && latestData.length > 0
         ? latestData
         : isCapaianDirty
           ? capaianDraft
-          : dataNilai;
+          : getNilaiByKelasMapel(madrasahId, tahun, semester, selectedKelas, selectedKodeMapel);
+
+    const hasAnyGraded = toPersist.some((row) =>
+      calculateNilaiMapel(row, bobot, { kkm: activeKkm, useOlahan: true }).hasScore
+    );
+    if (!hasAnyGraded) {
+      setNotification({
+        type: "error",
+        message: "Tidak dapat mengirim nilai: belum ada satu pun siswa yang terisi nilainya (0 siswa).",
+      });
+      return;
+    }
 
     const saveRes = simpanNilaiBatch(
       madrasahId,
@@ -1341,13 +1360,12 @@ export default function GuruDashboard({
     setIsExcelDropdownOpen(false);
   };
 
-  // Unduh Template RDM Siap Unggah dengan Katrol Otomatis Di Atas KKM (maks. 98)
-  const handleDownloadRdmKatrol = async () => {
+  // Unduh Rekap Lingkup Materi Siap RDM (1 file multi-kolom dengan Katrol Otomatis KKM Standar)
+  const handleDownloadRdmKatrol = async (format: "rekap_lm" | "pas" | "pts" | "harian" | "sumatif" = "rekap_lm") => {
     if (!activeMapelObj || !selectedKelas) return;
     try {
       const nm = activeMapelObj.nama;
-      const cfg = getKKTPConfig(madrasahId, selectedKodeMapel, selectedKelas, tahun, semester, nm);
-      const km = cfg.nilai_tuntas_minimal ?? activeMapelObj.kkm ?? getStandardKKM(selectedKodeMapel, nm);
+      const stdKkm = getStandardKKM(selectedKodeMapel, nm);
       const freshData = getNilaiByKelasMapel(
         madrasahId,
         tahun,
@@ -1361,17 +1379,18 @@ export default function GuruDashboard({
         namaMapel: nm,
         semester,
         tahun,
-        kkm: km,
+        kkm: stdKkm,
         dataNilai: freshData.length > 0 ? freshData : dataNilai,
         allSiswaMap,
         applyKatrol: true,
         targetMax: 98,
-        format: "pas",
+        format,
+        useStandardKkm: true,
       });
       setIsExcelDropdownOpen(false);
       setNotification({
         type: "success",
-        message: `Template RDM (Katrol Di Atas KKM ${km}, maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
+        message: `File RDM (${format === "rekap_lm" ? "Rekap Lingkup Materi 1 File" : format.toUpperCase()} • Katrol KKM Standar ${stdKkm}, maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
       });
     } catch (err: any) {
       setNotification({
@@ -2061,8 +2080,8 @@ export default function GuruDashboard({
               </div>
             </div>
 
-            {/* 4. REFINED 5-STEP WORKFLOW STEPPER (Compact & Anti-Clip) */}
-            <div className="ui-card px-3 py-2 sticky top-14 z-20 bg-white/95 backdrop-blur-xs">
+            {/* 4. REFINED 5-STEP WORKFLOW STEPPER (Compact & Anti-Clip tepat di bawah Navbar h-16) */}
+            <div className="ui-card px-3 py-2 sticky top-16 z-20 bg-[var(--mcm-surface)]/95 backdrop-blur-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex-1 min-w-0 overflow-x-auto scrollbar-thin">
                   <ol className="flex items-center gap-1 min-w-max py-0.5">
@@ -2381,7 +2400,7 @@ export default function GuruDashboard({
                         </span>
                         <button
                           type="button"
-                          onClick={handleDownloadRdmKatrol}
+                          onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
                           className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-start gap-2 text-emerald-950 mb-1.5"
                         >
                           <Download className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
@@ -2741,7 +2760,7 @@ export default function GuruDashboard({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleDownloadRdmKatrol}
+                        onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
                         className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
                         title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
                       >
@@ -3633,9 +3652,16 @@ export default function GuruDashboard({
                       ) : (
                         <button
                           type="button"
-                          disabled={classStats.total === 0}
+                          disabled={classStats.total === 0 || classStats.graded === 0 || isEffectiveLocked}
                           onClick={() => handleKirimNilai()}
                           className="w-full btn-primary py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+                          title={
+                            classStats.graded === 0
+                              ? "Isi minimal 1 nilai siswa terlebih dahulu sebelum mengirim ke Wali Kelas"
+                              : isEffectiveLocked
+                                ? "Pengiriman terkunci"
+                                : "Kirim nilai ke Wali Kelas"
+                          }
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>Kirim Nilai ke Wali Kelas Sekarang</span>
@@ -3746,8 +3772,8 @@ export default function GuruDashboard({
           </div>
         )}
 
-        {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU */}
-        {!onOpenProfile && (
+        {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU (jangan render untuk Super Admin virtual) */}
+        {!onOpenProfile && !currentUser.is_super_admin && (
           <ProfilGuruModal
             isOpen={isProfileModalOpen}
             onClose={() => setIsProfileModalOpen(false)}
@@ -3770,12 +3796,16 @@ export default function GuruDashboard({
           />
         )}
 
-        {/* MODAL IMPOR NILAI INKREMENTAL */}
+        {/* MODAL IMPOR NILAI INKREMENTAL (selalu baca snapshot segar dari storage agar auto-save tidak tertimpa) */}
         <ImportNilaiModal
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           onSave={handleSaveImportedNilai}
-          existingData={dataNilai}
+          existingData={
+            isImportModalOpen && selectedKelas && selectedKodeMapel
+              ? getNilaiByKelasMapel(madrasahId, tahun, semester, selectedKelas, selectedKodeMapel)
+              : dataNilai
+          }
           madrasahId={madrasahId}
           kodeMapel={selectedKodeMapel}
           namaMapel={activeMapelObj?.nama || selectedKodeMapel}

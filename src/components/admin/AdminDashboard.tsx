@@ -445,7 +445,7 @@ export default function AdminDashboard({
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
   const [inputTargetName, setInputTargetName] = useState("SI-NUSA Portal (Pusat)");
   const [inputEndpointUrl, setInputEndpointUrl] = useState("https://si-nusa.com/api/v1/sync-grades");
-  const [inputSecretToken, setInputSecretToken] = useState("sinusa_sec_token_live_9f83a4c2e1");
+  const [inputSecretToken, setInputSecretToken] = useState("");
   const [inputIsActive, setInputIsActive] = useState(true);
   const [showToken, setShowToken] = useState(false);
   const [syncScope, setSyncScope] = useState<"all" | "class">("all");
@@ -530,6 +530,7 @@ export default function AdminDashboard({
     setPlotFilterKelas("all");
     setPlotSearch("");
     setPlotSelectedClasses([]);
+    setPlotGuruId("");
     setWaliTeacherSearch("");
     setWaliKelasSearch("");
     setSearchSiswaQuery("");
@@ -592,7 +593,7 @@ export default function AdminDashboard({
     const eks = getEkskulList(madrasahId);
     setEkskulList(eks);
 
-    if (t.length > 0 && !plotGuruId) setPlotGuruId(t[0].id);
+    if (t.length > 0 && (!plotGuruId || !t.some(x => x.id === plotGuruId))) setPlotGuruId(t[0].id);
     if (mp.length > 0 && (!plotKodeMapel || !mp.some(m => m.kode_mapel === plotKodeMapel))) {
       setPlotKodeMapel(mp[0].kode_mapel);
     }
@@ -622,11 +623,24 @@ export default function AdminDashboard({
     setRefreshTick(prev => prev + 1);
   };
 
-  // Sinkronisasi dua arah ketika madrasahId, activePeriod dari Navbar, atau daftar periode berubah
+  // Sinkronisasi dua arah ketika madrasahId, activePeriod dari Navbar, daftar periode, atau D1 hydration selesai
   useEffect(() => {
     refreshData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [madrasahId, propActivePeriod?.id, propActivePeriod?.tahun, propActivePeriod?.semester, propAcademicPeriods?.length]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHydrated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ madrasahId?: MadrasahId }>).detail;
+      if (!detail?.madrasahId || detail.madrasahId === madrasahId) {
+        refreshData(false);
+      }
+    };
+    window.addEventListener("rapor-d1-hydrated", onHydrated);
+    return () => window.removeEventListener("rapor-d1-hydrated", onHydrated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [madrasahId]);
 
   const effectiveActivePeriod = useMemo(() => {
     if (propActivePeriod) return propActivePeriod;
@@ -2444,12 +2458,6 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           onRefresh={() => refreshData(true)}
           onOpenLegger={onOpenLegger}
           onOpenCetakRapor={onOpenCetakRapor}
-          onSendReminder={() =>
-            setMessage({
-              type: "success",
-              text: "Pengingat pengisian nilai telah disiapkan untuk guru pengampu.",
-            })
-          }
         />
       )}
 
@@ -4796,7 +4804,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                       <input
                         id="mapel-kkm"
                         type="number"
-                        min={1}
+                        min={60}
                         max={100}
                         required
                         value={newMapelKkm}
@@ -5065,7 +5073,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   <input
                     id="edit-mapel-kkm"
                     type="number"
-                    min={1}
+                    min={60}
                     max={100}
                     required
                     value={editingMapel.kkm}

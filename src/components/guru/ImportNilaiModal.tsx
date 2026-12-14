@@ -102,13 +102,15 @@ export default function ImportNilaiModal({
         setParseWarnings(res.warnings);
       }
 
-      // Simpan materi jika terdeteksi di template
+      // Simpan materi jika terdeteksi di template (termasuk PH 5 & PH 6)
       if (res.materis) {
         setIncomingMaterials({
           materi_1: res.materis[0] || undefined,
           materi_2: res.materis[1] || undefined,
           materi_3: res.materis[2] || undefined,
           materi_4: res.materis[3] || undefined,
+          materi_5: res.materis[4] || undefined,
+          materi_6: res.materis[5] || undefined,
         });
       } else {
         setIncomingMaterials(null);
@@ -308,7 +310,7 @@ export default function ImportNilaiModal({
               >
                 <input
                   type="file"
-                  accept=".xlsx, .xls"
+                  accept=".xlsx"
                   disabled={loading}
                   onChange={e => {
                     const selected = e.target.files?.[0];

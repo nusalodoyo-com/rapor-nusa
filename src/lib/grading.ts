@@ -377,10 +377,11 @@ export function calculatePredikat(
 ): "A" | "B" | "C" | "D" {
   const numNa = typeof na === "number" ? na : Number(na);
   const score = clampScore(numNa);
+  const effectiveKkm = isFiniteNumber(kkm) && kkm > 0 ? clampScore(kkm) : 70;
   if (score >= 90) return "A";
-  if (score >= 80) return "B";
-  const minC = isFiniteNumber(kkm) && kkm > 0 && kkm < 80 ? kkm : 70;
-  if (score >= minC) return "C";
+  const minB = effectiveKkm >= 80 ? Math.min(89, effectiveKkm + 5) : 80;
+  if (score >= minB) return "B";
+  if (score >= effectiveKkm) return "C";
   return "D";
 }
 
@@ -441,8 +442,8 @@ export function calculateNilaiMapel(
   const parsedManualNa = parseOptionalScore(item.nilai_akhir);
   const manualNa = parsedManualNa !== null ? Math.round(parsedManualNa + 1e-9) : 0;
 
-  // Mode Ringkas: pertahankan nilai_akhir manual jika ditandai eksplisit atau tidak ada komponen detail
-  if (item.is_manual_na === true && !hasComponentScore) {
+  // Mode Ringkas: pertahankan nilai_akhir manual jika ditandai eksplisit (is_manual_na === true)
+  if (item.is_manual_na === true && (!hasComponentScore || manualNa > 0)) {
     const hasScore = allowZero ? parsedManualNa !== null : manualNa > 0;
     const naVal = hasScore ? manualNa : 0;
     return {
@@ -458,7 +459,7 @@ export function calculateNilaiMapel(
       nilaiAkhirMurni: naVal,
       nilaiAkhirOlahan: naVal,
       nilaiAkhir: naVal,
-      predikat: hasScore ? calculatePredikat(naVal, options?.kkm) : undefined,
+      predikat: hasScore ? calculatePredikat(naVal, effectiveKkm) : undefined,
       hasScore,
       isManualNa: true,
     };
@@ -478,7 +479,7 @@ export function calculateNilaiMapel(
       nilaiAkhirMurni: manualNa,
       nilaiAkhirOlahan: manualNa,
       nilaiAkhir: manualNa,
-      predikat: calculatePredikat(manualNa, options?.kkm),
+      predikat: calculatePredikat(manualNa, effectiveKkm),
       hasScore: true,
       isManualNa: true,
     };
@@ -489,7 +490,15 @@ export function calculateNilaiMapel(
       (avgFormatif * weights.bF + sts * weights.bSts + sas * weights.bSas) /
       weights.divisor;
     const nilaiAkhirMurni = clampScore(Math.round(clampScore(rawNaMurni) + 1e-9));
-    const nilaiAkhirOlahan = nilaiAkhirMurni > 0 ? Math.max(effectiveKkm, nilaiAkhirMurni) : nilaiAkhirMurni;
+    // Cegah inflasi nilai parsial ke KKM: hanya olah >= KKM bila seluruh komponen berbobot > 0 sudah terisi
+    const allWeightedFilled =
+      (weights.bF <= 0 || filledFormatifCount > 0) &&
+      (weights.bSts <= 0 || hasSts) &&
+      (weights.bSas <= 0 || hasSas);
+    const nilaiAkhirOlahan =
+      nilaiAkhirMurni > 0 && allWeightedFilled
+        ? Math.max(effectiveKkm, nilaiAkhirMurni)
+        : nilaiAkhirMurni;
     const nilaiAkhir = useOlahan ? nilaiAkhirOlahan : nilaiAkhirMurni;
     return {
       avgFormatif,
@@ -504,7 +513,7 @@ export function calculateNilaiMapel(
       nilaiAkhirMurni,
       nilaiAkhirOlahan,
       nilaiAkhir,
-      predikat: calculatePredikat(nilaiAkhir, options?.kkm),
+      predikat: calculatePredikat(nilaiAkhir, effectiveKkm),
       hasScore: true,
       isManualNa: false,
     };

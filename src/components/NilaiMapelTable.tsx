@@ -457,18 +457,24 @@ export default function NilaiMapelTable({
       lastContextKeyRef.current = contextKey;
       setLastSavedTime("");
       setSaveStatus("idle");
+      setUndoStack([]);
+      setRedoStack([]);
     }
 
     setData(initialData);
     setIsDirty(false);
 
     if (initialData.length > 0) {
-      const foundM1 = initialData.find(r => r.materi_1 && r.materi_1.trim())?.materi_1?.trim() || "";
-      const foundM2 = initialData.find(r => r.materi_2 && r.materi_2.trim())?.materi_2?.trim() || "";
-      const foundM3 = initialData.find(r => r.materi_3 && r.materi_3.trim())?.materi_3?.trim() || "";
-      const foundM4 = initialData.find(r => r.materi_4 && r.materi_4.trim())?.materi_4?.trim() || "";
-      const foundM5 = initialData.find(r => r.materi_5 && r.materi_5.trim())?.materi_5?.trim() || "";
-      const foundM6 = initialData.find(r => r.materi_6 && r.materi_6.trim())?.materi_6?.trim() || "";
+      const stripPlaceholder = (v?: string) => {
+        const s = (v || "").trim();
+        return /^materi\s+ph\s*[1-6]$/i.test(s) ? "" : s;
+      };
+      const foundM1 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_1))?.materi_1);
+      const foundM2 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_2))?.materi_2);
+      const foundM3 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_3))?.materi_3);
+      const foundM4 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_4))?.materi_4);
+      const foundM5 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_5))?.materi_5);
+      const foundM6 = stripPlaceholder(initialData.find(r => stripPlaceholder(r.materi_6))?.materi_6);
 
       const defaultM1 = isLanguageDevProgram
         ? (isEDP ? "Reading Comprehension" : "Qira'ah (Membaca Teks Arab)")
@@ -1249,16 +1255,16 @@ export default function NilaiMapelTable({
       )}
 
       {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP */}
-      <div id="section-kktp-materi" className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-3.5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div id="section-kktp-materi" className="p-4 sm:p-5 bg-[var(--mcm-surface)] border border-[var(--mcm-border)] rounded-[var(--mcm-radius-md)] space-y-3.5 shadow-[var(--mcm-shadow-xs)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mcm-border)] pb-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
+            <span className="text-xs font-bold text-[var(--mcm-text)] uppercase tracking-wide flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
               {isLanguageDevProgram
                 ? "4 Sub-Penilaian Keterampilan Berbahasa"
                 : "Lingkup Materi Pembelajaran (Formatif)"}
             </span>
-            <span className="text-[11px] bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-medium">
+            <span className="text-[11px] bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] px-2.5 py-0.5 rounded-full font-medium">
               Bobot: Formatif {formatBobot(bobot?.bobot_formatif, 50)}% | STS {formatBobot(bobot?.bobot_sts, 25)}% | SAS {formatBobot(bobot?.bobot_sas, 25)}%
             </span>
           </div>
@@ -1303,7 +1309,7 @@ export default function NilaiMapelTable({
         <div className={`grid grid-cols-1 sm:grid-cols-2 ${isLanguageDevProgram ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                 {isLanguageDevProgram ? (isEDP ? "Sub 1: Reading" : "Sub 1: Reading (Qira'ah)") : "Materi 1 (Harian 1):"}
               </label>
               <HelpTooltip
@@ -1317,12 +1323,12 @@ export default function NilaiMapelTable({
               value={materi1}
               onChange={e => handleMateriChange(1, e.target.value)}
               placeholder={isLanguageDevProgram ? "Reading Comprehension..." : "Contoh: Menelusuri Tradisi..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
             />
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                 {isLanguageDevProgram ? (isEDP ? "Sub 2: Speaking" : "Sub 2: Speaking (Kalam)") : "Materi 2 (Harian 2):"}
               </label>
               <HelpTooltip
@@ -1336,12 +1342,12 @@ export default function NilaiMapelTable({
               value={materi2}
               onChange={e => handleMateriChange(2, e.target.value)}
               placeholder={isLanguageDevProgram ? "Speaking & Dialogue..." : "Contoh: Memahami Kaidah..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
             />
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                 {isLanguageDevProgram ? (isEDP ? "Sub 3: Listening" : "Sub 3: Listening (Istima')") : "Materi 3 (Harian 3):"}
               </label>
               <HelpTooltip
@@ -1355,12 +1361,12 @@ export default function NilaiMapelTable({
               value={materi3}
               onChange={e => handleMateriChange(3, e.target.value)}
               placeholder={isLanguageDevProgram ? "Listening Comprehension..." : "Contoh: Menelaah Sumber..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
             />
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-slate-700 uppercase">
+              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                 {isLanguageDevProgram ? (isEDP ? "Sub 4: Writing" : "Sub 4: Writing (Kitabah)") : "Materi 4 (Harian 4):"}
               </label>
               <HelpTooltip
@@ -1374,14 +1380,14 @@ export default function NilaiMapelTable({
               value={materi4}
               onChange={e => handleMateriChange(4, e.target.value)}
               placeholder={isLanguageDevProgram ? "Writing & Grammar..." : "Contoh: Evaluasi Proyek..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
             />
           </div>
           {!isLanguageDevProgram && (
             <>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                  <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                     Materi 5 (Harian 5):
                   </label>
                   <HelpTooltip
@@ -1395,12 +1401,12 @@ export default function NilaiMapelTable({
                   value={materi5}
                   onChange={e => handleMateriChange(5, e.target.value)}
                   placeholder="Contoh: Penerapan Konsep..."
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
                 />
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-semibold text-slate-700 uppercase">
+                  <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
                     Materi 6 (Harian 6):
                   </label>
                   <HelpTooltip
@@ -1414,7 +1420,7 @@ export default function NilaiMapelTable({
                   value={materi6}
                   onChange={e => handleMateriChange(6, e.target.value)}
                   placeholder="Contoh: Analisis Lanjutan..."
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
                 />
               </div>
             </>
@@ -1693,17 +1699,17 @@ export default function NilaiMapelTable({
                       namaMapel: namaMapel || kodeMapel,
                       semester,
                       tahun,
-                      kkm: activeKkm,
                       dataNilai: payload,
                       applyKatrol: true,
                       targetMax: 98,
-                      format: "pas",
+                      format: "rekap_lm",
+                      useStandardKkm: true,
                     });
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                 >
                   <RefreshCw className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
-                  <span>Sinkron RDM (Katrol KKM {activeKkm})</span>
+                  <span>Unduh RDM Rekap Lingkup Materi (Katrol KKM)</span>
                 </button>
 
                 <div className="my-1 border-t border-[var(--mcm-border)]" />
@@ -1977,14 +1983,14 @@ export default function NilaiMapelTable({
               <th
                 scope="col"
                 rowSpan={2}
-                className="py-2.5 px-2 text-center w-16 sticky-col-left bg-slate-50 border-b border-slate-200 z-30 tabular-nums"
+                className="py-2.5 px-2 text-center w-14 min-w-[56px] max-w-[56px] sticky-col-left bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] z-30 tabular-nums"
               >
                 No
               </th>
               <th
                 scope="col"
                 rowSpan={2}
-                className="py-2.5 px-3 min-w-[200px] max-w-[240px] sticky-col-left-2 bg-slate-50 border-b border-slate-200 border-r border-slate-200 sticky-shadow z-30"
+                className="py-2.5 px-3 w-[200px] min-w-[200px] max-w-[240px] sticky-col-left-2 bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] border-r border-[var(--mcm-border)] sticky-shadow z-30"
               >
                 Nama Siswa
               </th>
@@ -2212,19 +2218,19 @@ export default function NilaiMapelTable({
                   key={item.nis}
                   className="hover:bg-emerald-50/30 transition-colors group"
                 >
-                  {/* Kolom 1: No (Sticky Left) */}
-                  <td className="py-2.5 px-2 text-center tabular-nums text-xs font-semibold text-slate-500 sticky-col-left bg-white group-hover:bg-emerald-50/30">
+                  {/* Kolom 1: No (Sticky Left — fixed 56px agar tidak menggeser/menimpa kolom H1) */}
+                  <td className="py-2.5 px-2 text-center tabular-nums text-xs font-semibold text-[var(--mcm-text-muted)] w-14 min-w-[56px] max-w-[56px] sticky-col-left bg-[var(--mcm-surface)] group-hover:bg-[var(--mcm-surface-muted)]">
                     {idx + 1}
                   </td>
 
-                  {/* Kolom 2: Nama Siswa + NIS + Ikon Riwayat Opsional (Sticky Left) */}
-                  <td className="py-2 px-3 sticky-col-left-2 bg-white border-r border-slate-200 sticky-shadow group-hover:bg-emerald-50/30 max-w-[240px]">
+                  {/* Kolom 2: Nama Siswa + NIS + Ikon Riwayat Opsional (Sticky Left 56px) */}
+                  <td className="py-2 px-3 w-[200px] min-w-[200px] max-w-[240px] sticky-col-left-2 bg-[var(--mcm-surface)] border-r border-[var(--mcm-border)] sticky-shadow group-hover:bg-[var(--mcm-surface-muted)]">
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
                       <div className="min-w-0">
-                        <span className="font-semibold text-slate-900 truncate block" title={item.nama_siswa}>
+                        <span className="font-semibold text-[var(--mcm-text)] truncate block" title={item.nama_siswa}>
                           {item.nama_siswa}
                         </span>
-                        <span className="text-[11px] text-slate-500 tabular-nums block">
+                        <span className="text-[11px] text-[var(--mcm-text-muted)] tabular-nums block">
                           {item.nis}
                         </span>
                       </div>
@@ -2642,8 +2648,8 @@ export default function NilaiMapelTable({
         </table>
       </div>
 
-      {/* STICKY ACTION BAR DI DALAM WORKSPACE (Tidak menutupi sidebar kiri) */}
-      <div id="section-kirim-nilai" className="sticky bottom-3 z-30 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-3">
+      {/* STICKY ACTION BAR DI DALAM WORKSPACE (Tidak tertutup bottom-nav mobile) */}
+      <div id="section-kirim-nilai" className="sticky bottom-16 md:bottom-3 z-20 bg-[var(--mcm-surface)]/95 backdrop-blur-md border border-[var(--mcm-border)] rounded-xl px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-3">
         {/* Sisi Kiri: Status Simpan & Statistik Siswa */}
         <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700">
           <div className="flex items-center gap-2">
@@ -2701,9 +2707,15 @@ export default function NilaiMapelTable({
             <button
               type="button"
               onClick={() => setIsConfirmKirimOpen(true)}
-              disabled={isSaving}
+              disabled={isSaving || readOnly || progressStats.filled === 0}
               className="btn-primary px-5 py-2 text-xs sm:text-sm flex items-center gap-2"
-              title="Kirim nilai ke Wali Kelas untuk pengesahan dan pencetakan rapor"
+              title={
+                readOnly
+                  ? "Nilai sedang terkunci"
+                  : progressStats.filled === 0
+                    ? "Isi minimal 1 nilai siswa sebelum mengirim ke Wali Kelas"
+                    : "Kirim nilai ke Wali Kelas untuk pengesahan dan pencetakan rapor"
+              }
             >
               <Send className="w-4 h-4" />
               <span>Kirim Nilai ke Wali Kelas</span>

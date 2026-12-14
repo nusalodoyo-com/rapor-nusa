@@ -1,8 +1,31 @@
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { NilaiMapelItem, NilaiEkskulItem, RaporWaliItem, MadrasahId, SchoolConfig, LeggerResponse } from "@/types";
 import { getLeggerDataByKelas, getWaliKelasByKelas } from "@/lib/storage";
 import { calculateKatrolBatch, getStandardKKM } from "@/lib/grading";
 import { extractExcelCellValue, normalizeStudentName } from "./importEngine";
+
+const RDM_KATROL_MARKER = "RAPOR_NUSA_RDM_KATROL";
+const PLACEHOLDER_MATERI_RE = /^materi\s+ph\s*[1-6]$/i;
+
+let cachedExcelJS: typeof ExcelJS | null = null;
+async function loadExcelJS(): Promise<typeof ExcelJS> {
+  if (!cachedExcelJS) {
+    const mod = await import("exceljs");
+    cachedExcelJS = (mod.default || mod) as typeof ExcelJS;
+  }
+  return cachedExcelJS;
+}
+
+function escapeExcelFormula(val: string | undefined | null): string {
+  const s = String(val ?? "");
+  if (!s) return "";
+  return /^[=+\-@]/.test(s) ? `'${s}` : s;
+}
+
+function cleanParsedMateri(val: unknown): string {
+  const s = String(val ?? "").trim();
+  return !s || PLACEHOLDER_MATERI_RE.test(s) ? "" : s;
+}
 
 function sortByNamaSiswaAZ<T extends { nama_siswa?: string; nama?: string; nis?: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
@@ -78,7 +101,8 @@ export interface RdmTemplateOptions {
 export interface RdmSiapUnggahOptions extends RdmTemplateOptions {
   applyKatrol?: boolean;
   targetMax?: number;
-  format?: "pas" | "pts" | "harian" | "sumatif";
+  format?: "rekap_lm" | "pas" | "pts" | "harian" | "sumatif";
+  useStandardKkm?: boolean;
 }
 
 function cleanFilename(str: string): string {
@@ -233,12 +257,14 @@ function resolveBatchScores(
   return rawScores.map(toPositiveRdmScore);
 }
 
-function buildRdmHarianWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
+async function buildRdmHarianWorkbook(options: RdmTemplateOptions): Promise<ExcelJS.Workbook> {
+  const ExcelJS = await loadExcelJS();
   const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
+  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
 
   const materiMap = extractFirstMateriMap(dataNilai);
   const phFields: Array<keyof NilaiMapelItem> = [
@@ -319,12 +345,14 @@ function buildRdmHarianWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
   return wb;
 }
 
-function buildRdmSumatifWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook {
+async function buildRdmSumatifWorkbook(options: RdmTemplateOptions): Promise<ExcelJS.Workbook> {
+  const ExcelJS = await loadExcelJS();
   const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
+  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
 
   const materiMap = extractFirstMateriMap(dataNilai);
   const sumFields: Array<keyof NilaiMapelItem> = [
@@ -426,15 +454,17 @@ function buildRdmSumatifWorkbook(options: RdmTemplateOptions): ExcelJS.Workbook 
   return wb;
 }
 
-function buildRdmSingleSheetWorkbook(
+async function buildRdmSingleSheetWorkbook(
   sheetType: "PAS" | "PTS",
   options: RdmTemplateOptions
-): ExcelJS.Workbook {
+): Promise<ExcelJS.Workbook> {
+  const ExcelJS = await loadExcelJS();
   const { kelas, namaMapel, semester, tahun, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
   wb.creator = "RDM Kemenag RI";
+  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
 
   const ws = wb.addWorksheet(sheetType);
   setupRdmColumns(ws);
@@ -540,7 +570,7 @@ function buildRdmSingleSheetWorkbook(
 // 1. TEMPLATE RDM RESMI: NILAI HARIAN / PH (15 SHEETS: PH 1 - PH 15)
 // =====================================================================
 export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Promise<void> {
-  const wb = buildRdmHarianWorkbook(options);
+  const wb = await buildRdmHarianWorkbook(options);
   await triggerDownload(
     wb,
     `Template_Nilai_Harian_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
@@ -551,7 +581,7 @@ export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Pr
 // 2. TEMPLATE RDM RESMI: NILAI SUMATIF (9 SHEETS: SUM 1 - SUM 9)
 // =====================================================================
 export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): Promise<void> {
-  const wb = buildRdmSumatifWorkbook(options);
+  const wb = await buildRdmSumatifWorkbook(options);
   await triggerDownload(
     wb,
     `Template_Nilai_Sumatif_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
@@ -562,7 +592,7 @@ export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): P
 // 3. TEMPLATE RDM RESMI: PENILAIAN AKHIR SEMESTER (PAS / SAS)
 // =====================================================================
 export async function downloadTemplateRdmPAS(options: RdmTemplateOptions): Promise<void> {
-  const wb = buildRdmSingleSheetWorkbook("PAS", options);
+  const wb = await buildRdmSingleSheetWorkbook("PAS", options);
   await triggerDownload(
     wb,
     `Template_Nilai_PAS_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
@@ -573,11 +603,147 @@ export async function downloadTemplateRdmPAS(options: RdmTemplateOptions): Promi
 // 4. TEMPLATE RDM RESMI: PENILAIAN TENGAH SEMESTER (PTS / STS)
 // =====================================================================
 export async function downloadTemplateRdmPTS(options: RdmTemplateOptions): Promise<void> {
-  const wb = buildRdmSingleSheetWorkbook("PTS", options);
+  const wb = await buildRdmSingleSheetWorkbook("PTS", options);
   await triggerDownload(
     wb,
     `Template_Nilai_PTS_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
   );
+}
+
+// =====================================================================
+// 4A. REKAP 1 FILE MULTI-KOLOM LINGKUP MATERI + OLAHAN KKM STANDAR
+// =====================================================================
+async function buildRdmRekapLingkupMateriWorkbook(
+  options: RdmSiapUnggahOptions
+): Promise<ExcelJS.Workbook> {
+  const ExcelJS = await loadExcelJS();
+  const { kelas, namaMapel, semester, tahun, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = true, targetMax = 98 } = options;
+  const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
+  const kkm = options.useStandardKkm === false ? resolveRdmKkm(options) : getStandardKKM(options.kodeMapel, namaMapel);
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "Rapor Nusa — Rekap Lingkup Materi RDM";
+  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
+
+  const ws = wb.addWorksheet(sanitizeSheetName(`Rekap_LM_${options.kodeMapel}`, "Rekap_LM"));
+  const materiMap = extractFirstMateriMap(dataNilai);
+  const semLabel = semester === "1" ? `Gasal ${tahun}` : `Genap ${tahun}`;
+
+  const phFields: Array<keyof NilaiMapelItem> = [
+    "nilai_harian_1",
+    "nilai_harian_2",
+    "nilai_harian_3",
+    "nilai_harian_4",
+    "nilai_harian_5",
+    "nilai_harian_6",
+  ];
+
+  // Hitung kolom per PH dengan katrol proporsional KKM Standar bila diaktifkan
+  const katrolCols: Array<Array<number | null>> = phFields.map((field) => {
+    const raw = dataNilai.map((s) => toPositiveRdmScore(s[field]));
+    return resolveBatchScores(raw, kkm, applyKatrol, targetMax);
+  });
+  const stsCol = resolveBatchScores(
+    dataNilai.map((s) => toPositiveRdmScore(s.nilai_uts)),
+    kkm,
+    applyKatrol,
+    targetMax
+  );
+  const sasCol = resolveBatchScores(
+    dataNilai.map((s) => toPositiveRdmScore(s.nilai_uas)),
+    kkm,
+    applyKatrol,
+    targetMax
+  );
+  const naCol = resolveBatchScores(
+    dataNilai.map((s) => toPositiveRdmScore(s.nilai_akhir_murni ?? s.nilai_akhir)),
+    kkm,
+    applyKatrol,
+    targetMax
+  );
+
+  // Tentukan slot PH aktif (punya materi atau nilai > 0); minimal tampilkan PH 1..4 atau yang aktif
+  const activePhIndices: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const hasTitle = Boolean(cleanParsedMateri(materiMap[i + 1]));
+    const hasScore = katrolCols[i].some((v) => v !== null && v > 0);
+    if (hasTitle || hasScore) activePhIndices.push(i);
+  }
+  if (activePhIndices.length === 0) activePhIndices.push(0, 1, 2, 3);
+
+  const totalCols = 4 + activePhIndices.length + 3; // No, NIS, NISN, Nama + LM... + STS + SAS + NA Olahan
+
+  ws.mergeCells(1, 1, 1, totalCols);
+  const c1 = ws.getCell(1, 1);
+  c1.value = `REKAP NILAI LINGKUP MATERI SIAP RDM — ${namaMapel.toUpperCase()} (${kelas})`;
+  c1.font = { name: "Calibri", size: 13, bold: true, color: { argb: "FFFFFFFF" } };
+  c1.fill = HEADER_FILL;
+  c1.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(1).height = 26;
+
+  ws.mergeCells(2, 1, 2, totalCols);
+  const c2 = ws.getCell(2, 1);
+  c2.value = `Semester: ${semLabel}  |  KKM Standar: ${kkm}  |  Mode: ${applyKatrol ? `Nilai Olahan (Katrol KKM ${kkm}–${targetMax})` : "Nilai Murni"}`;
+  c2.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF14532D" } };
+  c2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFECFDF5" } };
+  c2.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(2).height = 20;
+
+  const headers = [
+    "No",
+    "NIS",
+    "NISN",
+    "Nama Siswa",
+    ...activePhIndices.map((idx) => {
+      const mTitle = cleanParsedMateri(materiMap[idx + 1]);
+      return mTitle ? `LM ${idx + 1}: ${mTitle}` : `LM ${idx + 1} (PH ${idx + 1})`;
+    }),
+    "STS / PTS",
+    "SAS / PAS",
+    "Nilai Akhir Olahan",
+  ];
+  const headerRow = ws.addRow(headers);
+  headerRow.height = 28;
+  headerRow.eachCell((cell) => {
+    cell.fill = HEADER_FILL;
+    cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    cell.border = BORDER_THIN;
+  });
+
+  ws.getColumn(1).width = 6;
+  ws.getColumn(2).width = 14;
+  ws.getColumn(3).width = 16;
+  ws.getColumn(4).width = 32;
+  for (let c = 5; c <= totalCols; c++) {
+    ws.getColumn(c).width = c === totalCols ? 16 : 18;
+  }
+
+  dataNilai.forEach((s, idx) => {
+    const nisStr = String(s.nis ?? "");
+    const nisnVal = allSiswaMap[nisStr] || s.nisn || "";
+    const rowVals: Array<string | number> = [
+      idx + 1,
+      nisStr,
+      nisnVal,
+      escapeExcelFormula(String(s.nama_siswa || "").toUpperCase()),
+      ...activePhIndices.map((phIdx) => katrolCols[phIdx][idx] ?? ""),
+      stsCol[idx] ?? "",
+      sasCol[idx] ?? "",
+      naCol[idx] ?? "",
+    ];
+    const row = ws.addRow(rowVals);
+    row.eachCell((cell, colNum) => {
+      cell.border = BORDER_THIN;
+      cell.font = { name: "Calibri", size: 10, bold: colNum === totalCols };
+      cell.alignment = { horizontal: colNum === 4 ? "left" : "center", vertical: "middle" };
+      if (colNum <= 4) cell.fill = LOCKED_FILL;
+      if (colNum === totalCols) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCFCE7" } };
+      }
+    });
+  });
+
+  return wb;
 }
 
 // =====================================================================
@@ -588,13 +754,16 @@ export async function buildRdmSiapUnggahWorkbook(
 ): Promise<ExcelJS.Workbook> {
   const applyKatrol = options.applyKatrol !== false;
   const targetMax = options.targetMax ?? 98;
-  const format = options.format ?? "pas";
+  const format = options.format ?? "rekap_lm";
+  const stdKkm = options.useStandardKkm === false ? resolveRdmKkm(options) : getStandardKKM(options.kodeMapel, options.namaMapel);
   const normalizedOpts: RdmTemplateOptions = {
     ...options,
+    kkm: stdKkm,
     applyKatrol,
     targetMax,
   };
 
+  if (format === "rekap_lm") return buildRdmRekapLingkupMateriWorkbook({ ...options, kkm: stdKkm, applyKatrol, targetMax });
   if (format === "harian") return buildRdmHarianWorkbook(normalizedOpts);
   if (format === "sumatif") return buildRdmSumatifWorkbook(normalizedOpts);
   if (format === "pts") return buildRdmSingleSheetWorkbook("PTS", normalizedOpts);
@@ -605,17 +774,19 @@ export async function downloadTemplateRdmSiapUnggah(
   options: RdmSiapUnggahOptions
 ): Promise<void> {
   const applyKatrol = options.applyKatrol !== false;
-  const format = options.format ?? "pas";
+  const format = options.format ?? "rekap_lm";
   const wb = await buildRdmSiapUnggahWorkbook(options);
 
   const formatLabel =
-    format === "harian"
-      ? "Harian"
-      : format === "sumatif"
-        ? "Sumatif"
-        : format === "pts"
-          ? "PTS"
-          : "PAS";
+    format === "rekap_lm"
+      ? "Rekap_LingkupMateri"
+      : format === "harian"
+        ? "Harian"
+        : format === "sumatif"
+          ? "Sumatif"
+          : format === "pts"
+            ? "PTS"
+            : "PAS";
   const katrolTag = applyKatrol ? "_Katrol_KKM" : "";
 
   await triggerDownload(
@@ -631,6 +802,7 @@ export async function downloadExcelMapel(
   data: NilaiMapelItem[],
   options?: { includeExistingScores?: boolean }
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sanitizeSheetName(`Nilai_${kodeMapel}`, "Nilai_Mapel"));
 
@@ -750,6 +922,7 @@ export async function downloadTemplateTerintegrasi(
   data: NilaiMapelItem[],
   options?: { includeExistingScores?: boolean }
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sanitizeSheetName(`Terintegrasi_${kodeMapel}`, "Terintegrasi"));
 
@@ -791,15 +964,15 @@ export async function downloadTemplateTerintegrasi(
     row1.getCell(c).font = { bold: true };
   });
 
-  // Baris 2: Input Judul Materi
+  // Baris 2: Input Judul Materi (biarkan kosong jika belum diisi, JANGAN sisipkan placeholder "Materi PH 1..6")
   const row2 = ws.addRow([
     "", "",
-    materiMap[1] || "Materi PH 1", "",
-    materiMap[2] || "Materi PH 2", "",
-    materiMap[3] || "Materi PH 3", "",
-    materiMap[4] || "Materi PH 4", "",
-    materiMap[5] || "Materi PH 5", "",
-    materiMap[6] || "Materi PH 6", "",
+    cleanParsedMateri(materiMap[1]), "",
+    cleanParsedMateri(materiMap[2]), "",
+    cleanParsedMateri(materiMap[3]), "",
+    cleanParsedMateri(materiMap[4]), "",
+    cleanParsedMateri(materiMap[5]), "",
+    cleanParsedMateri(materiMap[6]), "",
     "", "", ""
   ]);
   [3, 5, 7, 9, 11, 13].forEach(c => {
@@ -867,6 +1040,7 @@ export async function downloadExcelEkskul(
   namaEkskul: string,
   data: NilaiEkskulItem[]
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sanitizeSheetName(`Ekskul_${namaEkskul}`, "Nilai_Ekskul"));
 
@@ -899,6 +1073,7 @@ export async function downloadExcelWali(
   kelas: string,
   data: RaporWaliItem[]
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sanitizeSheetName(`Rapor_Wali_${kelas}`, "Rapor_Wali"));
 
@@ -968,6 +1143,7 @@ export async function parseExcelUpload(
   dataWali?: Partial<RaporWaliItem>[];
   warnings?: string[];
 }> {
+  const ExcelJS = await loadExcelJS();
   const buffer = await file.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
@@ -975,6 +1151,13 @@ export async function parseExcelUpload(
   const warnings: string[] = [];
 
   if (tipe === "mapel") {
+    // Cegah re-impor file RDM hasil katrol kembali ke nilai murni (penyebab nilai SAS asli tertimpa 98)
+    if (String(wb.subject || "").includes(RDM_KATROL_MARKER)) {
+      throw new Error(
+        "File ini adalah hasil ekspor RDM Katrol (Nilai Olahan untuk diunggah ke aplikasi RDM Kemenag), bukan template input nilai murni. Gunakan Template Nilai Standar/Terintegrasi atau file nilai murni agar nilai asli tidak tertimpa nilai katrol."
+      );
+    }
+
     const sheetNames = wb.worksheets.map(w => w.name.toUpperCase().trim());
 
     // Cek apakah ini template RDM Multi-Sheet (PH 1, SUM 1, PAS, PTS)
@@ -983,138 +1166,125 @@ export async function parseExcelUpload(
     const isRdmPAS = sheetNames.some(s => s === "PAS" || s === "SAS");
     const isRdmPTS = sheetNames.some(s => s === "PTS" || s === "STS");
 
-    if (isRdmPH || isRdmSUM) {
-      // Membaca template RDM PH / SUM (case-insensitive, mendukung PH 1 s.d. PH 6 / SUM 1 s.d. SUM 6)
-      const prefix = isRdmPH ? "PH" : "SUM";
-      const maxSheet = isRdmPH ? 15 : 9;
+    if (isRdmPH || isRdmSUM || isRdmPAS || isRdmPTS) {
       const materis: string[] = ["", "", "", "", "", ""];
       const studentMap = new Map<string, Partial<NilaiMapelItem>>();
 
-      for (let i = 1; i <= 6; i++) {
-        const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
-        if (!ws) continue;
+      const upsertStudent = (nis: string, nama: string): Partial<NilaiMapelItem> => {
+        const mapKey = nis || `__nama__${normalizeStudentName(nama)}`;
+        if (!studentMap.has(mapKey)) {
+          studentMap.set(mapKey, { nis, nama_siswa: nama });
+        }
+        const item = studentMap.get(mapKey)!;
+        if (nama && !item.nama_siswa) item.nama_siswa = nama;
+        if (nis && !item.nis) item.nis = nis;
+        return item;
+      };
 
-        // Ambil materi dari cell C4 / D4 (unwrap formula/richText)
-        const rawC4 = extractExcelCellValue(ws.getCell("C4").value);
-        const rawD4 = extractExcelCellValue(ws.getCell("D4").value);
-        const mVal = String(rawC4 ?? rawD4 ?? "").trim();
-        if (mVal) materis[i - 1] = mVal;
+      if (isRdmPH || isRdmSUM) {
+        const prefix = isRdmPH ? "PH" : "SUM";
+        const maxSheet = isRdmPH ? 15 : 9;
 
-        ws.eachRow((row, rowNum) => {
-          if (rowNum >= 7) {
-            const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim(); // Col C
-            const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim(); // Col E
-            const rawVal = extractExcelCellValue(row.getCell(6).value); // Col F
+        for (let i = 1; i <= 6; i++) {
+          const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
+          if (!ws) continue;
 
-            // Jangan buang baris bila NIS kosong tetapi Nama ada (agar fallback nama di importEngine bekerja)
-            if (!nis && !nama) return;
+          const rawC4 = extractExcelCellValue(ws.getCell("C4").value);
+          const rawD4 = extractExcelCellValue(ws.getCell("D4").value);
+          const mVal = cleanParsedMateri(rawC4 ?? rawD4);
+          if (mVal) materis[i - 1] = mVal;
 
-            const mapKey = nis || `__nama__${normalizeStudentName(nama)}`;
+          ws.eachRow((row, rowNum) => {
+            if (rowNum >= 7) {
+              const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
+              const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
+              const rawVal = extractExcelCellValue(row.getCell(6).value);
+              if (!nis && !nama) return;
 
-            if (!studentMap.has(mapKey)) {
-              studentMap.set(mapKey, {
-                nis,
-                nama_siswa: nama,
-              });
+              const item = upsertStudent(nis, nama);
+              if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+                if (i === 1) item.nilai_harian_1 = rawVal as any;
+                else if (i === 2) item.nilai_harian_2 = rawVal as any;
+                else if (i === 3) item.nilai_harian_3 = rawVal as any;
+                else if (i === 4) item.nilai_harian_4 = rawVal as any;
+                else if (i === 5) item.nilai_harian_5 = rawVal as any;
+                else if (i === 6) item.nilai_harian_6 = rawVal as any;
+              }
             }
+          });
+        }
 
-            const item = studentMap.get(mapKey)!;
-            if (nama && !item.nama_siswa) item.nama_siswa = nama;
-            if (nis && !item.nis) item.nis = nis;
-
-            if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
-              if (i === 1) item.nilai_harian_1 = rawVal as any;
-              else if (i === 2) item.nilai_harian_2 = rawVal as any;
-              else if (i === 3) item.nilai_harian_3 = rawVal as any;
-              else if (i === 4) item.nilai_harian_4 = rawVal as any;
-              else if (i === 5) item.nilai_harian_5 = rawVal as any;
-              else if (i === 6) item.nilai_harian_6 = rawVal as any;
+        const extraFilledSheets: string[] = [];
+        for (let i = 7; i <= maxSheet; i++) {
+          const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
+          if (!ws) continue;
+          let hasExtraVal = false;
+          ws.eachRow((row, rowNum) => {
+            if (rowNum >= 7 && !hasExtraVal) {
+              const v = extractExcelCellValue(row.getCell(6).value);
+              if (v !== null && v !== undefined && String(v).trim() !== "") {
+                hasExtraVal = true;
+              }
             }
-          }
-        });
-      }
-
-      // Tempelkan materi_1..6 ke setiap baris hasil parsing agar detectedMaterials importEngine menangkap penuh
-      studentMap.forEach(item => {
-        if (materis[0]) item.materi_1 = materis[0];
-        if (materis[1]) item.materi_2 = materis[1];
-        if (materis[2]) item.materi_3 = materis[2];
-        if (materis[3]) item.materi_4 = materis[3];
-        if (materis[4]) item.materi_5 = materis[4];
-        if (materis[5]) item.materi_6 = materis[5];
-      });
-
-      // Periksa apakah sheet tambahan (PH 7..15 / SUM 7..9) berisi nilai agar guru diberi tahu
-      const extraFilledSheets: string[] = [];
-      for (let i = 7; i <= maxSheet; i++) {
-        const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
-        if (!ws) continue;
-        let hasExtraVal = false;
-        ws.eachRow((row, rowNum) => {
-          if (rowNum >= 7 && !hasExtraVal) {
-            const v = extractExcelCellValue(row.getCell(6).value);
-            if (v !== null && v !== undefined && String(v).trim() !== "") {
-              hasExtraVal = true;
-            }
-          }
-        });
-        if (hasExtraVal) {
-          extraFilledSheets.push(`${prefix} ${i}`);
+          });
+          if (hasExtraVal) extraFilledSheets.push(`${prefix} ${i}`);
+        }
+        if (extraFilledSheets.length > 0) {
+          warnings.push(
+            `Sheet tambahan (${extraFilledSheets.join(", ")}) berisi nilai, namun sistem saat ini hanya mengimpor ${prefix} 1 sampai ${prefix} 6 (6 lingkup materi formatif).`
+          );
         }
       }
-      if (extraFilledSheets.length > 0) {
-        warnings.push(
-          `Sheet tambahan (${extraFilledSheets.join(", ")}) berisi nilai, namun sistem saat ini hanya mengimpor ${prefix} 1 sampai ${prefix} 6 (6 lingkup materi formatif).`
-        );
+
+      // Gabungkan juga sheet PAS/SAS dan PTS/STS bila ada dalam workbook yang sama
+      if (isRdmPAS) {
+        const ws = findWorksheetCaseInsensitive(wb, ["PAS", "SAS"]);
+        ws?.eachRow((row, rowNum) => {
+          if (rowNum >= 7) {
+            const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
+            const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
+            const rawVal = extractExcelCellValue(row.getCell(6).value);
+            if (!nis && !nama) return;
+            const item = upsertStudent(nis, nama);
+            if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+              item.nilai_uas = rawVal as any;
+            }
+          }
+        });
+      }
+
+      if (isRdmPTS) {
+        const ws = findWorksheetCaseInsensitive(wb, ["PTS", "STS"]);
+        ws?.eachRow((row, rowNum) => {
+          if (rowNum >= 7) {
+            const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
+            const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
+            const rawVal = extractExcelCellValue(row.getCell(6).value);
+            if (!nis && !nama) return;
+            const item = upsertStudent(nis, nama);
+            if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+              item.nilai_uts = rawVal as any;
+            }
+          }
+        });
+      }
+
+      if (isRdmPH || isRdmSUM) {
+        studentMap.forEach((item) => {
+          if (materis[0]) item.materi_1 = materis[0];
+          if (materis[1]) item.materi_2 = materis[1];
+          if (materis[2]) item.materi_3 = materis[2];
+          if (materis[3]) item.materi_4 = materis[3];
+          if (materis[4]) item.materi_5 = materis[4];
+          if (materis[5]) item.materi_6 = materis[5];
+        });
       }
 
       return {
-        materis,
+        ...(isRdmPH || isRdmSUM ? { materis } : {}),
         dataMapel: Array.from(studentMap.values()),
         warnings: warnings.length > 0 ? warnings : undefined,
       };
-    } else if (isRdmPAS) {
-      // Membaca template RDM PAS / SAS (case-insensitive)
-      const ws = findWorksheetCaseInsensitive(wb, ["PAS", "SAS"]) || wb.worksheets[0];
-      const dataMapel: Partial<NilaiMapelItem>[] = [];
-
-      ws.eachRow((row, rowNum) => {
-        if (rowNum >= 7) {
-          const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
-          const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
-          const rawVal = extractExcelCellValue(row.getCell(6).value);
-          if (!nis && !nama) return;
-
-          const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
-          if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
-            item.nilai_uas = rawVal as any;
-          }
-          dataMapel.push(item);
-        }
-      });
-
-      return { dataMapel };
-    } else if (isRdmPTS) {
-      // Membaca template RDM PTS / STS (case-insensitive)
-      const ws = findWorksheetCaseInsensitive(wb, ["PTS", "STS"]) || wb.worksheets[0];
-      const dataMapel: Partial<NilaiMapelItem>[] = [];
-
-      ws.eachRow((row, rowNum) => {
-        if (rowNum >= 7) {
-          const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
-          const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
-          const rawVal = extractExcelCellValue(row.getCell(6).value);
-          if (!nis && !nama) return;
-
-          const item: Partial<NilaiMapelItem> = { nis, nama_siswa: nama };
-          if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
-            item.nilai_uts = rawVal as any;
-          }
-          dataMapel.push(item);
-        }
-      });
-
-      return { dataMapel };
     }
 
     // Format Default / Standar Single Worksheet (Mendukung Template 6-PH & Legacy 4-PH, Standar & Terintegrasi)
@@ -1135,15 +1305,15 @@ export async function parseExcelUpload(
     );
 
     const row2 = ws.getRow(2);
-    const m1 = String(extractExcelCellValue(row2.getCell(3).value) ?? "").trim();
-    const m2 = String(extractExcelCellValue(row2.getCell(isIntegrated ? 5 : 4).value) ?? "").trim();
-    const m3 = String(extractExcelCellValue(row2.getCell(isIntegrated ? 7 : 5).value) ?? "").trim();
-    const m4 = String(extractExcelCellValue(row2.getCell(isIntegrated ? 9 : 6).value) ?? "").trim();
+    const m1 = cleanParsedMateri(extractExcelCellValue(row2.getCell(3).value));
+    const m2 = cleanParsedMateri(extractExcelCellValue(row2.getCell(isIntegrated ? 5 : 4).value));
+    const m3 = cleanParsedMateri(extractExcelCellValue(row2.getCell(isIntegrated ? 7 : 5).value));
+    const m4 = cleanParsedMateri(extractExcelCellValue(row2.getCell(isIntegrated ? 9 : 6).value));
     const m5 = hasPh56
-      ? String(extractExcelCellValue(row2.getCell(isIntegrated ? 11 : 7).value) ?? "").trim()
+      ? cleanParsedMateri(extractExcelCellValue(row2.getCell(isIntegrated ? 11 : 7).value))
       : "";
     const m6 = hasPh56
-      ? String(extractExcelCellValue(row2.getCell(isIntegrated ? 13 : 8).value) ?? "").trim()
+      ? cleanParsedMateri(extractExcelCellValue(row2.getCell(isIntegrated ? 13 : 8).value))
       : "";
 
     const dataMapel: Partial<NilaiMapelItem>[] = [];
@@ -1305,6 +1475,7 @@ export async function downloadBulkLeggerExcel(
   classes: string[],
   config: SchoolConfig
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = "Rapor Madrasah Digital";
   wb.created = new Date();
@@ -1401,10 +1572,10 @@ export async function downloadBulkLeggerExcel(
 
       leggerData.mapel.forEach(m => {
         const det = s.mapelDetails[m.kode_mapel];
-        const score = s.scores[m.kode_mapel] ?? "-";
-        const lm = det?.lm ?? "-";
-        const sts = det?.sts ?? "-";
-        const sas = det?.sas ?? "-";
+        const score = (s.scores[m.kode_mapel] || 0) > 0 ? s.scores[m.kode_mapel] : "-";
+        const lm = (det?.lm || 0) > 0 ? det.lm : "-";
+        const sts = (det?.sts || 0) > 0 ? det.sts : "-";
+        const sas = (det?.sas || 0) > 0 ? det.sas : "-";
         dataRowValues.push(lm, sts, sas, score);
       });
 
@@ -1472,6 +1643,7 @@ export async function downloadLeggerExcel(
   kelas: string,
   config: SchoolConfig
 ): Promise<void> {
+  const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = "Portal Rapor Internal Nusalodoyo";
   wb.created = new Date();

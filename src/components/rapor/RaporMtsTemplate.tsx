@@ -42,8 +42,13 @@ interface ScoreColumnDef {
 
 function formatCapaianKompetensi(det?: MapelDetail): string {
   const catatan = det?.catatan_mapel?.trim() || "";
-  const materi =
+  const rawMateri =
     det?.lingkup_materi && det.lingkup_materi !== "-" ? det.lingkup_materi.trim() : "";
+  const cleanMateriParts = rawMateri
+    .split(";")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0 && !/^materi\s+ph\s*[1-6]$/i.test(m));
+  const materi = cleanMateriParts.join("; ");
   if (catatan && materi) {
     if (catatan.toLowerCase().includes(materi.toLowerCase())) return catatan;
     return `${catatan} (Materi: ${materi})`;

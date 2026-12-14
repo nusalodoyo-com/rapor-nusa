@@ -29,15 +29,13 @@ import {
   isAdminUser,
   hasAdminAccessForMadrasah,
   isSameKelas,
+  fetchPublicSummary,
+  fetchServerSession,
+  logoutServerSession,
+  getPendingD1WriteCount,
 } from "@/lib/storage";
 import Navbar, { type NavbarNotification } from "@/components/Navbar";
-import { RoleOnboardingModal, type OnboardingRoleKey } from "@/components/ui";
-import AdminDashboard from "@/components/admin/AdminDashboard";
-import GuruDashboard from "@/components/guru/GuruDashboard";
-import WaliDashboard from "@/components/wali/WaliDashboard";
-import LeggerModal from "@/components/LeggerModal";
-import CetakRaporModal from "@/components/CetakRaporModal";
-import SearchModal from "@/components/SearchModal";
+import { RoleOnboardingModal, Toast, type OnboardingRoleKey } from "@/components/ui";
 import {
   ArrowRight,
   ChevronLeft,
@@ -54,6 +52,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
+const AdminDashboard = dynamic(() => import("@/components/admin/AdminDashboard"), { ssr: false });
+const GuruDashboard = dynamic(() => import("@/components/guru/GuruDashboard"), { ssr: false });
+const WaliDashboard = dynamic(() => import("@/components/wali/WaliDashboard"), { ssr: false });
+const LeggerModal = dynamic(() => import("@/components/LeggerModal"), { ssr: false });
+const CetakRaporModal = dynamic(() => import("@/components/CetakRaporModal"), { ssr: false });
+const SearchModal = dynamic(() => import("@/components/SearchModal"), { ssr: false });
 const ProfilGuruModal = dynamic(() => import("@/components/guru/ProfilGuruModal"), {
   ssr: false,
 });
@@ -283,6 +287,7 @@ export default function HomePage() {
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [d1SyncAlert, setD1SyncAlert] = useState<string | null>(null);
   const activeModalKelasRef = useRef<string>("");
 
   const refreshLandingSummary = useCallback(() => {
@@ -327,21 +332,51 @@ export default function HomePage() {
     return opts;
   }, []);
 
-  // Inisialisasi awal + hidrasi D1 penuh + rehydrate sesi login yang tersimpan
+  // Inisialisasi awal: pakai /api/public/summary & /api/auth/me (hindari dump 2 madrasah penuh sebelum login!)
   useEffect(() => {
     let cancelled = false;
 
     async function bootApplication() {
       initializeLocalStorage();
-      await Promise.all([hydrateFromD1("mts"), hydrateFromD1("ma")]);
+
+      // 1. Cek ringkasan publik & sesi server-side secara paralel
+      const [pubSummary, serverAuth] = await Promise.all([
+        fetchPublicSummary(),
+        fetchServerSession(),
+      ]);
       if (cancelled) return;
 
-      refreshLandingSummary();
+      if (pubSummary) {
+        setLandingSummary(pubSummary);
+      } else {
+        refreshLandingSummary();
+      }
 
       const savedSession = loadPersistedSession();
-      if (savedSession) {
-        const restoredUser = rehydrateUserFromSession(savedSession);
-        if (restoredUser) {
+
+      // 2a. Jika server auth aktif (Cloudflare Pages), WAJIB percayai sesi cookie server (cegah spoof localStorage)
+      if (serverAuth.available) {
+        if (serverAuth.authenticated && serverAuth.user) {
+          const targetMid: MadrasahId =
+            (savedSession?.madrasahId === "mts" || savedSession?.madrasahId === "ma") &&
+            serverAuth.user.is_super_admin
+              ? savedSession.madrasahId
+              : serverAuth.madrasahId || serverAuth.user.madrasah_id || "mts";
+
+          await hydrateFromD1(targetMid);
+          if (cancelled) return;
+
+          const restoredUser = serverAuth.user.is_super_admin
+            ? { ...serverAuth.user, madrasah_id: targetMid }
+            : rehydrateUserFromSession({
+                madrasahId: targetMid,
+                userId: serverAuth.user.id,
+                username: serverAuth.user.username,
+                role: serverAuth.user.role,
+                is_super_admin: serverAuth.user.is_super_admin,
+                dualRoleMode: savedSession?.dualRoleMode,
+              }) || serverAuth.user;
+
           const isTeacherRestored = restoredUser.role !== "admin" && restoredUser.role !== "kamad";
           const isNonAdminWali =
             isTeacherRestored &&
@@ -353,14 +388,15 @@ export default function HomePage() {
           const preferredKelas = isNonAdminWali
             ? restoredUser.kelas_diampu!.split(",")[0].trim()
             : undefined;
-          loadMadrasahContext(savedSession.madrasahId, preferredKelas);
+          loadMadrasahContext(targetMid, preferredKelas);
           setCurrentUser(restoredUser);
-          if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
+          if (savedSession?.dualRoleMode === "guru" || savedSession?.dualRoleMode === "wali") {
             setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
           } else {
             setDualRoleMode(isNonAdminWali ? "wali" : "guru");
           }
         } else {
+          // Belum login di server -> bersihkan localStorage session lama agar tidak bisa spoof
           savePersistedSession(null);
           const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
           if (savedMid === "mts" || savedMid === "ma") {
@@ -368,9 +404,36 @@ export default function HomePage() {
           }
         }
       } else {
-        const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
-        if (savedMid === "mts" || savedMid === "ma") {
-          loadMadrasahContext(savedMid);
+        // 2b. Fallback lokal (`next dev` tanpa Cloudflare Functions)
+        if (savedSession) {
+          const restoredUser = rehydrateUserFromSession(savedSession);
+          if (restoredUser) {
+            const isTeacherRestored = restoredUser.role !== "admin" && restoredUser.role !== "kamad";
+            const isNonAdminWali =
+              isTeacherRestored &&
+              Boolean(
+                restoredUser.kelas_diampu &&
+                  restoredUser.kelas_diampu !== "-" &&
+                  restoredUser.kelas_diampu !== "Semua"
+              );
+            const preferredKelas = isNonAdminWali
+              ? restoredUser.kelas_diampu!.split(",")[0].trim()
+              : undefined;
+            loadMadrasahContext(savedSession.madrasahId, preferredKelas);
+            setCurrentUser(restoredUser);
+            if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
+              setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
+            } else {
+              setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+            }
+          } else {
+            savePersistedSession(null);
+          }
+        } else {
+          const savedMid = localStorage.getItem("rapor_nusa_active_mid") as MadrasahId | null;
+          if (savedMid === "mts" || savedMid === "ma") {
+            loadMadrasahContext(savedMid);
+          }
         }
       }
 
@@ -385,6 +448,28 @@ export default function HomePage() {
       cancelled = true;
     };
   }, [loadMadrasahContext, refreshLandingSummary]);
+
+  // Peringatkan saat menutup tab bila masih ada penulisan D1 tertunda + tampilkan galat sinkronisasi D1
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (getPendingD1WriteCount() > 0) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    const handleSyncError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ path?: string; status?: number; message?: string }>).detail;
+      const msg = detail?.message || `Gagal menyimpan ke server D1 (${detail?.path || "API"}).`;
+      setD1SyncAlert(msg);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("rapor-d1-sync-error", handleSyncError);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("rapor-d1-sync-error", handleSyncError);
+    };
+  }, []);
 
   // Sinkronkan ulang state UI bila hidrasi D1 selesai di latar belakang
   useEffect(() => {
@@ -524,6 +609,7 @@ export default function HomePage() {
     }
 
     savePersistedSession(null);
+    void logoutServerSession();
     setCurrentUser(null);
     setIsProfileModalOpen(false);
     setIsWelcomeModalOpen(false);
@@ -619,6 +705,7 @@ export default function HomePage() {
 
   const handleLogout = () => {
     savePersistedSession(null);
+    void logoutServerSession();
     clearSkipAssignModalSessionKeys();
     setCurrentUser(null);
     setAdminViewMode("admin");
@@ -751,10 +838,12 @@ export default function HomePage() {
     if (!currentUser || !selectedMadrasah) return [];
     const items: NavbarNotification[] = [];
 
-    // Notifikasi tenggat pengisian rapor (dari pengaturan tenggat atau tanggal_rapor)
+    // Notifikasi tenggat pengisian rapor (selaras key Admin `rapor_tenggat_<mid>` -> fallback `tanggal_rapor`)
     let deadlineRaw = schoolConfig?.tanggal_rapor || "";
     try {
-      const savedDeadline = localStorage.getItem(`rapor_nusa_deadline_${selectedMadrasah}`);
+      const savedDeadline =
+        localStorage.getItem(`rapor_tenggat_${selectedMadrasah}`) ||
+        localStorage.getItem(`rapor_nusa_deadline_${selectedMadrasah}`);
       if (savedDeadline) deadlineRaw = savedDeadline;
     } catch {
       // ignore
@@ -1635,15 +1724,42 @@ export default function HomePage() {
         onClose={() => setIsSearchOpen(false)}
         madrasahId={selectedMadrasah}
         schoolName={activeCfg.nama_madrasah}
-        onOpenRapor={(kelas, nis) => {
-          setIsSearchOpen(false);
-          handleOpenCetakRapor(kelas, nis);
-        }}
-        onOpenLegger={kelas => {
-          setIsSearchOpen(false);
-          handleOpenLegger(kelas);
-        }}
+        onOpenRapor={
+          isAdmin || isKamad || hasHomeroom
+            ? (kelas, nis) => {
+                if (!isAdmin && !isKamad && hasHomeroom && currentUser.kelas_diampu) {
+                  const allowed = currentUser.kelas_diampu.split(",").map((k) => k.trim());
+                  if (!allowed.some((k) => isSameKelas(k, kelas))) return;
+                }
+                setIsSearchOpen(false);
+                handleOpenCetakRapor(kelas, nis);
+              }
+            : undefined
+        }
+        onOpenLegger={
+          isAdmin || isKamad || hasHomeroom
+            ? (kelas) => {
+                if (!isAdmin && !isKamad && hasHomeroom && currentUser.kelas_diampu) {
+                  const allowed = currentUser.kelas_diampu.split(",").map((k) => k.trim());
+                  if (!allowed.some((k) => isSameKelas(k, kelas))) return;
+                }
+                setIsSearchOpen(false);
+                handleOpenLegger(kelas);
+              }
+            : undefined
+        }
       />
+
+      {d1SyncAlert && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-md no-print">
+          <Toast
+            tone="danger"
+            title="Sinkronisasi server gagal"
+            description={d1SyncAlert}
+            onClose={() => setD1SyncAlert(null)}
+          />
+        </div>
+      )}
 
       {canEditProfile && (
         <ProfilGuruModal
