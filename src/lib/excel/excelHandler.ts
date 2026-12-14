@@ -5,7 +5,51 @@ import { calculateKatrolBatch, getStandardKKM } from "@/lib/grading";
 import { extractExcelCellValue, normalizeStudentName } from "./importEngine";
 
 const RDM_KATROL_MARKER = "RAPOR_NUSA_RDM_KATROL";
+const RDM_ID_CACHE_KEY = "rapor_nusa_rdm_id_siswa_map_v1";
 const PLACEHOLDER_MATERI_RE = /^materi\s+ph\s*[1-6]$/i;
+
+function loadCachedRdmIdMap(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(RDM_ID_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedRdmIdEntries(entries: Record<string, string>): void {
+  if (typeof window === "undefined") return;
+  const keys = Object.keys(entries);
+  if (keys.length === 0) return;
+  try {
+    const current = loadCachedRdmIdMap();
+    const merged = { ...current, ...entries };
+    window.localStorage.setItem(RDM_ID_CACHE_KEY, JSON.stringify(merged));
+  } catch {
+    // Abaikan bila localStorage penuh atau tidak tersedia
+  }
+}
+
+export function formatRdmKelas(kelas: string): string {
+  return String(kelas || "")
+    .trim()
+    .replace(/^kelas\s+/i, "")
+    .replace(/[\s\-]+/g, ".")
+    .replace(/\.+/g, ".");
+}
+
+function formatRdmFileMapel(namaMapel: string): string {
+  return (
+    String(namaMapel || "Mapel")
+      .trim()
+      .replace(/[\\/:*?"<>|]/g, "")
+      .replace(/\s+/g, "_")
+      .replace(/_+/g, "_") || "Mapel"
+  );
+}
 
 let cachedExcelJS: typeof ExcelJS | null = null;
 async function loadExcelJS(): Promise<typeof ExcelJS> {
@@ -59,7 +103,7 @@ const HEADER_FONT: Partial<ExcelJS.Font> = {
   bold: true,
 };
 
-// Styling Spesifik Mengacu Standar Template RDM Kemenag
+// Styling Spesifik Mengacu Standar Template Resmi RDM Kemenag (MTs & MA)
 const BORDER_THIN: Partial<ExcelJS.Borders> = {
   top: { style: "thin", color: { argb: "FF595959" } },
   left: { style: "thin", color: { argb: "FF595959" } },
@@ -67,16 +111,27 @@ const BORDER_THIN: Partial<ExcelJS.Borders> = {
   right: { style: "thin", color: { argb: "FF595959" } },
 };
 
+const BORDER_RDM_THIN: Partial<ExcelJS.Borders> = {
+  top: { style: "thin", color: { argb: "FF000000" } },
+  left: { style: "thin", color: { argb: "FF000000" } },
+  bottom: { style: "thin", color: { argb: "FF000000" } },
+  right: { style: "thin", color: { argb: "FF000000" } },
+};
+
+const BORDER_RDM_BOTTOM: Partial<ExcelJS.Borders> = {
+  bottom: { style: "thin", color: { argb: "FF000000" } },
+};
+
 const FILL_RDM_GREY_HEADER: ExcelJS.Fill = {
   type: "pattern",
   pattern: "solid",
-  fgColor: { argb: "FF7F7F7F" },
+  fgColor: { argb: "FF808080" },
 };
 
 const FILL_RDM_GREY_CELL: ExcelJS.Fill = {
   type: "pattern",
   pattern: "solid",
-  fgColor: { argb: "FFD9D9D9" },
+  fgColor: { argb: "FFBFBFBF" },
 };
 
 const FILL_RDM_YELLOW: ExcelJS.Fill = {
@@ -94,6 +149,7 @@ export interface RdmTemplateOptions {
   kkm?: number;
   dataNilai: NilaiMapelItem[];
   allSiswaMap?: Record<string, string>; // nis -> nisn
+  rdmIdMap?: Record<string, string>; // nis / nisn -> encrypted RDM ID Siswa
   applyKatrol?: boolean;
   targetMax?: number;
 }
@@ -101,7 +157,7 @@ export interface RdmTemplateOptions {
 export interface RdmSiapUnggahOptions extends RdmTemplateOptions {
   applyKatrol?: boolean;
   targetMax?: number;
-  format?: "rekap_lm" | "pas" | "pts" | "harian" | "sumatif";
+  format?: "sumatif" | "sas" | "pas" | "rekap_lm" | "pts" | "harian";
   useStandardKkm?: boolean;
 }
 
@@ -161,20 +217,224 @@ function resolveRdmKkm(options: RdmTemplateOptions): number {
   return getStandardKKM(options.kodeMapel, options.namaMapel);
 }
 
+function applyOfficialRdmWorkbookMetadata(wb: ExcelJS.Workbook): void {
+  wb.creator = "Windows User";
+  wb.lastModifiedBy = "Windows User";
+  wb.title = "";
+  wb.subject = "";
+  wb.description = "";
+  wb.keywords = "";
+  wb.category = "";
+}
+
 function setupRdmColumns(ws: ExcelJS.Worksheet): void {
-  // Kolom B disembunyikan / width 0 sesuai standar resmi RDM Kemenag
-  ws.getColumn(1).width = 7;  // A: No / Label
-  ws.getColumn(2).width = 0;  // B: Hidden
+  // Lebar & visibilitas kolom persis mengacu template asli RDM MTs & MA
+  ws.getColumn(1).width = 9.140625;    // A: No / Label
+  ws.getColumn(2).width = 19.28515625; // B: ID Siswa (Hidden)
   ws.getColumn(2).hidden = true;
-  ws.getColumn(3).width = 14; // C: NIS
-  ws.getColumn(4).width = 18; // D: Nisn
-  ws.getColumn(5).width = 38; // E: Nama
-  ws.getColumn(6).width = 14; // F: Nilai
+  ws.getColumn(3).width = 12;          // C: NIS
+  ws.getColumn(4).width = 16.140625;   // D: Nisn
+  ws.getColumn(5).width = 47.5703125;  // E: Nama
+  ws.getColumn(6).width = 9.85546875;  // F: Nilai
+  ws.getColumn(7).width = 9.140625;    // G: Spacer (Hidden)
+  ws.getColumn(7).hidden = true;
+
+  ws.views = [{ state: "normal", showGridLines: true, zoomScale: 100, activeCell: "C5" }];
+  ws.pageSetup = {
+    paperSize: 1 as unknown as ExcelJS.PaperSize,
+    orientation: "portrait",
+    scale: 100,
+    fitToWidth: 1,
+    fitToHeight: 1,
+    margins: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+  };
+}
+
+function applyRdmHeaderBlock(
+  ws: ExcelJS.Worksheet,
+  params: {
+    title: string;
+    namaLabel: string | null;
+    kelasMapel: string;
+    materi: string | null;
+    showKktpRow: boolean;
+    kktpValue?: number | null;
+    namaListFormula: string;
+    studentCount: number;
+  }
+): void {
+  // 5 Merge standar persis template asli RDM MTs & MA
+  ws.mergeCells("A1:F1");
+  ws.mergeCells("B2:C2");
+  ws.mergeCells("E2:F2");
+  ws.mergeCells("A3:A4");
+  ws.mergeCells("B3:F4");
+
+  // Row 1: Judul Template
+  const cA1 = ws.getCell("A1");
+  cA1.value = params.title;
+  cA1.font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF000000" } };
+  cA1.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(1).height = 25.5;
+
+  // Row 2: Nama | [B2:C2] | Kelas/Mapel: | [E2:F2]
+  const cA2 = ws.getCell("A2");
+  cA2.value = "Nama";
+  cA2.fill = FILL_RDM_GREY_HEADER;
+  cA2.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+  cA2.border = BORDER_RDM_THIN;
+
+  const cB2 = ws.getCell("B2");
+  cB2.value = params.namaLabel;
+  cB2.fill = FILL_RDM_YELLOW;
+  cB2.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+  cB2.alignment = { horizontal: "left", vertical: "top" };
+  cB2.border = {
+    left: { style: "thin", color: { argb: "FF000000" } },
+    top: { style: "thin", color: { argb: "FF000000" } },
+    bottom: { style: "thin", color: { argb: "FF000000" } },
+  };
+  cB2.protection = { locked: false };
+
+  const cC2 = ws.getCell("C2");
+  cC2.fill = FILL_RDM_YELLOW;
+  cC2.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+  cC2.alignment = { horizontal: "left", vertical: "top" };
+  cC2.border = {
+    right: { style: "thin", color: { argb: "FF000000" } },
+    top: { style: "thin", color: { argb: "FF000000" } },
+    bottom: { style: "thin", color: { argb: "FF000000" } },
+  };
+  cC2.protection = { locked: false };
+
+  const cD2 = ws.getCell("D2");
+  cD2.value = "Kelas/Mapel:";
+  cD2.fill = FILL_RDM_GREY_HEADER;
+  cD2.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+  cD2.alignment = { horizontal: "right", vertical: "bottom" };
+  cD2.border = BORDER_RDM_THIN;
+
+  const cE2 = ws.getCell("E2");
+  cE2.value = params.kelasMapel;
+  cE2.fill = FILL_RDM_YELLOW;
+  cE2.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+  cE2.alignment = { horizontal: "left", vertical: "middle" };
+  cE2.border = {
+    left: { style: "thin", color: { argb: "FF000000" } },
+    top: { style: "thin", color: { argb: "FF000000" } },
+    bottom: { style: "thin", color: { argb: "FF000000" } },
+  };
+
+  const cF2 = ws.getCell("F2");
+  cF2.fill = FILL_RDM_YELLOW;
+  cF2.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+  cF2.alignment = { horizontal: "left", vertical: "middle" };
+  cF2.border = {
+    right: { style: "thin", color: { argb: "FF000000" } },
+    top: { style: "thin", color: { argb: "FF000000" } },
+    bottom: { style: "thin", color: { argb: "FF000000" } },
+  };
+
+  // Row 3-4: Materi (A3:A4) | Isi Materi (B3:F4)
+  const cA3 = ws.getCell("A3");
+  cA3.value = "Materi";
+  cA3.fill = FILL_RDM_GREY_HEADER;
+  cA3.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+  cA3.alignment = { horizontal: "left", vertical: "middle" };
+  cA3.border = BORDER_RDM_THIN;
+
+  const cA4 = ws.getCell("A4");
+  cA4.fill = FILL_RDM_GREY_HEADER;
+  cA4.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+  cA4.alignment = { horizontal: "left", vertical: "middle" };
+  cA4.border = BORDER_RDM_THIN;
+
+  const materiCols = ["B", "C", "D", "E", "F"] as const;
+  for (const r of [3, 4] as const) {
+    for (const col of materiCols) {
+      const cell = ws.getCell(`${col}${r}`);
+      if (col === "B" && r === 3) {
+        cell.value = params.materi;
+      }
+      cell.fill = FILL_RDM_YELLOW;
+      cell.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+      cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+      cell.protection = { locked: false };
+      cell.border = {
+        ...(col === "B" ? { left: { style: "thin", color: { argb: "FF000000" } } } : {}),
+        ...(col === "F" ? { right: { style: "thin", color: { argb: "FF000000" } } } : {}),
+        ...(r === 3 ? { top: { style: "thin", color: { argb: "FF000000" } } } : {}),
+        ...(r === 4 ? { bottom: { style: "thin", color: { argb: "FF000000" } } } : {}),
+      };
+    }
+  }
+
+  // Row 5: Sumatif memiliki KKTP di A5 + nilai di C5 (kuning); SAS kosong tanpa KKTP
+  if (params.showKktpRow) {
+    const cA5 = ws.getCell("A5");
+    cA5.value = "KKTP";
+    cA5.fill = FILL_RDM_GREY_HEADER;
+    cA5.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+    cA5.border = BORDER_RDM_THIN;
+
+    for (const col of ["B", "D", "E", "F"] as const) {
+      const c = ws.getCell(`${col}5`);
+      c.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+      c.alignment = { vertical: "top", wrapText: true };
+      c.border = BORDER_RDM_BOTTOM;
+    }
+
+    const cC5 = ws.getCell("C5");
+    cC5.value = params.kktpValue ?? null;
+    cC5.fill = FILL_RDM_YELLOW;
+    cC5.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cC5.alignment = { horizontal: "left", vertical: "top" };
+    cC5.border = {
+      right: { style: "thin", color: { argb: "FF000000" } },
+      top: { style: "thin", color: { argb: "FF000000" } },
+      bottom: { style: "thin", color: { argb: "FF000000" } },
+    };
+    cC5.protection = { locked: false };
+  } else {
+    for (const col of ["B", "C", "D", "E", "F"] as const) {
+      const c = ws.getCell(`${col}5`);
+      c.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+      c.alignment = { vertical: "top", wrapText: true };
+      c.border = BORDER_RDM_BOTTOM;
+    }
+  }
+
+  // Validasi Data standar RDM pada B2:C2 dan F7:F{maxRow}
+  const dv = (ws as unknown as { dataValidations?: { add: (ref: string, rule: ExcelJS.DataValidation) => void } }).dataValidations;
+  dv?.add("B2:C2", {
+    type: "list",
+    allowBlank: true,
+    showInputMessage: true,
+    showErrorMessage: true,
+    promptTitle: "Petunjuk!",
+    prompt: "Isi dengan Nama Singkat, Misalnya PH 1, PH 2 atau UH 1, UH 2",
+    formulae: [params.namaListFormula],
+  });
+
+  const maxValidationRow = Math.max(107, 6 + params.studentCount);
+  dv?.add(`F7:F${maxValidationRow}`, {
+    type: "whole",
+    operator: "between",
+    allowBlank: true,
+    showInputMessage: true,
+    showErrorMessage: true,
+    promptTitle: "Harus Nomor",
+    prompt: "Isi dengan angka dari 0 sampai 100",
+    errorTitle: "Error",
+    error: "Nilai yang dimasukkan harus berupa angka bulat dari 0 sampai 100",
+    formulae: [0, 100],
+  });
 }
 
 function writeRdmTableHeaders(ws: ExcelJS.Worksheet): void {
   const headers = [
     { col: "A", val: "No" },
+    { col: "B", val: "ID Siswa" },
     { col: "C", val: "NIS" },
     { col: "D", val: "Nisn" },
     { col: "E", val: "Nama" },
@@ -185,63 +445,71 @@ function writeRdmTableHeaders(ws: ExcelJS.Worksheet): void {
     cell.value = h.val;
     cell.fill = FILL_RDM_GREY_HEADER;
     cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cell.alignment = { horizontal: "center", vertical: "middle" };
-    cell.border = BORDER_THIN;
+    cell.alignment = { horizontal: "center", vertical: "bottom" };
+    cell.border = BORDER_RDM_THIN;
   });
-  ws.getRow(6).height = 24;
 }
 
 function writeRdmStudentRows(
   ws: ExcelJS.Worksheet,
   dataNilai: NilaiMapelItem[],
   scores: Array<number | null>,
-  allSiswaMap: Record<string, string>
+  allSiswaMap: Record<string, string>,
+  rdmIdMap: Record<string, string> = {}
 ): void {
+  const cachedIds = loadCachedRdmIdMap();
   dataNilai.forEach((siswa, idx) => {
     const r = 7 + idx;
     const score = scores[idx];
-    const valNilai: number | string =
-      score !== null && score !== undefined && Number.isFinite(score) && score > 0 ? score : "";
-    const nisStr = String(siswa.nis ?? "");
-    const nisnVal = allSiswaMap[nisStr] || siswa.nisn || "";
-    const namaStr = String(siswa.nama_siswa || "").toUpperCase();
+    const valNilai: number | null =
+      score !== null && score !== undefined && Number.isFinite(score) && score > 0 ? Math.round(score) : null;
+    const nisStr = String(siswa.nis ?? "").trim();
+    const nisnVal = String(allSiswaMap[nisStr] || siswa.nisn || "").trim();
+    const namaStr = escapeExcelFormula(String(siswa.nama_siswa || "").toUpperCase());
+    const rdmIdVal = rdmIdMap[nisStr] || rdmIdMap[nisnVal] || cachedIds[nisStr] || cachedIds[nisnVal] || "";
 
     const cA = ws.getCell(`A${r}`);
     cA.value = idx + 1;
+    cA.numFmt = "@";
     cA.fill = FILL_RDM_GREY_CELL;
-    cA.font = { name: "Calibri", size: 11 };
-    cA.alignment = { horizontal: "center", vertical: "middle" };
-    cA.border = BORDER_THIN;
+    cA.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cA.border = BORDER_RDM_THIN;
+
+    const cB = ws.getCell(`B${r}`);
+    cB.value = rdmIdVal;
+    cB.numFmt = "@";
+    cB.fill = FILL_RDM_GREY_CELL;
+    cB.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cB.border = BORDER_RDM_THIN;
 
     const cC = ws.getCell(`C${r}`);
-    cC.value = nisStr;
+    cC.value = /^\d+$/.test(nisStr) && !nisStr.startsWith("0") ? Number(nisStr) : nisStr;
+    cC.numFmt = "@";
     cC.fill = FILL_RDM_GREY_CELL;
-    cC.font = { name: "Calibri", size: 11 };
-    cC.alignment = { horizontal: "center", vertical: "middle" };
-    cC.border = BORDER_THIN;
+    cC.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cC.border = BORDER_RDM_THIN;
 
     const cD = ws.getCell(`D${r}`);
-    cD.value = String(nisnVal);
+    cD.value = nisnVal;
+    cD.numFmt = "@";
     cD.fill = FILL_RDM_GREY_CELL;
-    cD.font = { name: "Calibri", size: 11 };
-    cD.alignment = { horizontal: "center", vertical: "middle" };
-    cD.border = BORDER_THIN;
+    cD.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cD.border = BORDER_RDM_THIN;
 
     const cE = ws.getCell(`E${r}`);
     cE.value = namaStr;
+    cE.numFmt = "@";
     cE.fill = FILL_RDM_GREY_CELL;
-    cE.font = { name: "Calibri", size: 11 };
-    cE.alignment = { horizontal: "left", vertical: "middle" };
-    cE.border = BORDER_THIN;
+    cE.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cE.border = BORDER_RDM_THIN;
 
     const cF = ws.getCell(`F${r}`);
     cF.value = valNilai;
+    cF.numFmt = "0";
     cF.fill = FILL_RDM_YELLOW;
-    cF.font = { name: "Calibri", size: 11, bold: true };
-    cF.alignment = { horizontal: "center", vertical: "middle" };
-    cF.border = BORDER_THIN;
-
-    ws.getRow(r).height = 20;
+    cF.font = { name: "Calibri", size: 11, color: { argb: "FF000000" } };
+    cF.border = BORDER_RDM_THIN;
+    cF.protection = { locked: false };
   });
 }
 
@@ -259,13 +527,13 @@ function resolveBatchScores(
 
 async function buildRdmHarianWorkbook(options: RdmTemplateOptions): Promise<ExcelJS.Workbook> {
   const ExcelJS = await loadExcelJS();
-  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, rdmIdMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
-  wb.creator = "RDM Kemenag RI";
-  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
+  applyOfficialRdmWorkbookMetadata(wb);
 
+  const kelasMapel = `${formatRdmKelas(kelas)}/${namaMapel}`;
   const materiMap = extractFirstMateriMap(dataNilai);
   const phFields: Array<keyof NilaiMapelItem> = [
     "nilai_harian_1",
@@ -275,71 +543,31 @@ async function buildRdmHarianWorkbook(options: RdmTemplateOptions): Promise<Exce
     "nilai_harian_5",
     "nilai_harian_6",
   ];
+  const phListFormula = `"${Array.from({ length: 15 }, (_, i) => `PH ${i + 1}`).join(",")}"`;
 
-  // Buat 15 sheet standar RDM Kemenag (PH 1 s.d. PH 15)
+  // 15 sheet standar RDM Kemenag (PH 1 s.d. PH 15)
   for (let ph = 1; ph <= 15; ph++) {
     const ws = wb.addWorksheet(`PH ${ph}`);
     setupRdmColumns(ws);
 
-    ws.mergeCells("A1:F1");
-    const cA1 = ws.getCell("A1");
-    cA1.value = "Template Nilai Harian";
-    cA1.font = { name: "Calibri", size: 14, bold: true };
-    cA1.alignment = { horizontal: "center", vertical: "middle" };
-    ws.getRow(1).height = 26;
-
-    const cA2 = ws.getCell("A2");
-    cA2.value = "Nama";
-    cA2.fill = FILL_RDM_GREY_HEADER;
-    cA2.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cA2.alignment = { horizontal: "center", vertical: "middle" };
-    cA2.border = BORDER_THIN;
-
-    const cC2 = ws.getCell("C2");
-    cC2.value = `PH ${ph}`;
-    cC2.fill = FILL_RDM_YELLOW;
-    cC2.font = { name: "Calibri", size: 11, bold: true };
-    cC2.alignment = { horizontal: "center", vertical: "middle" };
-    cC2.border = BORDER_THIN;
-
-    ws.mergeCells("D2:E2");
-    const cD2 = ws.getCell("D2");
-    cD2.value = `Kelas/Mapel: ${kelas}/${namaMapel}`;
-    cD2.fill = FILL_RDM_YELLOW;
-    cD2.font = { name: "Calibri", size: 11, bold: true };
-    cD2.alignment = { horizontal: "left", vertical: "middle" };
-    cD2.border = BORDER_THIN;
-
-    const cF2 = ws.getCell("F2");
-    cF2.fill = FILL_RDM_YELLOW;
-    cF2.border = BORDER_THIN;
-    ws.getRow(2).height = 22;
-
-    ws.getRow(3).height = 4;
-
-    const cA4 = ws.getCell("A4");
-    cA4.value = "Materi";
-    cA4.fill = FILL_RDM_GREY_HEADER;
-    cA4.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cA4.alignment = { horizontal: "center", vertical: "middle" };
-    cA4.border = BORDER_THIN;
-
-    ws.mergeCells("C4:F4");
-    const cC4 = ws.getCell("C4");
-    cC4.value = materiMap[ph] || "";
-    cC4.fill = FILL_RDM_YELLOW;
-    cC4.font = { name: "Calibri", size: 11 };
-    cC4.alignment = { horizontal: "left", vertical: "middle" };
-    cC4.border = BORDER_THIN;
-    ws.getRow(4).height = 24;
-
-    ws.getRow(5).height = 8;
-    writeRdmTableHeaders(ws);
-
     const field = ph <= 6 ? phFields[ph - 1] : null;
     const rawScores = dataNilai.map((s) => (field ? toPositiveRdmScore(s[field]) : null));
     const finalScores = field ? resolveBatchScores(rawScores, kkm, applyKatrol, targetMax) : rawScores;
-    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap);
+    const cleanMateri = cleanParsedMateri(materiMap[ph]);
+    const hasData = Boolean(cleanMateri) || finalScores.some((v) => v !== null && v > 0);
+
+    applyRdmHeaderBlock(ws, {
+      title: "Template Nilai Harian",
+      namaLabel: hasData ? `PH ${ph}` : null,
+      kelasMapel,
+      materi: cleanMateri || null,
+      showKktpRow: true,
+      kktpValue: hasData ? kkm : null,
+      namaListFormula: phListFormula,
+      studentCount: dataNilai.length,
+    });
+    writeRdmTableHeaders(ws);
+    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
   }
 
   return wb;
@@ -347,13 +575,13 @@ async function buildRdmHarianWorkbook(options: RdmTemplateOptions): Promise<Exce
 
 async function buildRdmSumatifWorkbook(options: RdmTemplateOptions): Promise<ExcelJS.Workbook> {
   const ExcelJS = await loadExcelJS();
-  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, rdmIdMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
-  wb.creator = "RDM Kemenag RI";
-  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
+  applyOfficialRdmWorkbookMetadata(wb);
 
+  const kelasMapel = `${formatRdmKelas(kelas)}/${namaMapel}`;
   const materiMap = extractFirstMateriMap(dataNilai);
   const sumFields: Array<keyof NilaiMapelItem> = [
     "nilai_harian_1",
@@ -363,192 +591,58 @@ async function buildRdmSumatifWorkbook(options: RdmTemplateOptions): Promise<Exc
     "nilai_harian_5",
     "nilai_harian_6",
   ];
+  const sumListFormula = `"${Array.from({ length: 15 }, (_, i) => `SUM ${i + 1}`).join(",")}"`;
 
-  for (let s = 1; s <= 9; s++) {
+  // 15 sheet persis template asli RDM MTs & MA (SUM 1 s.d. SUM 15)
+  for (let s = 1; s <= 15; s++) {
     const ws = wb.addWorksheet(`SUM ${s}`);
     setupRdmColumns(ws);
-
-    ws.mergeCells("A1:F1");
-    const cA1 = ws.getCell("A1");
-    cA1.value = "Template Nilai Sumatif";
-    cA1.font = { name: "Calibri", size: 14, bold: true };
-    cA1.alignment = { horizontal: "center", vertical: "middle" };
-    ws.getRow(1).height = 26;
-
-    const cA2 = ws.getCell("A2");
-    cA2.value = "Nama";
-    cA2.fill = FILL_RDM_GREY_HEADER;
-    cA2.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cA2.alignment = { horizontal: "center", vertical: "middle" };
-    cA2.border = BORDER_THIN;
-
-    const cC2 = ws.getCell("C2");
-    cC2.value = `SUM ${s}`;
-    cC2.fill = FILL_RDM_YELLOW;
-    cC2.font = { name: "Calibri", size: 11, bold: true };
-    cC2.alignment = { horizontal: "center", vertical: "middle" };
-    cC2.border = BORDER_THIN;
-
-    const cD2 = ws.getCell("D2");
-    cD2.value = "Kelas/Mapel:";
-    cD2.fill = FILL_RDM_YELLOW;
-    cD2.font = { name: "Calibri", size: 11, bold: true };
-    cD2.alignment = { horizontal: "right", vertical: "middle" };
-    cD2.border = BORDER_THIN;
-
-    ws.mergeCells("E2:F2");
-    const cE2 = ws.getCell("E2");
-    cE2.value = `${kelas}/${namaMapel}`;
-    cE2.fill = FILL_RDM_YELLOW;
-    cE2.font = { name: "Calibri", size: 11, bold: true };
-    cE2.alignment = { horizontal: "left", vertical: "middle" };
-    cE2.border = BORDER_THIN;
-    ws.getRow(2).height = 22;
-
-    ws.getRow(3).height = 4;
-
-    const cA4 = ws.getCell("A4");
-    cA4.value = "Materi";
-    cA4.fill = FILL_RDM_GREY_HEADER;
-    cA4.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cA4.alignment = { horizontal: "center", vertical: "middle" };
-    cA4.border = BORDER_THIN;
-
-    ws.mergeCells("C4:F4");
-    const cC4 = ws.getCell("C4");
-    cC4.value = materiMap[s] || "";
-    cC4.fill = FILL_RDM_YELLOW;
-    cC4.font = { name: "Calibri", size: 11 };
-    cC4.alignment = { horizontal: "left", vertical: "middle" };
-    cC4.border = BORDER_THIN;
-    ws.getRow(4).height = 24;
-
-    const cA5 = ws.getCell("A5");
-    cA5.value = "KKTP";
-    cA5.fill = FILL_RDM_GREY_HEADER;
-    cA5.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    cA5.alignment = { horizontal: "center", vertical: "middle" };
-    cA5.border = BORDER_THIN;
-
-    const cC5 = ws.getCell("C5");
-    cC5.value = kkm;
-    cC5.fill = FILL_RDM_YELLOW;
-    cC5.font = { name: "Calibri", size: 11, bold: true };
-    cC5.alignment = { horizontal: "center", vertical: "middle" };
-    cC5.border = BORDER_THIN;
-
-    ws.mergeCells("D5:F5");
-    const cD5 = ws.getCell("D5");
-    cD5.fill = FILL_RDM_YELLOW;
-    cD5.border = BORDER_THIN;
-    ws.getRow(5).height = 22;
-
-    writeRdmTableHeaders(ws);
 
     const field = s <= 6 ? sumFields[s - 1] : null;
     const rawScores = dataNilai.map((row) => (field ? toPositiveRdmScore(row[field]) : null));
     const finalScores = field ? resolveBatchScores(rawScores, kkm, applyKatrol, targetMax) : rawScores;
-    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap);
+    const cleanMateri = cleanParsedMateri(materiMap[s]);
+    const hasData = Boolean(cleanMateri) || finalScores.some((v) => v !== null && v > 0);
+
+    applyRdmHeaderBlock(ws, {
+      title: "Template Nilai Sumatif",
+      namaLabel: hasData ? `SUM ${s}` : null,
+      kelasMapel,
+      materi: cleanMateri || null,
+      showKktpRow: true,
+      kktpValue: hasData ? kkm : null,
+      namaListFormula: sumListFormula,
+      studentCount: dataNilai.length,
+    });
+    writeRdmTableHeaders(ws);
+    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
   }
 
   return wb;
 }
 
 async function buildRdmSingleSheetWorkbook(
-  sheetType: "PAS" | "PTS",
+  sheetType: "PAS" | "SAS" | "PTS",
   options: RdmTemplateOptions
 ): Promise<ExcelJS.Workbook> {
   const ExcelJS = await loadExcelJS();
-  const { kelas, namaMapel, semester, tahun, dataNilai: rawDataNilai, allSiswaMap = {}, applyKatrol = false, targetMax = 98 } = options;
+  const { kelas, namaMapel, dataNilai: rawDataNilai, allSiswaMap = {}, rdmIdMap = {}, applyKatrol = false, targetMax = 98 } = options;
   const dataNilai = sortByNamaSiswaAZ(rawDataNilai);
   const kkm = resolveRdmKkm(options);
   const wb = new ExcelJS.Workbook();
-  wb.creator = "RDM Kemenag RI";
-  if (applyKatrol) wb.subject = RDM_KATROL_MARKER;
+  applyOfficialRdmWorkbookMetadata(wb);
 
-  const ws = wb.addWorksheet(sheetType);
+  const isPts = sheetType === "PTS";
+  const sheetName = isPts ? "PTS 1" : "SAS 1";
+  const title = isPts ? "Template PTS" : "Template SAS";
+  const kelasMapel = `${formatRdmKelas(kelas)}/${namaMapel}`;
+
+  const ws = wb.addWorksheet(sheetName);
   setupRdmColumns(ws);
 
-  ws.mergeCells("A1:F1");
-  const cA1 = ws.getCell("A1");
-  cA1.value = sheetType === "PAS" ? "Template Nilai Akhir Semester" : "Template Nilai Tengah Semester";
-  cA1.font = { name: "Calibri", size: 14, bold: true };
-  cA1.alignment = { horizontal: "center", vertical: "middle" };
-  ws.getRow(1).height = 26;
-
-  const cA2 = ws.getCell("A2");
-  cA2.value = "Nama";
-  cA2.fill = FILL_RDM_GREY_HEADER;
-  cA2.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-  cA2.alignment = { horizontal: "center", vertical: "middle" };
-  cA2.border = BORDER_THIN;
-
-  const cC2 = ws.getCell("C2");
-  cC2.value = sheetType;
-  cC2.fill = FILL_RDM_YELLOW;
-  cC2.font = { name: "Calibri", size: 11, bold: true };
-  cC2.alignment = { horizontal: "center", vertical: "middle" };
-  cC2.border = BORDER_THIN;
-
-  const cD2 = ws.getCell("D2");
-  cD2.value = "Kelas/Mapel:";
-  cD2.fill = FILL_RDM_YELLOW;
-  cD2.font = { name: "Calibri", size: 11, bold: true };
-  cD2.alignment = { horizontal: "right", vertical: "middle" };
-  cD2.border = BORDER_THIN;
-
-  ws.mergeCells("E2:F2");
-  const cE2 = ws.getCell("E2");
-  cE2.value = `${kelas}/${namaMapel}`;
-  cE2.fill = FILL_RDM_YELLOW;
-  cE2.font = { name: "Calibri", size: 11, bold: true };
-  cE2.alignment = { horizontal: "left", vertical: "middle" };
-  cE2.border = BORDER_THIN;
-  ws.getRow(2).height = 22;
-
-  ws.getRow(3).height = 4;
-
-  const cA4 = ws.getCell("A4");
-  cA4.value = "Semester";
-  cA4.fill = FILL_RDM_GREY_HEADER;
-  cA4.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-  cA4.alignment = { horizontal: "center", vertical: "middle" };
-  cA4.border = BORDER_THIN;
-
-  ws.mergeCells("C4:F4");
-  const cC4 = ws.getCell("C4");
-  cC4.value = `${semester === "1" ? "Gasal" : "Genap"} ${tahun}`;
-  cC4.fill = FILL_RDM_YELLOW;
-  cC4.font = { name: "Calibri", size: 11 };
-  cC4.alignment = { horizontal: "left", vertical: "middle" };
-  cC4.border = BORDER_THIN;
-  ws.getRow(4).height = 22;
-
-  const cA5 = ws.getCell("A5");
-  cA5.value = "KKM";
-  cA5.fill = FILL_RDM_GREY_HEADER;
-  cA5.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-  cA5.alignment = { horizontal: "center", vertical: "middle" };
-  cA5.border = BORDER_THIN;
-
-  const cC5 = ws.getCell("C5");
-  cC5.value = kkm;
-  cC5.fill = FILL_RDM_YELLOW;
-  cC5.font = { name: "Calibri", size: 11, bold: true };
-  cC5.alignment = { horizontal: "center", vertical: "middle" };
-  cC5.border = BORDER_THIN;
-
-  ws.mergeCells("D5:F5");
-  const cD5 = ws.getCell("D5");
-  cD5.fill = FILL_RDM_YELLOW;
-  cD5.border = BORDER_THIN;
-  ws.getRow(5).height = 22;
-
-  writeRdmTableHeaders(ws);
-
-  const hasAnyUas = sheetType === "PAS" && dataNilai.some((s) => toPositiveRdmScore(s.nilai_uas) !== null);
+  const hasAnyUas = !isPts && dataNilai.some((s) => toPositiveRdmScore(s.nilai_uas) !== null);
   const rawScores = dataNilai.map((s) => {
-    if (sheetType === "PTS") {
+    if (isPts) {
       return toPositiveRdmScore(s.nilai_uts);
     }
     const uas = toPositiveRdmScore(s.nilai_uas);
@@ -561,7 +655,24 @@ async function buildRdmSingleSheetWorkbook(
   });
 
   const finalScores = resolveBatchScores(rawScores, kkm, applyKatrol, targetMax);
-  writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap);
+  const hasAnyScore = finalScores.some((v) => v !== null && v > 0);
+  const materiMap = extractFirstMateriMap(dataNilai);
+  const activeMateris = [1, 2, 3, 4, 5, 6]
+    .map((idx) => cleanParsedMateri(materiMap[idx]))
+    .filter(Boolean);
+  const materiSummary = activeMateris.length > 0 ? activeMateris.join("; ") : null;
+
+  applyRdmHeaderBlock(ws, {
+    title,
+    namaLabel: hasAnyScore ? sheetName : null,
+    kelasMapel,
+    materi: hasAnyScore ? materiSummary : null,
+    showKktpRow: false,
+    namaListFormula: `"${sheetName}"`,
+    studentCount: dataNilai.length,
+  });
+  writeRdmTableHeaders(ws);
+  writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
 
   return wb;
 }
@@ -573,40 +684,40 @@ export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Pr
   const wb = await buildRdmHarianWorkbook(options);
   await triggerDownload(
     wb,
-    `Template_Nilai_Harian_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
+    `Template_Nilai_Harian-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
 
 // =====================================================================
-// 2. TEMPLATE RDM RESMI: NILAI SUMATIF (9 SHEETS: SUM 1 - SUM 9)
+// 2. TEMPLATE RDM RESMI: NILAI SUMATIF (15 SHEETS: SUM 1 - SUM 15)
 // =====================================================================
 export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmSumatifWorkbook(options);
   await triggerDownload(
     wb,
-    `Template_Nilai_Sumatif_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
+    `Template_Nilai_Sumatif-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
 
 // =====================================================================
-// 3. TEMPLATE RDM RESMI: PENILAIAN AKHIR SEMESTER (PAS / SAS)
+// 3. TEMPLATE RDM RESMI: SUMATIF AKHIR SEMESTER (SHEET: SAS 1)
 // =====================================================================
 export async function downloadTemplateRdmPAS(options: RdmTemplateOptions): Promise<void> {
-  const wb = await buildRdmSingleSheetWorkbook("PAS", options);
+  const wb = await buildRdmSingleSheetWorkbook("SAS", options);
   await triggerDownload(
     wb,
-    `Template_Nilai_PAS_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
+    `Template_SAS-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
 
 // =====================================================================
-// 4. TEMPLATE RDM RESMI: PENILAIAN TENGAH SEMESTER (PTS / STS)
+// 4. TEMPLATE RDM RESMI: PENILAIAN TENGAH SEMESTER (SHEET: PTS 1)
 // =====================================================================
 export async function downloadTemplateRdmPTS(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmSingleSheetWorkbook("PTS", options);
   await triggerDownload(
     wb,
-    `Template_Nilai_PTS_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
+    `Template_PTS-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
 
@@ -754,7 +865,7 @@ export async function buildRdmSiapUnggahWorkbook(
 ): Promise<ExcelJS.Workbook> {
   const applyKatrol = options.applyKatrol !== false;
   const targetMax = options.targetMax ?? 98;
-  const format = options.format ?? "rekap_lm";
+  const format = options.format ?? "sumatif";
   const stdKkm = options.useStandardKkm === false ? resolveRdmKkm(options) : getStandardKKM(options.kodeMapel, options.namaMapel);
   const normalizedOpts: RdmTemplateOptions = {
     ...options,
@@ -767,32 +878,32 @@ export async function buildRdmSiapUnggahWorkbook(
   if (format === "harian") return buildRdmHarianWorkbook(normalizedOpts);
   if (format === "sumatif") return buildRdmSumatifWorkbook(normalizedOpts);
   if (format === "pts") return buildRdmSingleSheetWorkbook("PTS", normalizedOpts);
-  return buildRdmSingleSheetWorkbook("PAS", normalizedOpts);
+  return buildRdmSingleSheetWorkbook("SAS", normalizedOpts);
 }
 
 export async function downloadTemplateRdmSiapUnggah(
   options: RdmSiapUnggahOptions
 ): Promise<void> {
-  const applyKatrol = options.applyKatrol !== false;
-  const format = options.format ?? "rekap_lm";
+  const format = options.format ?? "sumatif";
   const wb = await buildRdmSiapUnggahWorkbook(options);
+  const rdmKelas = formatRdmKelas(options.kelas);
+  const rdmMapel = formatRdmFileMapel(options.namaMapel);
 
-  const formatLabel =
-    format === "rekap_lm"
-      ? "Rekap_LingkupMateri"
-      : format === "harian"
-        ? "Harian"
-        : format === "sumatif"
-          ? "Sumatif"
-          : format === "pts"
-            ? "PTS"
-            : "PAS";
-  const katrolTag = applyKatrol ? "_Katrol_KKM" : "";
+  let fileName: string;
+  if (format === "sumatif") {
+    fileName = `Template_Nilai_Sumatif-${rdmKelas}-${rdmMapel}.xlsx`;
+  } else if (format === "sas" || format === "pas") {
+    fileName = `Template_SAS-${rdmKelas}-${rdmMapel}.xlsx`;
+  } else if (format === "harian") {
+    fileName = `Template_Nilai_Harian-${rdmKelas}-${rdmMapel}.xlsx`;
+  } else if (format === "pts") {
+    fileName = `Template_PTS-${rdmKelas}-${rdmMapel}.xlsx`;
+  } else {
+    const katrolTag = options.applyKatrol !== false ? "_Katrol_KKM" : "";
+    fileName = `RDM_SiapUnggah_Rekap_LingkupMateri${katrolTag}_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`;
+  }
 
-  await triggerDownload(
-    wb,
-    `RDM_SiapUnggah_${formatLabel}${katrolTag}_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`
-  );
+  await triggerDownload(wb, fileName);
 }
 
 export async function downloadExcelMapel(
@@ -1160,15 +1271,25 @@ export async function parseExcelUpload(
 
     const sheetNames = wb.worksheets.map(w => w.name.toUpperCase().trim());
 
-    // Cek apakah ini template RDM Multi-Sheet (PH 1, SUM 1, PAS, PTS)
+    // Cek apakah ini template RDM Multi-Sheet (PH 1..15, SUM 1..15, SAS 1/PAS, PTS 1/STS)
     const isRdmPH = sheetNames.some(s => /^PH\s*\d+$/.test(s));
     const isRdmSUM = sheetNames.some(s => /^SUM\s*\d+$/.test(s));
-    const isRdmPAS = sheetNames.some(s => s === "PAS" || s === "SAS");
-    const isRdmPTS = sheetNames.some(s => s === "PTS" || s === "STS");
+    const isRdmPAS = sheetNames.some(s => /^(PAS|SAS)(\s*\d+)?$/.test(s));
+    const isRdmPTS = sheetNames.some(s => /^(PTS|STS)(\s*\d+)?$/.test(s));
 
     if (isRdmPH || isRdmSUM || isRdmPAS || isRdmPTS) {
       const materis: string[] = ["", "", "", "", "", ""];
       const studentMap = new Map<string, Partial<NilaiMapelItem>>();
+      const discoveredRdmIds: Record<string, string> = {};
+
+      const captureRdmId = (row: ExcelJS.Row, nis: string) => {
+        const rdmId = String(extractExcelCellValue(row.getCell(2).value) ?? "").trim();
+        const nisn = String(extractExcelCellValue(row.getCell(4).value) ?? "").trim();
+        if (rdmId) {
+          if (nis) discoveredRdmIds[nis] = rdmId;
+          if (nisn) discoveredRdmIds[nisn] = rdmId;
+        }
+      };
 
       const upsertStudent = (nis: string, nama: string): Partial<NilaiMapelItem> => {
         const mapKey = nis || `__nama__${normalizeStudentName(nama)}`;
@@ -1183,15 +1304,17 @@ export async function parseExcelUpload(
 
       if (isRdmPH || isRdmSUM) {
         const prefix = isRdmPH ? "PH" : "SUM";
-        const maxSheet = isRdmPH ? 15 : 9;
+        const maxSheet = 15;
 
         for (let i = 1; i <= 6; i++) {
           const ws = findWorksheetCaseInsensitive(wb, [`${prefix} ${i}`, `${prefix}${i}`]);
           if (!ws) continue;
 
+          // Format resmi RDM menaruh Materi di B3 (merged B3:F4); dukung juga C4/D4 legacy
+          const rawB3 = extractExcelCellValue(ws.getCell("B3").value);
           const rawC4 = extractExcelCellValue(ws.getCell("C4").value);
           const rawD4 = extractExcelCellValue(ws.getCell("D4").value);
-          const mVal = cleanParsedMateri(rawC4 ?? rawD4);
+          const mVal = cleanParsedMateri(rawB3 ?? rawC4 ?? rawD4);
           if (mVal) materis[i - 1] = mVal;
 
           ws.eachRow((row, rowNum) => {
@@ -1200,6 +1323,7 @@ export async function parseExcelUpload(
               const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
               const rawVal = extractExcelCellValue(row.getCell(6).value);
               if (!nis && !nama) return;
+              captureRdmId(row, nis);
 
               const item = upsertStudent(nis, nama);
               if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
@@ -1236,15 +1360,16 @@ export async function parseExcelUpload(
         }
       }
 
-      // Gabungkan juga sheet PAS/SAS dan PTS/STS bila ada dalam workbook yang sama
+      // Gabungkan juga sheet SAS 1/PAS dan PTS 1/STS bila ada dalam workbook yang sama
       if (isRdmPAS) {
-        const ws = findWorksheetCaseInsensitive(wb, ["PAS", "SAS"]);
+        const ws = findWorksheetCaseInsensitive(wb, ["SAS 1", "SAS1", "SAS", "PAS", "PAS 1"]);
         ws?.eachRow((row, rowNum) => {
           if (rowNum >= 7) {
             const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
             const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
             const rawVal = extractExcelCellValue(row.getCell(6).value);
             if (!nis && !nama) return;
+            captureRdmId(row, nis);
             const item = upsertStudent(nis, nama);
             if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
               item.nilai_uas = rawVal as any;
@@ -1254,13 +1379,14 @@ export async function parseExcelUpload(
       }
 
       if (isRdmPTS) {
-        const ws = findWorksheetCaseInsensitive(wb, ["PTS", "STS"]);
+        const ws = findWorksheetCaseInsensitive(wb, ["PTS 1", "PTS1", "PTS", "STS", "STS 1"]);
         ws?.eachRow((row, rowNum) => {
           if (rowNum >= 7) {
             const nis = String(extractExcelCellValue(row.getCell(3).value) ?? "").trim();
             const nama = String(extractExcelCellValue(row.getCell(5).value) ?? "").trim();
             const rawVal = extractExcelCellValue(row.getCell(6).value);
             if (!nis && !nama) return;
+            captureRdmId(row, nis);
             const item = upsertStudent(nis, nama);
             if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
               item.nilai_uts = rawVal as any;
@@ -1268,6 +1394,8 @@ export async function parseExcelUpload(
           }
         });
       }
+
+      saveCachedRdmIdEntries(discoveredRdmIds);
 
       if (isRdmPH || isRdmSUM) {
         studentMap.forEach((item) => {

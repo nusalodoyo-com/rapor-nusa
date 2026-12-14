@@ -297,7 +297,7 @@ interface Props {
   semester?: string;
   statusKirim?: StatusKirimNilai;
   onOpenBobot?: () => void;
-  onDownloadRdmKatrol?: () => void;
+  onDownloadRdmKatrol?: (format?: "sumatif" | "sas" | "rekap_lm") => void;
   onOpenImport?: () => void;
   onDownloadTemplate?: () => void;
   onExportExcel?: () => void;
@@ -1689,7 +1689,65 @@ export default function NilaiMapelTable({
                   onClick={() => {
                     setIsMoreMenuOpen(false);
                     if (onDownloadRdmKatrol) {
-                      onDownloadRdmKatrol();
+                      onDownloadRdmKatrol("sumatif");
+                      return;
+                    }
+                    const payload = isDirty ? buildPayload() : data;
+                    void downloadTemplateRdmSiapUnggah({
+                      kelas,
+                      kodeMapel,
+                      namaMapel: namaMapel || kodeMapel,
+                      semester,
+                      tahun,
+                      dataNilai: payload,
+                      applyKatrol: true,
+                      targetMax: 98,
+                      format: "sumatif",
+                      useStandardKkm: true,
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                >
+                  <RefreshCw className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                  <span>Unduh Template RDM Sumatif (Katrol KKM)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    if (onDownloadRdmKatrol) {
+                      onDownloadRdmKatrol("sas");
+                      return;
+                    }
+                    const payload = isDirty ? buildPayload() : data;
+                    void downloadTemplateRdmSiapUnggah({
+                      kelas,
+                      kodeMapel,
+                      namaMapel: namaMapel || kodeMapel,
+                      semester,
+                      tahun,
+                      dataNilai: payload,
+                      applyKatrol: true,
+                      targetMax: 98,
+                      format: "sas",
+                      useStandardKkm: true,
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
+                >
+                  <RefreshCw className="w-4 h-4 text-teal-600 shrink-0" aria-hidden="true" />
+                  <span>Unduh Template RDM SAS (Katrol KKM)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    if (onDownloadRdmKatrol) {
+                      onDownloadRdmKatrol("rekap_lm");
                       return;
                     }
                     const payload = isDirty ? buildPayload() : data;
@@ -1708,8 +1766,8 @@ export default function NilaiMapelTable({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                 >
-                  <RefreshCw className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
-                  <span>Unduh RDM Rekap Lingkup Materi (Katrol KKM)</span>
+                  <FileSpreadsheet className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                  <span>Rekap Lingkup Materi (1 Sheet • Katrol KKM)</span>
                 </button>
 
                 <div className="my-1 border-t border-[var(--mcm-border)]" />

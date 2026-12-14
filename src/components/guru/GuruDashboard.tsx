@@ -1360,8 +1360,8 @@ export default function GuruDashboard({
     setIsExcelDropdownOpen(false);
   };
 
-  // Unduh Rekap Lingkup Materi Siap RDM (1 file multi-kolom dengan Katrol Otomatis KKM Standar)
-  const handleDownloadRdmKatrol = async (format: "rekap_lm" | "pas" | "pts" | "harian" | "sumatif" = "rekap_lm") => {
+  // Unduh Template Resmi RDM MTs/MA (Sumatif SUM 1–15 / SAS 1) dengan Katrol Otomatis KKM Standar
+  const handleDownloadRdmKatrol = async (format: "sumatif" | "sas" | "rekap_lm" | "pas" | "pts" | "harian" = "sumatif") => {
     if (!activeMapelObj || !selectedKelas) return;
     try {
       const nm = activeMapelObj.nama;
@@ -1388,9 +1388,17 @@ export default function GuruDashboard({
         useStandardKkm: true,
       });
       setIsExcelDropdownOpen(false);
+      const labelMap: Record<string, string> = {
+        sumatif: "Template Nilai Sumatif RDM (SUM 1–15)",
+        sas: "Template SAS RDM (SAS 1)",
+        pas: "Template SAS RDM (SAS 1)",
+        rekap_lm: "Rekap Lingkup Materi (1 File)",
+        harian: "Template Harian RDM (PH 1–15)",
+        pts: "Template PTS RDM (PTS 1)",
+      };
       setNotification({
         type: "success",
-        message: `File RDM (${format === "rekap_lm" ? "Rekap Lingkup Materi 1 File" : format.toUpperCase()} • Katrol KKM Standar ${stdKkm}, maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
+        message: `${labelMap[format] || format.toUpperCase()} • Katrol KKM Standar ${stdKkm} (maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
       });
     } catch (err: any) {
       setNotification({
@@ -2396,35 +2404,50 @@ export default function GuruDashboard({
 
                       <div className="p-2">
                         <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Template Modular RDM Kemenag
+                          Template Resmi RDM Kemenag (MTs &amp; MA)
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
+                          onClick={() => void handleDownloadRdmKatrol("sumatif")}
                           className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-start gap-2 text-emerald-950 mb-1.5"
                         >
                           <Download className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                           <div>
                             <div className="font-bold text-emerald-950">
-                              Unduh Template RDM (Katrol Di Atas KKM)
+                              Unduh Template RDM Sumatif (Katrol Di Atas KKM)
                             </div>
                             <div className="text-[10px] text-emerald-800">
-                              Nilai &lt; KKM {activeKkm} dikatrol proporsional ≥ {activeKkm} (maks. 98); siswa kosong tetap kosong
+                              Format asli RDM 15 Sheet (SUM 1–SUM 15) • Katrol KKM Standar {activeKkm} (maks. 98)
                             </div>
                           </div>
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDownloadRdm("ph")}
+                          onClick={() => void handleDownloadRdmKatrol("sas")}
+                          className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 flex items-start gap-2 text-teal-950 mb-1.5"
+                        >
+                          <Download className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-teal-950">
+                              Unduh Template RDM SAS (Katrol Di Atas KKM)
+                            </div>
+                            <div className="text-[10px] text-teal-800">
+                              Format asli RDM Sheet SAS 1 • Katrol KKM Standar {activeKkm} (maks. 98)
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
                           className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
                         >
                           <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                           <div>
                             <div className="font-semibold text-slate-900">
-                              Template Nilai Harian (PH)
+                              Rekap Lingkup Materi (1 Sheet • Katrol KKM)
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              15 Sheet standar formatif RDM
+                              Ringkasan PH1–PH6, STS, SAS, &amp; NA Olahan dalam 1 tabel
                             </div>
                           </div>
                         </button>
@@ -2436,25 +2459,10 @@ export default function GuruDashboard({
                           <Download className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                           <div>
                             <div className="font-semibold text-slate-900">
-                              Template Nilai Sumatif (LM)
+                              Template RDM Sumatif (Nilai Murni)
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              9 Sheet sumatif KMA 1503
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadRdm("pts")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Tengah Semester (PTS)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Sheet STS terisi otomatis
+                              15 Sheet (SUM 1–SUM 15) tanpa katrol
                             </div>
                           </div>
                         </button>
@@ -2466,10 +2474,40 @@ export default function GuruDashboard({
                           <Download className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                           <div>
                             <div className="font-semibold text-slate-900">
-                              Template Akhir Semester (PAS)
+                              Template RDM SAS (Nilai Murni)
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              Sheet SAS terisi otomatis
+                              Sheet SAS 1 tanpa katrol
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("ph")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Nilai Harian (PH 1–15)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              15 Sheet standar formatif RDM
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRdm("pts")}
+                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
+                        >
+                          <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              Template Tengah Semester (PTS 1)
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Sheet PTS 1 terisi otomatis
                             </div>
                           </div>
                         </button>
@@ -2760,15 +2798,24 @@ export default function GuruDashboard({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
+                        onClick={() => void handleDownloadRdmKatrol("sumatif")}
                         className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                        title={`Unduh Template RDM (.xlsx) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+                        title={`Unduh Template Nilai Sumatif RDM (SUM 1–15) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
                       >
                         <Download className="w-4 h-4 text-emerald-700" />
-                        <span>Unduh Template RDM (Katrol Di Atas KKM)</span>
+                        <span>Template RDM Sumatif (Katrol)</span>
                         <span className="px-1.5 py-0.2 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
                           KKM {activeKkm}
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadRdmKatrol("sas")}
+                        className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                        title={`Unduh Template SAS RDM (SAS 1) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
+                      >
+                        <Download className="w-4 h-4 text-teal-700" />
+                        <span>Template RDM SAS (Katrol)</span>
                       </button>
                       {!isAdminViewer && (
                         <button
