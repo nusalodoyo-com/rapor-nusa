@@ -12,9 +12,12 @@ import {
   RotateCcw,
   History,
   ShieldCheck,
-  AlertCircle
+  AlertCircle,
+  BookOpen,
+  ChevronDown,
 } from "lucide-react";
 import { NilaiMapelItem, BobotNilai, MadrasahId } from "@/types";
+import TemplateGuideVisual from "./TemplateGuideVisual";
 import { parseExcelUpload } from "@/lib/excel/excelHandler";
 import {
   computeImportDiff,
@@ -68,6 +71,7 @@ export default function ImportNilaiModal({
   const [resolutions, setResolutions] = useState<Record<string, "use_new" | "use_old" | "delete" | "skip">>({});
   const [activeTab, setActiveTab] = useState<PreviewTab>("all");
   const [appliedCount, setAppliedCount] = useState(0);
+  const [showTemplateGuide, setShowTemplateGuide] = useState(false);
 
   // Reset seluruh state saat modal dibuka/ditutup atau konteks kelas/mapel/periode berubah
   useEffect(() => {
@@ -297,6 +301,31 @@ export default function ImportNilaiModal({
                   </div>
                 </div>
               )}
+
+              {/* Tombol & Panel Lipat Pedoman Visual Pengisian Template (SVG Animasi) */}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateGuide(prev => !prev)}
+                  aria-expanded={showTemplateGuide}
+                  className="w-full px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 text-emerald-950 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-left">
+                    <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                    <span>
+                      Pedoman &amp; Contoh Pengisian Template Excel (Visual Benar vs Salah)
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-emerald-700 shrink-0 transition-transform duration-200 ${
+                      showTemplateGuide ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {showTemplateGuide && <TemplateGuideVisual />}
+              </div>
 
               {/* Area Drag & Drop */}
               <label

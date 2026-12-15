@@ -47,6 +47,7 @@ interface DashboardSidebarProps {
   roleTitle: string;
   roleSubtitle?: string;
   workspaceTone?: "guru" | "wali" | "admin";
+  tourId?: string;
   config: SchoolConfig;
   currentUser?: User;
   groups: SidebarGroup[];
@@ -78,6 +79,7 @@ export default function DashboardSidebar({
   roleTitle,
   roleSubtitle,
   workspaceTone = "guru",
+  tourId,
   groups,
   isMobileOpen,
   onCloseMobile,
@@ -342,6 +344,7 @@ export default function DashboardSidebar({
   return (
     <>
       <aside
+        data-tour={tourId}
         className={`hidden lg:flex flex-col shrink-0 border-r border-[var(--mcm-border)] sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 ease-out z-20 bg-[var(--mcm-surface)] ${
           isCollapsed ? "w-[72px]" : "w-72"
         }`}

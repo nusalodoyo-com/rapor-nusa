@@ -44,6 +44,8 @@ export { default as HelpTooltip } from "./HelpTooltip";
 
 export { RoleOnboardingModal } from "./RoleOnboardingModal";
 export type { RoleOnboardingModalProps, OnboardingRoleKey } from "./RoleOnboardingModal";
+export { default as InteractiveOnboardingTour } from "./InteractiveOnboardingTour";
+export type { InteractiveOnboardingTourProps, InteractiveTourRole } from "./InteractiveOnboardingTour";
 
 export { PageHelpButton } from "./PageHelpButton";
 export type { PageHelpButtonProps } from "./PageHelpButton";

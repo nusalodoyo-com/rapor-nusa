@@ -35,7 +35,7 @@ import {
   getPendingD1WriteCount,
 } from "@/lib/storage";
 import Navbar, { type NavbarNotification } from "@/components/Navbar";
-import { RoleOnboardingModal, Toast, type OnboardingRoleKey } from "@/components/ui";
+import { RoleOnboardingModal, InteractiveOnboardingTour, Toast, type OnboardingRoleKey } from "@/components/ui";
 import {
   ArrowRight,
   ChevronLeft,
@@ -59,9 +59,6 @@ const LeggerModal = dynamic(() => import("@/components/LeggerModal"), { ssr: fal
 const CetakRaporModal = dynamic(() => import("@/components/CetakRaporModal"), { ssr: false });
 const SearchModal = dynamic(() => import("@/components/SearchModal"), { ssr: false });
 const ProfilGuruModal = dynamic(() => import("@/components/guru/ProfilGuruModal"), {
-  ssr: false,
-});
-const WelcomeGuruModal = dynamic(() => import("@/components/guru/WelcomeGuruModal"), {
   ssr: false,
 });
 
@@ -282,7 +279,6 @@ export default function HomePage() {
   const [cetakInitialNis, setCetakInitialNis] = useState<string | undefined>(undefined);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [leggerData, setLeggerData] = useState<LeggerResponse | null>(null);
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
@@ -608,7 +604,7 @@ export default function HomePage() {
     void logoutServerSession();
     setCurrentUser(null);
     setIsProfileModalOpen(false);
-    setIsWelcomeModalOpen(false);
+    setIsOnboardingOpen(false);
     setIsMobileSidebarOpen(false);
     setIsLeggerOpen(false);
     setIsCetakRaporOpen(false);
@@ -716,7 +712,7 @@ export default function HomePage() {
     setShowPassword(false);
     setShowSuperAdminPassword(false);
     setIsProfileModalOpen(false);
-    setIsWelcomeModalOpen(false);
+    setIsOnboardingOpen(false);
     setIsMobileSidebarOpen(false);
     setIsLeggerOpen(false);
     setIsCetakRaporOpen(false);
@@ -813,7 +809,7 @@ export default function HomePage() {
   }, [currentUser, adminViewMode, dualRoleMode]);
 
   useEffect(() => {
-    if (!currentUser || !selectedMadrasah || isWelcomeModalOpen) return;
+    if (!currentUser || !selectedMadrasah) return;
     try {
       const key = `rapor_nusa_onboarding_done_${currentUser.id}_${activeHelpRole}`;
       if (!localStorage.getItem(key)) {
@@ -822,7 +818,7 @@ export default function HomePage() {
     } catch {
       // ignore storage errors
     }
-  }, [currentUser, selectedMadrasah, activeHelpRole, isWelcomeModalOpen]);
+  }, [currentUser, selectedMadrasah, activeHelpRole]);
 
   const markOnboardingDone = useCallback(() => {
     setIsOnboardingOpen(false);
@@ -1502,8 +1498,8 @@ export default function HomePage() {
             onSwitchToWali={() => (isAdmin ? setAdminViewMode("wali") : setDualRoleMode("wali"))}
             onUserUpdated={u => setCurrentUser(u)}
             onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
-            onOpenWelcome={() => setIsWelcomeModalOpen(true)}
-            isWelcomeOpen={isWelcomeModalOpen}
+            onOpenWelcome={() => setIsOnboardingOpen(true)}
+            isWelcomeOpen={isOnboardingOpen}
             onLogout={handleLogout}
             isMobileSidebarOpen={isMobileSidebarOpen}
             onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
@@ -1771,22 +1767,25 @@ export default function HomePage() {
         />
       )}
 
-      {!isAdmin && !isKamad && (
-        <WelcomeGuruModal
-          isOpen={isWelcomeModalOpen}
-          onClose={() => setIsWelcomeModalOpen(false)}
+      {/* Tur Interaktif Berbasis Spotlight khusus Guru Mapel & Wali Kelas (menggantikan Welcome Screen statis) */}
+      {(activeHelpRole === "guru" || activeHelpRole === "wali") ? (
+        <InteractiveOnboardingTour
+          open={isOnboardingOpen}
+          role={activeHelpRole}
           currentUser={currentUser}
           config={activeCfg}
-          onOpenProfile={() => setIsProfileModalOpen(true)}
+          onClose={markOnboardingDone}
+          onComplete={markOnboardingDone}
+          onOpenProfile={canEditProfile ? () => setIsProfileModalOpen(true) : undefined}
+        />
+      ) : (
+        <RoleOnboardingModal
+          open={isOnboardingOpen}
+          role={activeHelpRole}
+          onClose={markOnboardingDone}
+          onComplete={markOnboardingDone}
         />
       )}
-
-      <RoleOnboardingModal
-        open={isOnboardingOpen && !isWelcomeModalOpen}
-        role={activeHelpRole}
-        onClose={markOnboardingDone}
-        onComplete={markOnboardingDone}
-      />
     </div>
   );
 }

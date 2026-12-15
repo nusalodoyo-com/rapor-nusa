@@ -19,16 +19,16 @@ const PAGE_HELP_TIPS: Record<OnboardingRoleKey, { title: string; items: string[]
     items: [
       "Pastikan total bobot Formatif, STS, dan SAS tepat 100% sebelum mengisi nilai.",
       "Gunakan tombol Enter, Tab, atau Panah untuk berpindah sel seperti spreadsheet.",
-      "Anda dapat menempel (Ctrl+V) kolom angka langsung dari Excel atau mengimpor di menu Lainnya.",
+      "Anda dapat menempel (Ctrl+V) kolom angka langsung dari Excel atau klik tombol Unduh Template & Impor Nilai di bilah atas tabel.",
       "Semua perubahan tersimpan otomatis; cek status simpan di bilah atas tabel.",
     ],
   },
   wali: {
     title: "Bantuan Halaman Wali Kelas",
     items: [
-      "Pantau kelengkapan nilai tiap mapel pada langkah 1, lalu klik Ingatkan bila masih kosong.",
-      "Lengkapi absensi, catatan wali, dan ekstrakurikuler pada langkah 2 (simpan otomatis).",
-      "Periksa pratinjau rapor tiap siswa di langkah 3 sebelum mencetak massal di langkah 4.",
+      "Pantau kelengkapan nilai tiap mapel pada langkah 1, lalu klik Ingatkan pada mapel yang sudah ada gurunya bila masih kosong.",
+      "Lengkapi absensi, sikap, catatan wali, dan prestasi pada langkah 2 (simpan otomatis), serta pantau ringkasan ekskul.",
+      "Periksa pratinjau rapor tiap siswa di langkah 3 sebelum mencetak massal dan mengunduh Leger di langkah 4.",
     ],
   },
   kamad: {
@@ -118,7 +118,11 @@ export function PageHelpButton({ role, onReplayOnboarding }: PageHelpButtonProps
                 className="w-full min-h-[44px] px-3 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-primary-soft)] hover:bg-[var(--mcm-primary-border)]/40 text-[var(--mcm-success-text)] border border-[var(--mcm-primary-border)] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
-                <span>Ulangi Panduan Awal</span>
+                <span>
+                  {role === "guru" || role === "wali"
+                    ? "Mulai Tur Interaktif"
+                    : "Ulangi Panduan Awal"}
+                </span>
               </button>
             </div>
           )}

@@ -1055,6 +1055,7 @@ export default function WaliDashboard({
         roleTitle="Ruang Wali Kelas"
         roleSubtitle={activeKelas ? `Kelas ${activeKelas}` : "Pilih Kelas Binaan"}
         workspaceTone="wali"
+        tourId="wali-sidebar"
         config={config}
         currentUser={currentUser}
         groups={waliSidebarGroups}
@@ -1074,7 +1075,7 @@ export default function WaliDashboard({
           ]}
         />
 
-        <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-4 py-3 shadow-[var(--mcm-shadow-xs)] flex flex-wrap items-center justify-between gap-3">
+        <div data-tour="wali-header" className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-4 py-3 shadow-[var(--mcm-shadow-xs)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <div className="flex items-center gap-2">
               <label
@@ -1144,11 +1145,13 @@ export default function WaliDashboard({
       )}
 
       {/* 2. 4-Step Wizard (Compact Stepper tunggal; detail navigasi ada di Sidebar Ruang Wali) */}
-      <Stepper
-        steps={wizardSteps}
-        onStepClick={(id) => setActiveStep(Number(id) as WizardStepId)}
-        ariaLabel="Tahapan penyelesaian rapor wali kelas"
-      />
+      <div data-tour="wali-stepper">
+        <Stepper
+          steps={wizardSteps}
+          onStepClick={(id) => setActiveStep(Number(id) as WizardStepId)}
+          ariaLabel="Tahapan penyelesaian rapor wali kelas"
+        />
+      </div>
 
       {/* =================================================================== */}
       {/* STEP 1: PANTAU KELENGKAPAN                                          */}

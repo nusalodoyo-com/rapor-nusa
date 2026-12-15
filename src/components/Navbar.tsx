@@ -19,6 +19,7 @@ import {
   XCircle,
   Sun,
   Moon,
+  Compass,
 } from "lucide-react";
 import { PageHelpButton, type OnboardingRoleKey } from "@/components/ui";
 
@@ -175,6 +176,7 @@ export default function Navbar({
           {currentUser && onToggleMobileMenu && (
             <button
               type="button"
+              data-tour="navbar-mobile-menu"
               onClick={onToggleMobileMenu}
               className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0 relative z-10"
               aria-label="Buka menu navigasi"
@@ -243,7 +245,7 @@ export default function Navbar({
 
         {/* Center: Dual-Role Segmented Switcher ("Guru Mapel | Wali Kelas") */}
         {currentUser && onToggleDualRole && (
-          <nav aria-label="Beralih peran kerja" className="shrink-0">
+          <nav aria-label="Beralih peran kerja" data-tour="navbar-role-switcher" className="shrink-0">
             <div className="hidden md:inline-flex items-center bg-[var(--mcm-surface-muted)] p-0.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
               <button
                 type="button"
@@ -301,7 +303,7 @@ export default function Navbar({
 
         {/* Right: Prominent Period Selector, Search Ctrl/Cmd+K, Notification Bell, Profile Dropdown */}
         {currentUser && (
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div data-tour="navbar-controls" className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Prominent Academic Period Selector */}
             {academicPeriods && activePeriod && onSelectPeriod && (
               <div className="hidden sm:flex items-center gap-2 min-h-[44px] bg-[var(--mcm-cream)] hover:bg-[var(--mcm-cream-strong)] border border-[var(--mcm-cream-border)] rounded-[var(--mcm-radius-sm)] px-3 transition-colors">
@@ -356,7 +358,7 @@ export default function Navbar({
 
             {/* Contextual Page Help (?) */}
             {helpRole && (
-              <div className="hidden sm:block">
+              <div data-tour="navbar-help" className="hidden sm:block">
                 <PageHelpButton
                   role={helpRole}
                   onReplayOnboarding={onReplayOnboarding}
@@ -460,7 +462,7 @@ export default function Navbar({
             </div>
 
             {/* Profile Menu Dropdown (Nama pengguna & peran tampil SEKALI di sini) */}
-            <div className="relative pl-1 sm:pl-2 border-l border-[var(--mcm-border)]" ref={profileRef}>
+            <div data-tour="navbar-profile" className="relative pl-1 sm:pl-2 border-l border-[var(--mcm-border)]" ref={profileRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -577,6 +579,25 @@ export default function Navbar({
                       >
                         <Settings className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
                         <span>Pengaturan Akun</span>
+                      </button>
+                    )}
+
+                    {onReplayOnboarding && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsProfileOpen(false);
+                          onReplayOnboarding();
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-[var(--mcm-radius-sm)] text-[13px] font-medium text-[var(--mcm-primary)] hover:bg-[var(--mcm-primary-soft)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <Compass className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {helpRole === "guru" || helpRole === "wali"
+                            ? "Ulangi Tur Interaktif"
+                            : "Ulangi Panduan Awal"}
+                        </span>
                       </button>
                     )}
 

@@ -1928,6 +1928,7 @@ export default function GuruDashboard({
         roleTitle="Ruang Guru Mapel"
         roleSubtitle={selectedKelas ? `Kelas ${selectedKelas}` : undefined}
         workspaceTone="guru"
+        tourId="guru-sidebar"
         config={config}
         currentUser={currentUser}
         groups={guruSidebarGroups}
@@ -2113,7 +2114,7 @@ export default function GuruDashboard({
             </div>
 
             {/* 4. REFINED 5-STEP WORKFLOW STEPPER (Compact & Anti-Clip tepat di bawah Navbar h-16) */}
-            <div className="ui-card px-3 py-2 sticky top-16 z-20 bg-[var(--mcm-surface)]/95 backdrop-blur-xs">
+            <div data-tour="guru-stepper" className="ui-card px-3 py-2 sticky top-16 z-20 bg-[var(--mcm-surface)]/95 backdrop-blur-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex-1 min-w-0 overflow-x-auto scrollbar-thin">
                   <ol className="flex items-center gap-1 min-w-max py-0.5">
@@ -2197,6 +2198,7 @@ export default function GuruDashboard({
             {/* 5. BAR KONTROL CEPAT (KELAS, MAPEL, BOBOT & EXCEL) */}
             <div
               id="panel-pilih-kelas"
+              data-tour="guru-context-bar"
               className="ui-card p-4 space-y-3"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2371,7 +2373,7 @@ export default function GuruDashboard({
                 </div>
 
                 {/* Aksi Langsung: Unduh Template & Impor Nilai (terbuka 1 klik tanpa dropdown bertumpuk) */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div data-tour="guru-excel-actions" className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleDownloadTerintegrasi(true)}
