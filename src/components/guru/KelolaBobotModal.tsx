@@ -51,7 +51,7 @@ const FIXED_PRESETS: FixedPresetOption[] = [
   {
     id: "rdm_standard",
     title: "Standar RDM Kemenag",
-    description: "Format resmi aplikasi RDM Kemenag RI",
+    description: "Format resmi aplikasi RDM Kemenag RI (50 / 25 / 25%)",
     formatif: 50,
     sts: 25,
     sas: 25,
@@ -60,7 +60,7 @@ const FIXED_PRESETS: FixedPresetOption[] = [
   {
     id: "fokus_formatif",
     title: "Prioritas Formatif",
-    description: "Penekanan pada asesmen proses & harian (Kurikulum Merdeka)",
+    description: "Lebih menekankan nilai harian dan proses belajar (Kurikulum Merdeka)",
     formatif: 60,
     sts: 20,
     sas: 20,
@@ -416,29 +416,29 @@ export default function KelolaBobotModal({
       />
 
       {/* Modal Dialog */}
-      <div className="relative bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full my-auto overflow-hidden animate-in fade-in zoom-in-95 duration-150 z-10 text-slate-800 max-h-[94vh] flex flex-col">
+      <div className="relative bg-[var(--mcm-surface)] rounded-2xl border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-lg)] max-w-xl w-full my-auto overflow-hidden animate-in fade-in zoom-in-95 duration-150 z-10 text-[var(--mcm-text)] max-h-[94vh] flex flex-col">
         {/* Header Modal */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 bg-gradient-to-r from-emerald-50/80 to-teal-50/50 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+        <div className="p-4 sm:p-5 border-b border-[var(--mcm-cream-border)] bg-[var(--mcm-cream)] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[var(--mcm-primary)] text-white flex items-center justify-center shadow-[var(--mcm-shadow-xs)] shrink-0">
               <Sliders className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
+                <h3 className="text-sm sm:text-base font-extrabold text-[var(--mcm-text)] tracking-tight">
                   Atur Bobot Penilaian
                 </h3>
-                <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <span className="px-2 py-0.5 rounded text-[10px] font-black bg-[var(--mcm-primary-soft)] text-[var(--mcm-success-text)] border border-[var(--mcm-primary-border)]">
                   Kelas {currentKelas}
                 </span>
                 {readOnly && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border border-[var(--mcm-warning-border)]">
                     <Lock className="w-3 h-3" />
                     Terkunci
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 font-medium truncate max-w-xs sm:max-w-md">
+              <p className="text-xs text-[var(--mcm-text-muted)] font-medium truncate max-w-xs sm:max-w-md">
                 {namaMapel || kodeMapel} &bull; {madrasahId === "mts" ? "MTs Ma'arif NU 2" : "MA Ma'arif Nurus Salam"}
               </p>
             </div>
@@ -447,35 +447,39 @@ export default function KelolaBobotModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition"
+            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition cursor-pointer shrink-0"
             title="Tutup Modal"
+            aria-label="Tutup modal atur bobot"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body Modal Form */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar">
           {readOnly ? (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-medium flex items-start gap-2">
-              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="p-3 rounded-xl bg-[var(--mcm-warning-bg)] border border-[var(--mcm-warning-border)] text-[var(--mcm-warning-text)] text-xs font-medium flex items-start gap-2.5">
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 Nilai pada kelas ini sedang terkunci / sudah dikirim ke Wali Kelas. Pengaturan bobot hanya dapat ditinjau (mode baca).
               </span>
             </div>
           ) : (
-            <p className="text-xs text-slate-600 leading-snug">
-              Tentukan porsi tiap penilaian hingga total tepat <strong>100%</strong>. Nilai Akhir (NA) siswa otomatis dihitung ulang setelah disimpan.
-            </p>
+            <div className="p-3 rounded-xl bg-[var(--mcm-info-bg)] border border-[var(--mcm-info-border)] text-[var(--mcm-info-text)] text-xs leading-relaxed flex items-start gap-2.5">
+              <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Mengubah bobot langsung menghitung ulang <strong>Nilai Akhir (NA)</strong> secara otomatis tanpa menghapus angka PH1–PH6, STS, atau SAS yang sudah Anda isi. Pastikan total bobot tepat <strong>100%</strong>.
+              </span>
+            </div>
           )}
 
           {/* 1. Quick Presets (termasuk Proporsional Berimbang Dinamis) */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[var(--mcm-text)]">
                 Pilih Pola Bobot Cepat
               </label>
-              <span className="text-[11px] text-slate-400 font-medium">
+              <span className="text-[11px] text-[var(--mcm-text-muted)] font-medium">
                 Klik kartu untuk menerapkan
               </span>
             </div>
@@ -494,21 +498,21 @@ export default function KelolaBobotModal({
                     type="button"
                     disabled={readOnly}
                     onClick={() => handleApplyFixedPreset(p)}
-                    className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed ${
+                    className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${
                       isSelected
-                        ? "border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-500"
-                        : "border-slate-200 bg-slate-50/60 hover:bg-slate-100 hover:border-slate-300"
+                        ? "border-[var(--mcm-primary)] bg-[var(--mcm-primary-soft)] shadow-[var(--mcm-shadow-xs)] ring-1 ring-[var(--mcm-primary)]"
+                        : "border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] hover:bg-[var(--mcm-cream)] hover:border-[var(--mcm-border-strong)]"
                     }`}
                   >
                     {p.badge && (
-                      <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 mb-1">
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-black bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)] border border-[var(--mcm-success-border)] mb-1">
                         {p.badge}
                       </span>
                     )}
-                    <div className="text-xs font-bold text-slate-900 leading-snug">
+                    <div className="text-xs font-bold text-[var(--mcm-text)] leading-snug">
                       {p.title}
                     </div>
-                    <div className="text-[11px] font-black text-emerald-700 mt-1">
+                    <div className="text-[11px] font-black text-[var(--mcm-success-text)] mt-1 tabular-nums">
                       F: {p.formatif}% &bull; STS: {p.sts}% &bull; SAS: {p.sas}%
                     </div>
                   </button>
@@ -520,58 +524,58 @@ export default function KelolaBobotModal({
                 type="button"
                 disabled={readOnly}
                 onClick={() => handleApplyProportional()}
-                className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed ${
+                className={`p-3 rounded-xl border text-left transition duration-150 relative disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${
                   isProportionalMode || isProportionalSelected
-                    ? "border-teal-600 bg-teal-50/80 shadow-xs ring-1 ring-teal-500"
-                    : "border-slate-200 bg-slate-50/60 hover:bg-teal-50/40 hover:border-teal-300"
+                    ? "border-teal-600 dark:border-teal-400 bg-teal-50/90 dark:bg-teal-950/60 shadow-[var(--mcm-shadow-xs)] ring-1 ring-teal-500"
+                    : "border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] hover:bg-[var(--mcm-cream)] hover:border-teal-400 dark:hover:border-teal-500"
                 }`}
               >
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-teal-100 text-teal-900 mb-1">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-teal-100 dark:bg-teal-900/80 text-teal-900 dark:text-teal-200 mb-1">
                   <Scale className="w-2.5 h-2.5" />
-                  Dinamis ({activeList.length} Aktif)
+                  Otomatis ({activeList.length} Aktif)
                 </span>
-                <div className="text-xs font-bold text-slate-900 leading-snug">
-                  Proporsional Berimbang
+                <div className="text-xs font-bold text-[var(--mcm-text)] leading-snug">
+                  Bagi Rata Seimbang
                 </div>
-                <div className="text-[11px] font-black text-teal-700 mt-1">
+                <div className="text-[11px] font-black text-teal-700 dark:text-teal-300 mt-1 tabular-nums">
                   F: {formatWeight(proportionalPreview.bobot_formatif)}% &bull; STS: {formatWeight(proportionalPreview.bobot_sts)}% &bull; SAS: {formatWeight(proportionalPreview.bobot_sas)}%
                 </div>
               </button>
             </div>
 
-            {/* Info Rumus Proporsional Berimbang */}
-            <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200 text-[11px] text-teal-950 flex items-start gap-2">
-              <Info className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+            {/* Info Rumus Bagi Rata Seimbang */}
+            <div className="p-2.5 rounded-xl bg-teal-50/80 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-[11px] text-teal-950 dark:text-teal-100 flex items-start gap-2">
+              <Info className="w-3.5 h-3.5 text-teal-700 dark:text-teal-300 shrink-0 mt-0.5" aria-hidden="true" />
               <div className="leading-relaxed">
                 <strong>Bagi Rata Otomatis:</strong>{" "}
                 <span className="font-mono font-bold tabular-nums">
                   100% &divide; {activeList.length} komponen ({activeNamesLabel}) = {activeShareSummary}
                 </span>
-                . Hapus centang komponen di bawah jika tidak dipakai (misal tanpa STS).
+                . Hapus centang komponen di bawah jika tidak dipakai (misalnya kelas tanpa STS).
               </div>
             </div>
           </div>
 
           {/* 2. Visual Segmented Bar */}
-          <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <div className="space-y-2 bg-[var(--mcm-surface-muted)] p-3.5 rounded-xl border border-[var(--mcm-border)]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-slate-700">Komposisi Bobot Nilai:</span>
+              <span className="font-bold text-[var(--mcm-text)]">Komposisi Bobot Nilai:</span>
               <div className="flex items-center gap-1.5">
                 {!isValid && !readOnly && (
                   <button
                     type="button"
                     onClick={() => handleApplyProportional()}
-                    className="px-2 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold transition"
+                    className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold transition cursor-pointer"
                     title="Bagi rata 100% ke komponen yang aktif"
                   >
                     Bagi Rata Otomatis
                   </button>
                 )}
                 <span
-                  className={`font-black px-2 py-0.5 rounded text-xs ${
+                  className={`font-black px-2 py-0.5 rounded text-xs border tabular-nums ${
                     isValid
-                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                      : "bg-red-100 text-red-800 border border-red-300 animate-pulse"
+                      ? "bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)] border-[var(--mcm-success-border)]"
+                      : "bg-[var(--mcm-danger-bg)] text-[var(--mcm-danger-text)] border-[var(--mcm-danger-border)] animate-pulse"
                   }`}
                 >
                   Total: {formatWeight(totalRounded)}%{" "}
@@ -583,7 +587,7 @@ export default function KelolaBobotModal({
             </div>
 
             {/* Segmented Progress Bar */}
-            <div className="w-full h-3.5 bg-slate-200 rounded-full overflow-hidden flex shadow-inner">
+            <div className="w-full h-3.5 bg-[var(--mcm-border)] rounded-full overflow-hidden flex shadow-inner">
               <div
                 style={{ width: `${Math.min(100, Math.max(0, formatif))}%` }}
                 className="bg-emerald-600 transition-all duration-200"
@@ -601,7 +605,7 @@ export default function KelolaBobotModal({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 font-semibold pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--mcm-text-secondary)] font-semibold pt-1 tabular-nums">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
                 Formatif ({formatWeight(safeF)}%)
@@ -619,9 +623,9 @@ export default function KelolaBobotModal({
             {!isValid && (
               <div
                 role="alert"
-                className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-900 text-[11px] font-semibold flex items-start gap-2"
+                className="p-2.5 rounded-lg bg-[var(--mcm-danger-bg)] border border-[var(--mcm-danger-border)] text-[var(--mcm-danger-text)] text-[11px] font-semibold flex items-start gap-2"
               >
-                <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   {hasFieldError
                     ? "Periksa kembali isian bobot yang bertanda merah (tidak boleh kosong, negatif, atau lebih dari 100%)."
@@ -635,11 +639,11 @@ export default function KelolaBobotModal({
             )}
 
             {/* Pratinjau Hitungan NA Langsung */}
-            <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-2.5 rounded-lg bg-[var(--mcm-surface)] border border-[var(--mcm-border)] text-[11px] text-[var(--mcm-text-secondary)] flex flex-wrap items-center justify-between gap-2">
               <span>
-                <strong>Pratinjau NA</strong> (misal Rata PH 80, STS 76, SAS 84):
+                <strong>Contoh Hitungan NA</strong> (misal Rata PH 80, STS 76, SAS 84):
               </span>
-              <span className="font-mono font-bold text-emerald-800 tabular-nums">
+              <span className="font-mono font-bold text-[var(--mcm-success-text)] tabular-nums">
                 {(() => {
                   if (hasFieldError || totalCents !== 10000) return "-";
                   const sim = Math.round((80 * safeF + 76 * safeSts + 84 * safeSas) / 100);
@@ -660,12 +664,12 @@ export default function KelolaBobotModal({
               return (
                 <div
                   key={comp.key}
-                  className={`p-3 rounded-xl border transition space-y-1.5 ${
+                  className={`p-3 rounded-xl border transition space-y-2 ${
                     fieldErr
-                      ? "bg-red-50/40 border-red-300"
+                      ? "bg-[var(--mcm-danger-bg)] border-[var(--mcm-danger-border)]"
                       : isActive
-                        ? "bg-white border-slate-200"
-                        : "bg-slate-50/70 border-slate-200/70 opacity-75"
+                        ? "bg-[var(--mcm-surface)] border-[var(--mcm-border)]"
+                        : "bg-[var(--mcm-surface-muted)] border-[var(--mcm-border)] opacity-75"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -684,15 +688,15 @@ export default function KelolaBobotModal({
                         checked={isActive}
                         disabled={readOnly || isOnlyActive}
                         onChange={() => handleToggleComponent(comp.key)}
-                        className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
+                        className="w-4 h-4 rounded border-[var(--mcm-border-strong)] text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
                       />
                       <span className={`w-2.5 h-2.5 rounded-full ${comp.dotClass} shrink-0`} />
-                      <span className={isActive ? "text-slate-800" : "text-slate-400 line-through"}>
+                      <span className={isActive ? "text-[var(--mcm-text)]" : "text-[var(--mcm-text-muted)] line-through"}>
                         {comp.label}
                       </span>
                     </label>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <input
                         type="number"
                         min={0}
@@ -702,16 +706,19 @@ export default function KelolaBobotModal({
                         value={isActive ? rawInputs[comp.key] : "0"}
                         onFocus={e => e.target.select()}
                         onChange={e => handleManualInputTextChange(comp.key, e.target.value)}
-                        className={`w-20 py-1 px-2 text-right text-xs font-bold tabular-nums text-slate-900 border rounded-lg bg-white shadow-2xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${
-                          fieldErr ? "border-red-400 text-red-900 focus:border-red-500" : `border-slate-300 ${comp.focusClass}`
+                        aria-label={`Persentase bobot ${comp.shortLabel}`}
+                        className={`w-20 py-1.5 px-2 text-right text-xs font-bold tabular-nums text-[var(--mcm-text)] border rounded-lg bg-[var(--mcm-surface)] shadow-2xs focus:outline-none disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)] ${
+                          fieldErr
+                            ? "border-[var(--mcm-danger-solid)] text-[var(--mcm-danger-text)]"
+                            : `border-[var(--mcm-border-strong)] ${comp.focusClass}`
                         }`}
                       />
-                      <span className="text-xs font-bold text-slate-600">%</span>
+                      <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">%</span>
                     </div>
                   </div>
 
                   {fieldErr && (
-                    <p className="text-[11px] font-semibold text-red-700">{fieldErr}</p>
+                    <p className="text-[11px] font-semibold text-[var(--mcm-danger-text)]">{fieldErr}</p>
                   )}
 
                   <input
@@ -722,6 +729,7 @@ export default function KelolaBobotModal({
                     disabled={readOnly || !isActive}
                     value={Number.isFinite(val) ? val : 0}
                     onChange={e => handleManualSliderChange(comp.key, parseFloat(e.target.value))}
+                    aria-label={`Penggeser bobot ${comp.shortLabel}`}
                     className={`w-full ${comp.accentClass} cursor-pointer disabled:cursor-not-allowed`}
                   />
                 </div>
@@ -731,7 +739,7 @@ export default function KelolaBobotModal({
 
           {/* 4. Multi-class Sync Option */}
           {allKelas.length > 1 && (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+            <div className="p-3.5 bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] rounded-xl space-y-2.5">
               <label className={`flex items-center gap-2 select-none ${readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                 <input
                   type="checkbox"
@@ -740,27 +748,27 @@ export default function KelolaBobotModal({
                   onChange={e => setApplyToMultiple(e.target.checked)}
                   className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
                 />
-                <span className="text-xs font-bold text-slate-800">
-                  Terapkan bobot ini ke kelas lain yang diampu
+                <span className="text-xs font-bold text-[var(--mcm-text)]">
+                  Terapkan bobot ini ke kelas lain yang Anda ajar
                 </span>
               </label>
 
               {applyToMultiple && !readOnly && (
-                <div className="space-y-2 pt-1 border-t border-slate-200">
+                <div className="space-y-2 pt-2 border-t border-[var(--mcm-border)]">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 font-semibold">
-                      Pilih rombel target ({selectedClasses.length}/{allKelas.length}):
+                    <span className="text-[11px] text-[var(--mcm-text-muted)] font-semibold">
+                      Pilih kelas tujuan ({selectedClasses.length}/{allKelas.length}):
                     </span>
                     <button
                       type="button"
                       onClick={handleSelectAllClasses}
-                      className="text-[11px] font-bold text-emerald-700 hover:underline"
+                      className="text-[11px] font-bold text-[var(--mcm-success-text)] hover:underline cursor-pointer"
                     >
                       {selectedClasses.length === allKelas.length ? "Reset Pilihan" : "Pilih Semua"}
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1 bg-white rounded-lg border border-slate-200">
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1.5 bg-[var(--mcm-surface)] rounded-lg border border-[var(--mcm-border)]">
                     {allKelas.map(k => {
                       const isChecked = selectedClasses.includes(k);
                       const isCurrent = k === currentKelas;
@@ -770,10 +778,10 @@ export default function KelolaBobotModal({
                           key={k}
                           type="button"
                           onClick={() => handleToggleClass(k)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-bold transition flex items-center gap-1 ${
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold transition flex items-center gap-1 cursor-pointer ${
                             isChecked
-                              ? "bg-emerald-600 text-white shadow-2xs"
-                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              ? "bg-[var(--mcm-primary)] text-white shadow-2xs"
+                              : "bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border border-[var(--mcm-border)] hover:bg-[var(--mcm-cream)]"
                           }`}
                         >
                           <span>Kelas {k}</span>
@@ -788,12 +796,12 @@ export default function KelolaBobotModal({
           )}
 
           {/* 5. Footer Buttons */}
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
+          <div className="pt-3 border-t border-[var(--mcm-border)] flex items-center justify-between gap-3">
             <button
               type="button"
               disabled={readOnly}
               onClick={() => handleApplyFixedPreset(FIXED_PRESETS[0])}
-              className="text-xs text-slate-500 hover:text-slate-800 font-bold flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="text-xs text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] font-bold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Reset ke Standar RDM 50/25/25%"
             >
               <RotateCcw className="w-3.5 h-3.5" />

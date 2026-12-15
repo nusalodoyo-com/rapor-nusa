@@ -1384,6 +1384,7 @@ export default function HomePage() {
           notifications={navbarNotifications}
           helpRole={activeHelpRole}
           onReplayOnboarding={() => setIsOnboardingOpen(true)}
+          isAdminPanel={showAdminPanel}
         />
       </div>
 

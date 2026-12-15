@@ -412,6 +412,14 @@ export default function NilaiMapelTable({
     getKKTPConfig(madrasahId, kodeMapel, kelas, tahun, semester, namaMapel)
   );
 
+  // Popover Asal Hitungan NA (read-only breakdown)
+  const [naBreakdown, setNaBreakdown] = useState<{
+    item: NilaiMapelItem;
+    calc: ReturnType<typeof calculateNilaiMapel>;
+    anchorRect: { top: number; bottom: number; left: number; right: number };
+  } | null>(null);
+  const naPopoverRef = useRef<HTMLDivElement>(null);
+
   // Input references map untuk navigasi keyboard panah & enter
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -468,6 +476,7 @@ export default function NilaiMapelTable({
       setSaveStatus("idle");
       setUndoStack([]);
       setRedoStack([]);
+      setNaBreakdown(null);
     }
 
     setData(initialData);
@@ -1013,6 +1022,82 @@ export default function NilaiMapelTable({
     saveKKTPConfig(madrasahId, def);
     setKktpConfig(def);
   };
+
+  useEffect(() => {
+    if (!naBreakdown) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target;
+      if (
+        naPopoverRef.current &&
+        target instanceof Node &&
+        !naPopoverRef.current.contains(target)
+      ) {
+        if (target instanceof Element && target.closest("[data-na-trigger]")) return;
+        setNaBreakdown(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNaBreakdown(null);
+      }
+    };
+    const handleResize = () => {
+      setNaBreakdown(null);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [naBreakdown]);
+
+  const handleToggleNaBreakdown = useCallback(
+    (
+      e: React.MouseEvent<HTMLButtonElement>,
+      item: NilaiMapelItem,
+      calc: ReturnType<typeof calculateNilaiMapel>
+    ) => {
+      e.stopPropagation();
+      if (!calc.hasScore) return;
+      if (naBreakdown && naBreakdown.item.nis === item.nis) {
+        setNaBreakdown(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      setNaBreakdown({
+        item,
+        calc,
+        anchorRect: {
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          right: rect.right,
+        },
+      });
+    },
+    [naBreakdown]
+  );
+
+  const naPopoverStyle = useMemo(() => {
+    if (!naBreakdown || typeof window === "undefined") return undefined;
+    const width = Math.min(320, window.innerWidth - 24);
+    const estimatedHeight = 290;
+    const spaceBelow = window.innerHeight - naBreakdown.anchorRect.bottom;
+    const openAbove = spaceBelow < estimatedHeight && naBreakdown.anchorRect.top > estimatedHeight;
+    const top = openAbove
+      ? Math.max(12, naBreakdown.anchorRect.top - estimatedHeight - 8)
+      : Math.min(window.innerHeight - estimatedHeight - 12, naBreakdown.anchorRect.bottom + 8);
+    const left = Math.max(
+      12,
+      Math.min(window.innerWidth - width - 12, naBreakdown.anchorRect.right - width)
+    );
+    return { top: `${top}px`, left: `${left}px`, width: `${width}px` };
+  }, [naBreakdown]);
 
   // Urutan kolom skor untuk navigasi horizontal (ArrowLeft/ArrowRight) & Excel Paste
   const scoreColumnDefs = useMemo<Array<{ key: string; field: keyof NilaiMapelItem }>>(() => {
@@ -1967,9 +2052,24 @@ export default function NilaiMapelTable({
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0 tabular-nums">
-                      <span className="text-sm font-bold text-[var(--mcm-text)]">
-                        NA {calc.hasScore ? na : "—"}
-                      </span>
+                      <div className="inline-flex items-center gap-1">
+                        <span className="text-sm font-bold text-[var(--mcm-text)]">
+                          NA {calc.hasScore ? na : "—"}
+                        </span>
+                        {calc.hasScore && (
+                          <button
+                            type="button"
+                            data-na-trigger="true"
+                            onClick={e => handleToggleNaBreakdown(e, item, calc)}
+                            aria-label="Lihat asal hitungan nilai akhir"
+                            aria-expanded={naBreakdown?.item.nis === item.nis}
+                            title="Lihat asal hitungan Nilai Akhir"
+                            className="p-1 rounded-md text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:text-white dark:hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                          >
+                            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                       {isBelowKkm ? (
                         <Badge tone="warning" icon={<AlertTriangle className="w-3 h-3" aria-hidden="true" />}>
                           Di bawah KKM
@@ -2594,22 +2694,52 @@ export default function NilaiMapelTable({
                   {/* Nilai Akhir NA — Sticky Right Desktop */}
                   <td className="py-2 px-2 text-center font-bold bg-emerald-50/95 dark:bg-emerald-950/60 border-l border-r border-emerald-200/80 md:sticky md:right-[64px] md:z-20 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                     {viewMode === "ringkas" ? (
-                      <DebouncedScoreInput
-                        inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}
-                        cellId={`${item.nis}-na`}
-                        disabled={readOnly}
-                        value={na}
-                        onChange={val => handleRowChange(item.nis, "nilai_akhir", val)}
-                        className="font-bold text-slate-900 bg-emerald-50/40 border-emerald-300"
-                        onNavigateDown={() => navigateVertical(idx, "na", "down")}
-                        onNavigateUp={() => navigateVertical(idx, "na", "up")}
-                        onPasteGrid={text => handlePasteGrid(idx, "na", text)}
-                      />
+                      <div className="inline-flex items-center justify-center gap-1">
+                        <DebouncedScoreInput
+                          inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}
+                          cellId={`${item.nis}-na`}
+                          disabled={readOnly}
+                          value={na}
+                          onChange={val => handleRowChange(item.nis, "nilai_akhir", val)}
+                          className="font-bold text-slate-900 bg-emerald-50/40 border-emerald-300"
+                          onNavigateDown={() => navigateVertical(idx, "na", "down")}
+                          onNavigateUp={() => navigateVertical(idx, "na", "up")}
+                          onPasteGrid={text => handlePasteGrid(idx, "na", text)}
+                        />
+                        {calc.hasScore && (
+                          <button
+                            type="button"
+                            data-na-trigger="true"
+                            onClick={e => handleToggleNaBreakdown(e, item, calc)}
+                            aria-label="Lihat asal hitungan nilai akhir"
+                            aria-expanded={naBreakdown?.item.nis === item.nis}
+                            title="Lihat asal hitungan Nilai Akhir"
+                            className="p-1 rounded text-emerald-700 hover:text-emerald-900 hover:bg-emerald-200/70 dark:text-emerald-300 dark:hover:text-white dark:hover:bg-emerald-800/60 transition-colors cursor-pointer shrink-0"
+                          >
+                            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <div className="flex flex-col items-center gap-0.5 tabular-nums">
-                        <span className="text-xs font-bold text-slate-900 dark:text-emerald-100" title={`Nilai Olahan (Rapor): ${na}`}>
-                          {calc.hasScore ? na : "—"}
-                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          <span className="text-xs font-bold text-slate-900 dark:text-emerald-100" title={`Nilai Olahan (Rapor): ${na}`}>
+                            {calc.hasScore ? na : "—"}
+                          </span>
+                          {calc.hasScore && (
+                            <button
+                              type="button"
+                              data-na-trigger="true"
+                              onClick={e => handleToggleNaBreakdown(e, item, calc)}
+                              aria-label="Lihat asal hitungan nilai akhir"
+                              aria-expanded={naBreakdown?.item.nis === item.nis}
+                              title="Lihat asal hitungan Nilai Akhir"
+                              className="p-0.5 rounded text-emerald-700 hover:text-emerald-900 hover:bg-emerald-200/70 dark:text-emerald-300 dark:hover:text-white dark:hover:bg-emerald-800/60 transition-colors cursor-pointer"
+                            >
+                              <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                         {calc.hasScore && naMurni < activeKkm && (
                           <span
                             className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border border-[var(--mcm-warning-border)]"
@@ -2829,6 +2959,93 @@ export default function NilaiMapelTable({
                 <span>Ya, Kirim Sekarang</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Popover Asal Hitungan NA (Fixed positioning agar tidak terpotong overflow tabel) */}
+      {naBreakdown && (
+        <div
+          ref={naPopoverRef}
+          role="dialog"
+          aria-label="Asal Hitungan Nilai Akhir"
+          style={naPopoverStyle}
+          className="fixed z-50 rounded-xl bg-[var(--mcm-surface)] text-[var(--mcm-text)] border border-[var(--mcm-border-strong)] shadow-[var(--mcm-shadow-lg)] p-3.5 space-y-2.5 max-h-[calc(100vh-24px)] overflow-y-auto tabular-nums"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-[var(--mcm-border)] pb-2">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[var(--mcm-text)]">Asal Hitungan NA</p>
+              <p className="text-[11px] text-[var(--mcm-text-muted)] truncate">
+                {naBreakdown.item.nama_siswa}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNaBreakdown(null)}
+              aria-label="Tutup rincian nilai akhir"
+              className="p-1 rounded-lg text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--mcm-text-secondary)]">Rata-rata Harian Murni</span>
+              <span className="font-semibold text-[var(--mcm-text)]">
+                {naBreakdown.calc.filledFormatifCount > 0 ? naBreakdown.calc.rataHarianMurni : "—"} &times;{" "}
+                {formatBobot(bobot?.bobot_formatif, 50)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--mcm-text-secondary)]">Nilai STS</span>
+              <span className="font-semibold text-[var(--mcm-text)]">
+                {naBreakdown.item.nilai_uts && naBreakdown.item.nilai_uts > 0
+                  ? naBreakdown.item.nilai_uts
+                  : "—"}{" "}
+                &times; {formatBobot(bobot?.bobot_sts, 25)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--mcm-text-secondary)]">Nilai SAS</span>
+              <span className="font-semibold text-[var(--mcm-text)]">
+                {naBreakdown.item.nilai_uas && naBreakdown.item.nilai_uas > 0
+                  ? naBreakdown.item.nilai_uas
+                  : "—"}{" "}
+                &times; {formatBobot(bobot?.bobot_sas, 25)}%
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] p-2.5 space-y-1 text-xs">
+            <div className="flex items-center justify-between gap-2 font-bold text-[var(--mcm-text)]">
+              <span>Nilai Akhir Murni &rarr; Olahan</span>
+              <span>
+                {naBreakdown.calc.nilaiAkhirMurni} &rarr; {naBreakdown.calc.nilaiAkhirOlahan}
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--mcm-text-muted)] leading-snug">
+              {naBreakdown.calc.isManualNa
+                ? "Mode Ringkas / NA manual aktif: memakai angka NA yang diinput langsung."
+                : naBreakdown.calc.nilaiAkhirOlahan === naBreakdown.calc.nilaiAkhirMurni
+                  ? "Nilai Olahan = Nilai Murni."
+                  : `Nilai Olahan disesuaikan minimal ke batas ketuntasan (${activeKkm}).`}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
+            <span className="text-[var(--mcm-text-secondary)] font-medium">
+              Status KKTP Guru (&ge; {activeKkm})
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                naBreakdown.calc.nilaiAkhirMurni >= activeKkm
+                  ? "bg-[var(--mcm-success-bg)] text-[var(--mcm-success-text)] border-[var(--mcm-success-border)]"
+                  : "bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border-[var(--mcm-warning-border)]"
+              }`}
+            >
+              {naBreakdown.calc.nilaiAkhirMurni >= activeKkm ? "Tuntas" : "Remedial"}
+            </span>
           </div>
         </div>
       )}

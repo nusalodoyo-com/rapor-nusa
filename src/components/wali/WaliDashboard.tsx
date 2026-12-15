@@ -941,7 +941,7 @@ export default function WaliDashboard({
             id: "wali_step_2",
             label: "Data Pendukung Rapor",
             icon: FileText,
-            badge: isStep2Ready ? "Lengkap" : `${step2Blockers} Cek`,
+            badge: isStep2Ready ? "Lengkap" : `${step2Blockers} Perlu Cek`,
             badgeTone: isStep2Ready ? "success" : "warning",
             isActive: activeStep === 2,
             onClick: () => setActiveStep(2),
@@ -959,7 +959,7 @@ export default function WaliDashboard({
             id: "wali_step_4",
             label: "Cetak Rapor & Leger",
             icon: Printer,
-            badge: totalBlockers === 0 ? "Siap" : `${totalBlockers} Cek`,
+            badge: totalBlockers === 0 ? "Siap" : `${totalBlockers} Perlu Cek`,
             badgeTone: totalBlockers === 0 ? "success" : "warning",
             isActive: activeStep === 4,
             onClick: () => setActiveStep(4),
@@ -993,7 +993,7 @@ export default function WaliDashboard({
             id: "wali_sub_ekskul",
             label: "Ringkasan Ekstrakurikuler",
             icon: Award,
-            badge: "Pantau",
+            badge: "Baca-Saja",
             badgeTone: "neutral",
             isActive: activeStep === 2 && supportTab === "ekskul",
             onClick: () => {
@@ -1212,7 +1212,7 @@ export default function WaliDashboard({
 
             {/* Daftar Cepat Mapel Belum Lengkap + 1-Klik "Ingatkan" */}
             {incompleteConnectedItems.length > 0 ? (
-              <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)]/50 p-3.5 space-y-2.5">
+              <div className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--mcm-warning-text)]">
                     <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1220,7 +1220,7 @@ export default function WaliDashboard({
                       Daftar Mata Pelajaran Belum Terkirim ({incompleteConnectedItems.length})
                     </span>
                   </div>
-                  <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                  <span className="text-[12px] text-[var(--mcm-warning-text)]/90">
                     Klik &ldquo;Ingatkan&rdquo; untuk mengirim pesan WA atau menyalin pengingat
                   </span>
                 </div>
@@ -1258,7 +1258,7 @@ export default function WaliDashboard({
                           </Button>
                         ) : (
                           <span className="text-[11px] font-medium text-[var(--mcm-text-muted)] shrink-0">
-                            Belum diplot
+                            Belum diatur Admin
                           </span>
                         )}
                       </div>
@@ -1408,7 +1408,9 @@ export default function WaliDashboard({
                           {row.is_sent ? (
                             <Badge tone="success">Terkirim</Badge>
                           ) : row.status === "lengkap" ? (
-                            <Badge tone="info">Draf Lengkap</Badge>
+                            <span title="Nilai sudah terisi semua, menunggu guru menekan Kirim ke Wali Kelas">
+                              <Badge tone="info">Draf Lengkap</Badge>
+                            </span>
                           ) : row.status === "sebagian" ? (
                             <Badge tone="warning">Sebagian</Badge>
                           ) : (
@@ -1431,7 +1433,7 @@ export default function WaliDashboard({
                             </Button>
                           ) : (
                             <span className="text-[11px] text-[var(--mcm-text-muted)]">
-                              Belum diplot
+                              Belum diatur Admin
                             </span>
                           )}
                         </td>
@@ -1654,7 +1656,7 @@ export default function WaliDashboard({
                                   )
                                 )
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
                             />
                           </td>
                           <td className="p-1.5">
@@ -1676,7 +1678,7 @@ export default function WaliDashboard({
                                   )
                                 )
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] font-medium focus:outline-none focus:border-[var(--mcm-primary)]"
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] font-medium focus:outline-none focus:border-[var(--mcm-primary)]"
                             >
                               <option value="Cinta Allah & Rasul">
                                 Cinta Allah &amp; Rasul
@@ -1710,7 +1712,7 @@ export default function WaliDashboard({
                                   )
                                 )
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] font-semibold focus:outline-none focus:border-[var(--mcm-primary)]"
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] text-[var(--mcm-text)] font-semibold focus:outline-none focus:border-[var(--mcm-primary)]"
                             >
                               <option value="MB">MB (Mulai Berkembang)</option>
                               <option value="BSh">BSh (Sesuai Harapan)</option>
@@ -1734,7 +1736,7 @@ export default function WaliDashboard({
                                   )
                                 )
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                              className="w-full min-h-[44px] sm:min-h-[38px] text-[13px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
                             />
                           </td>
                         </tr>
@@ -1751,7 +1753,7 @@ export default function WaliDashboard({
             <Card className="space-y-4">
               <CardHeader
                 title="Ringkasan Nilai Ekstrakurikuler (Baca-Saja)"
-                description="Penilaian ekstrakurikuler diisi oleh Guru Pembina yang ditunjuk Admin MTs/MA melalui Ruang Guru. Wali Kelas memantau ringkasan hasil yang akan tampil di rapor."
+                description={`Nilai ekstrakurikuler diisi oleh Guru Pembina yang ditunjuk Admin ${config.jenjang} melalui Ruang Guru. Data ini otomatis ikut tercetak di rapor siswa.`}
                 action={
                   allEkskul.length > 0 ? (
                     <div className="flex items-center gap-2">
@@ -1781,7 +1783,7 @@ export default function WaliDashboard({
               <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  Mode baca-saja: hanya pembina ekstrakurikuler yang ditunjuk Admin {config.jenjang} yang dapat mengubah nilai ekstrakurikuler.
+                  <strong>Mode Baca-Saja:</strong> Nilai ekstrakurikuler hanya diisi dan diubah oleh Pembina yang ditunjuk Admin {config.jenjang} di menu Mapel &amp; Ekskul. Wali Kelas bertugas memantau kelengkapannya sebelum cetak rapor.
                 </span>
               </div>
 
@@ -1800,7 +1802,7 @@ export default function WaliDashboard({
                     <EmptyState
                       icon={<Award className="w-5 h-5" />}
                       title={`Belum ada nilai ${selectedEkskul} untuk Kelas ${activeKelas}`}
-                      description="Pembina ekstrakurikuler belum mengisi nilai peserta dari kelas ini."
+                      description="Pembina ekstrakurikuler yang ditunjuk Admin belum mengisi nilai peserta dari kelas ini."
                     />
                   );
                 }
@@ -1817,7 +1819,7 @@ export default function WaliDashboard({
                       </thead>
                       <tbody className="divide-y divide-[var(--mcm-border)]">
                         {gradedRows.map((row, idx) => (
-                          <tr key={row.nis || idx} className="hover:bg-[var(--mcm-surface-muted)]/50">
+                          <tr key={row.nis || idx} className="hover:bg-[var(--mcm-cream)]/50 transition-colors">
                             <td className="py-2.5 px-3 text-center tabular-nums text-[var(--mcm-text-muted)]">
                               {idx + 1}
                             </td>
@@ -1854,7 +1856,7 @@ export default function WaliDashboard({
                     ? "Keputusan Kelulusan"
                     : "Keputusan Kenaikan Kelas"
                 }`}
-                description="Gunakan template kalimat 1-klik di bawah atau tempel langsung dari Excel. Perubahan tersimpan otomatis."
+                description="Gunakan pilihan kalimat cepat di bawah atau tempel langsung dari Excel. Perubahan tersimpan otomatis setelah Anda berhenti mengetik."
                 action={
                   <div className="flex flex-wrap items-center gap-2">
                     {isSemesterGenap && (
@@ -1918,8 +1920,15 @@ export default function WaliDashboard({
             <Card className="space-y-4">
               <CardHeader
                 title={`Ringkasan Prestasi & Peringkat Kelas ${activeKelas || "-"}`}
-                description='Sesuai kebijakan madrasah, hanya Peringkat 1–10 yang ditampilkan di Leger & Rapor; siswa di luar 10 besar tampil "-".'
+                description='Urutan nilai rata-rata siswa di kelas dan tombol cepat untuk menambahkan kalimat apresiasi ke Catatan Wali.'
               />
+
+              <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
+                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  <strong>Aturan Peringkat Cetakan Rapor:</strong> Sesuai kebijakan madrasah, hanya <strong>Peringkat 1–10</strong> yang ditampilkan pada Leger dan cetakan rapor. Siswa di luar 10 besar tetap dihitung rata-ratanya dan tampil tanda <strong>&ldquo;-&rdquo;</strong> pada kolom peringkat.
+                </span>
+              </div>
 
               {classRankingPreview.length === 0 ? (
                 <EmptyState
@@ -2200,11 +2209,16 @@ export default function WaliDashboard({
 
                   <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3">
                     <span className="text-[12px] text-[var(--mcm-text-muted)]">
-                      Peringkat (Top 1–10)
+                      Peringkat Kelas (1–10)
                     </span>
                     <div className="text-[20px] font-bold text-[var(--mcm-text)] mt-0.5">
                       {formatTopTenRank(selectedPreviewStudent.ranking)}
                     </div>
+                    {formatTopTenRank(selectedPreviewStudent.ranking) === "-" && (
+                      <span className="text-[11px] text-[var(--mcm-text-muted)]">
+                        Di luar 10 besar tampil &ldquo;-&rdquo; di rapor
+                      </span>
+                    )}
                   </div>
 
                   <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-3">

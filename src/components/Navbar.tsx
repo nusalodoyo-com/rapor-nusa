@@ -50,6 +50,8 @@ interface Props {
   notifications?: NavbarNotification[];
   helpRole?: OnboardingRoleKey;
   onReplayOnboarding?: () => void;
+  /** Tampilkan warna topbar hitam khusus saat berada di Panel Admin */
+  isAdminPanel?: boolean;
 }
 
 export default function Navbar({
@@ -70,6 +72,7 @@ export default function Navbar({
   notifications = [],
   helpRole,
   onReplayOnboarding,
+  isAdminPanel = false,
 }: Props) {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -86,6 +89,7 @@ export default function Navbar({
     setIsDark(nextDark);
     if (nextDark) {
       document.documentElement.dataset.theme = "dark";
+      document.documentElement.classList.add("dark");
       try {
         localStorage.setItem("rapor_nusa_theme", "dark");
       } catch {
@@ -93,6 +97,7 @@ export default function Navbar({
       }
     } else {
       delete document.documentElement.dataset.theme;
+      document.documentElement.classList.remove("dark");
       try {
         localStorage.setItem("rapor_nusa_theme", "light");
       } catch {
@@ -168,8 +173,21 @@ export default function Navbar({
     setIsProfileOpen(false);
   };
 
+  // Tema warna topbar: Hitam untuk Panel Admin, Biru Tua untuk MTs, Abu-abu Gelap untuk MA
+  const topbarThemeClass = isAdminPanel
+    ? "bg-neutral-950 border-neutral-800 text-white"
+    : isMts
+      ? "bg-[#0f2957] border-blue-900/90 text-white"
+      : "bg-slate-700 border-slate-600 text-white";
+
+  const roleAccentTextClass = isAdminPanel
+    ? "text-amber-300"
+    : isMts
+      ? "text-sky-200"
+      : "text-slate-200";
+
   return (
-    <header className="bg-[var(--mcm-surface)]/95 backdrop-blur-xs border-b border-[var(--mcm-border)] shadow-[var(--mcm-shadow-xs)] sticky top-0 z-40 no-print">
+    <header className={`${topbarThemeClass} border-b shadow-sm sticky top-0 z-40 no-print transition-colors duration-200`}>
       <div className="w-full px-3 sm:px-5 h-16 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Mobile Drawer Trigger + Brand Identity + Single MTs/MA Switcher (admin with access) */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -178,7 +196,7 @@ export default function Navbar({
               type="button"
               data-tour="navbar-mobile-menu"
               onClick={onToggleMobileMenu}
-              className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0 relative z-10"
+              className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-white/90 hover:text-white hover:bg-white/15 transition-colors shrink-0 relative z-10"
               aria-label="Buka menu navigasi"
               title="Buka Menu Navigasi"
             >
@@ -187,7 +205,7 @@ export default function Navbar({
           )}
 
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] p-1 border border-[var(--mcm-cream-border)] flex items-center justify-center overflow-hidden shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[var(--mcm-radius-sm)] bg-white/95 p-1 border border-white/30 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
               <img
                 src={logoSrc}
                 alt={`Logo ${currentConfig.jenjang}`}
@@ -199,16 +217,16 @@ export default function Navbar({
 
             <div className={`${currentUser ? "hidden sm:block" : "block"} min-w-0 leading-tight`}>
               <div className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="font-bold text-[14px] sm:text-[15px] text-[var(--mcm-text)] tracking-tight truncate">
+                <span className="font-bold text-[14px] sm:text-[15px] text-white tracking-tight truncate">
                   Rapor Nusa
                 </span>
                 {!canSwitchMadrasah && (
-                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] shrink-0">
+                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-white/15 text-white border border-white/25 shrink-0">
                     {currentConfig.jenjang}
                   </span>
                 )}
               </div>
-              <p className="hidden xl:block text-[12px] text-[var(--mcm-text-muted)] font-normal truncate max-w-[220px]">
+              <p className="hidden xl:block text-[12px] text-white/80 font-normal truncate max-w-[220px]">
                 {currentConfig.nama_madrasah}
               </p>
             </div>
@@ -219,7 +237,7 @@ export default function Navbar({
             <div
               role="group"
               aria-label="Pilih lembaga madrasah"
-              className="hidden md:inline-flex items-center bg-[var(--mcm-surface-muted)] p-0.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] shrink-0"
+              className="hidden md:inline-flex items-center bg-white/10 p-0.5 rounded-[var(--mcm-radius-sm)] border border-white/20 shrink-0"
             >
               {(["mts", "ma"] as MadrasahId[]).map(mid => {
                 const active = currentConfig.id === mid;
@@ -231,8 +249,8 @@ export default function Navbar({
                     aria-pressed={active}
                     className={`min-h-[40px] min-w-[48px] px-3 rounded-[8px] text-[13px] font-semibold transition-all cursor-pointer ${
                       active
-                        ? "bg-[var(--mcm-primary)] text-white shadow-[var(--mcm-shadow-xs)]"
-                        : "text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)]"
+                        ? "bg-white text-slate-950 shadow-xs"
+                        : "text-white/85 hover:text-white hover:bg-white/10"
                     }`}
                   >
                     {mid.toUpperCase()}
@@ -246,15 +264,15 @@ export default function Navbar({
         {/* Center: Dual-Role Segmented Switcher ("Guru Mapel | Wali Kelas") */}
         {currentUser && onToggleDualRole && (
           <nav aria-label="Beralih peran kerja" data-tour="navbar-role-switcher" className="shrink-0">
-            <div className="hidden md:inline-flex items-center bg-[var(--mcm-surface-muted)] p-0.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
+            <div className="hidden md:inline-flex items-center bg-white/10 p-0.5 rounded-[var(--mcm-radius-sm)] border border-white/20">
               <button
                 type="button"
                 onClick={() => onToggleDualRole("guru")}
                 aria-pressed={dualRoleMode === "guru"}
                 className={`min-h-[40px] px-3.5 rounded-[8px] text-[13px] font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
                   dualRoleMode === "guru"
-                    ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] font-semibold shadow-[var(--mcm-shadow-xs)] ring-1 ring-[var(--mcm-border)]"
-                    : "text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)]"
+                    ? "bg-white text-slate-950 font-bold shadow-xs"
+                    : "text-white/85 hover:text-white hover:bg-white/10"
                 }`}
               >
                 <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -266,8 +284,8 @@ export default function Navbar({
                 aria-pressed={dualRoleMode === "wali"}
                 className={`min-h-[40px] px-3.5 rounded-[8px] text-[13px] font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
                   dualRoleMode === "wali"
-                    ? "bg-[var(--mcm-surface)] text-[var(--mcm-primary)] font-semibold shadow-[var(--mcm-shadow-xs)] ring-1 ring-[var(--mcm-border)]"
-                    : "text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)]"
+                    ? "bg-white text-slate-950 font-bold shadow-xs"
+                    : "text-white/85 hover:text-white hover:bg-white/10"
                 }`}
               >
                 <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -282,7 +300,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={() => onToggleDualRole(dualRoleMode === "guru" ? "wali" : "guru")}
-              className="md:hidden min-h-[40px] px-2.5 rounded-[var(--mcm-radius-sm)] text-[12px] font-semibold flex items-center gap-1.5 bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] transition-colors whitespace-nowrap shrink-0"
+              className="md:hidden min-h-[40px] px-2.5 rounded-[var(--mcm-radius-sm)] text-[12px] font-semibold flex items-center gap-1.5 bg-white/15 hover:bg-white/25 text-white border border-white/30 transition-colors whitespace-nowrap shrink-0"
               aria-label="Ganti peran antara Guru Mapel dan Wali Kelas"
               title="Ganti peran antara Guru Mapel dan Wali Kelas"
             >
@@ -306,17 +324,17 @@ export default function Navbar({
           <div data-tour="navbar-controls" className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Prominent Academic Period Selector */}
             {academicPeriods && activePeriod && onSelectPeriod && (
-              <div className="hidden sm:flex items-center gap-2 min-h-[44px] bg-[var(--mcm-cream)] hover:bg-[var(--mcm-cream-strong)] border border-[var(--mcm-cream-border)] rounded-[var(--mcm-radius-sm)] px-3 transition-colors">
-                <Calendar className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+              <div className="hidden sm:flex items-center gap-2 min-h-[44px] bg-white/12 hover:bg-white/20 border border-white/25 rounded-[var(--mcm-radius-sm)] px-3 transition-colors">
+                <Calendar className="w-4 h-4 text-white/90 shrink-0" aria-hidden="true" />
                 <select
                   value={activePeriod.id}
                   onChange={e => onSelectPeriod(e.target.value)}
                   aria-label="Pilih Tahun Ajaran dan Semester Aktif"
-                  className="text-[13px] font-semibold text-[var(--mcm-text)] bg-transparent outline-none cursor-pointer pr-1 tabular-nums"
+                  className="text-[13px] font-semibold text-white bg-transparent outline-none cursor-pointer pr-1 tabular-nums"
                   title="Pilih Tahun Ajaran & Semester Aktif"
                 >
                   {academicPeriods.map(p => (
-                    <option key={p.id} value={p.id}>
+                    <option key={p.id} value={p.id} className="bg-slate-900 text-white">
                       {p.label}
                     </option>
                   ))}
@@ -329,13 +347,13 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="hidden sm:inline-flex min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] text-[13px] font-medium items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="hidden sm:inline-flex min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-[var(--mcm-radius-sm)] border border-white/20 bg-white/10 hover:bg-white/20 text-white text-[13px] font-medium items-center justify-center gap-2 transition-colors cursor-pointer"
                 aria-label="Pencarian cepat siswa dan guru"
                 title="Pencarian Cepat (Ctrl/Cmd+K)"
               >
-                <Search className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
+                <Search className="w-4 h-4 text-white/90 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">Cari</span>
-                <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--mcm-surface-muted)] text-[11px] font-mono text-[var(--mcm-text-muted)] border border-[var(--mcm-border)]">
+                <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono text-white/90 border border-white/25">
                   ⌘K
                 </kbd>
               </button>
@@ -345,12 +363,12 @@ export default function Navbar({
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden sm:inline-flex min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] items-center justify-center transition-colors cursor-pointer"
+              className="hidden sm:inline-flex min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-white/20 bg-white/10 hover:bg-white/20 text-white items-center justify-center transition-colors cursor-pointer"
               aria-label={isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
               title={isDark ? "Mode Terang" : "Mode Gelap"}
             >
               {isDark ? (
-                <Sun className="w-4 h-4" aria-hidden="true" />
+                <Sun className="w-4 h-4 text-amber-300" aria-hidden="true" />
               ) : (
                 <Moon className="w-4 h-4" aria-hidden="true" />
               )}
@@ -362,6 +380,7 @@ export default function Navbar({
                 <PageHelpButton
                   role={helpRole}
                   onReplayOnboarding={onReplayOnboarding}
+                  inverted
                 />
               </div>
             )}
@@ -374,7 +393,7 @@ export default function Navbar({
                   setIsNotifOpen(prev => !prev);
                   setIsProfileOpen(false);
                 }}
-                className="min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] inline-flex items-center justify-center relative transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-white/20 bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center relative transition-colors cursor-pointer"
                 aria-label="Buka notifikasi"
                 aria-expanded={isNotifOpen}
                 aria-haspopup="dialog"
@@ -462,7 +481,7 @@ export default function Navbar({
             </div>
 
             {/* Profile Menu Dropdown (Nama pengguna & peran tampil SEKALI di sini) */}
-            <div data-tour="navbar-profile" className="relative pl-1 sm:pl-2 border-l border-[var(--mcm-border)]" ref={profileRef}>
+            <div data-tour="navbar-profile" className="relative pl-1 sm:pl-2 border-l border-white/20" ref={profileRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -472,21 +491,21 @@ export default function Navbar({
                 aria-expanded={isProfileOpen}
                 aria-haspopup="menu"
                 aria-label="Buka menu profil akun"
-                className="min-h-[44px] min-w-[44px] px-1.5 sm:px-2.5 rounded-[var(--mcm-radius-sm)] hover:bg-[var(--mcm-surface-muted)] transition-colors inline-flex items-center gap-2 text-left cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-1.5 sm:px-2.5 rounded-[var(--mcm-radius-sm)] hover:bg-white/15 transition-colors inline-flex items-center gap-2 text-left cursor-pointer"
               >
-                <div className="w-8 h-8 rounded-full bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] flex items-center justify-center font-bold text-[13px] shrink-0">
+                <div className="w-8 h-8 rounded-full bg-white/20 text-white border border-white/30 flex items-center justify-center font-bold text-[13px] shrink-0">
                   {currentUser.nama_user?.charAt(0)?.toUpperCase() || "U"}
                 </div>
                 <div className="hidden lg:block leading-tight min-w-0">
-                  <p className="text-[13px] font-semibold text-[var(--mcm-text)] truncate max-w-[140px]">
+                  <p className="text-[13px] font-semibold text-white truncate max-w-[140px]">
                     {currentUser.nama_user}
                   </p>
-                  <p className="text-[11px] text-[var(--mcm-primary)] font-medium truncate max-w-[140px]">
+                  <p className={`text-[11px] font-medium truncate max-w-[140px] ${roleAccentTextClass}`}>
                     {formatRoleLabel(currentUser)}
                   </p>
                 </div>
                 <ChevronDown
-                  className={`hidden sm:block w-4 h-4 text-[var(--mcm-text-muted)] transition-transform ${
+                  className={`hidden sm:block w-4 h-4 text-white/75 transition-transform ${
                     isProfileOpen ? "rotate-180" : ""
                   }`}
                   aria-hidden="true"

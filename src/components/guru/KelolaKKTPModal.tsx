@@ -17,7 +17,8 @@ import {
   Trash2,
   AlertCircle,
   GraduationCap,
-  Lock
+  Lock,
+  Info
 } from "lucide-react";
 
 function cloneKKTPConfig(cfg: KKTPConfig): KKTPConfig {
@@ -207,12 +208,12 @@ export default function KelolaKKTPModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative w-full max-w-4xl bg-[var(--mcm-surface)] text-[var(--mcm-text)] border border-[var(--mcm-border)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
         
         {/* ================= HEADER CLEAN MADRASAH ================= */}
-        <div className="bg-emerald-800 text-white p-4 sm:p-5 border-b border-emerald-700 flex items-center justify-between">
+        <div className="bg-emerald-800 dark:bg-emerald-950 text-white p-4 sm:p-5 border-b border-emerald-700 dark:border-emerald-800 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white border border-emerald-600 flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-emerald-700 dark:bg-emerald-900 text-white border border-emerald-600 dark:border-emerald-700 flex items-center justify-center shadow-sm">
               <Target className="w-6 h-6" />
             </div>
             <div>
@@ -230,7 +231,9 @@ export default function KelolaKKTPModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Tutup pengaturan KKTP"
             className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
           >
             <X className="w-5 h-5" />
@@ -238,24 +241,47 @@ export default function KelolaKKTPModal({
         </div>
 
         {/* ================= CONTENT CONTAINER ================= */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar bg-slate-50">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar bg-[var(--mcm-bg)]">
           {readOnly && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center gap-2">
-              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            <div className="p-3.5 rounded-xl bg-[var(--mcm-warning-bg)] border border-[var(--mcm-warning-border)] text-[var(--mcm-warning-text)] text-xs font-semibold flex items-center gap-2">
+              <Lock className="w-4 h-4 shrink-0" />
               <span>
                 Mode Baca Saja: Nilai kelas ini telah dikirim &amp; terkunci. Buka kunci nilai terlebih dahulu untuk mengubah pengaturan KKTP.
               </span>
             </div>
           )}
 
+          {/* Callout Penjelasan KKTP Guru vs KKM Standar Madrasah */}
+          <div className="p-3.5 rounded-xl bg-[var(--mcm-info-bg)] border border-[var(--mcm-info-border)] text-[var(--mcm-info-text)] text-xs space-y-1.5">
+            <div className="flex items-start gap-2.5">
+              <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1 leading-relaxed">
+                <p>
+                  <strong>KKTP Guru (Batas Nilai Tuntas):</strong> Mengatur status{" "}
+                  <strong>Tuntas / Remedial</strong> di Tabel Nilai &amp; Leger kelas ini sesuai
+                  kebutuhan pembelajaran Anda.
+                </p>
+                <p>
+                  <strong>KKM Standar Madrasah:</strong> Tetap{" "}
+                  <strong>75</strong> (Matematika, IPA, B. Indonesia, B. Inggris) dan{" "}
+                  <strong>80</strong> (mapel lainnya), dipakai sebagai acuan katrol RDM &amp; standar
+                  rapor.
+                </p>
+                <p className="font-semibold">
+                  Mengubah KKTP tidak mengubah angka nilai murni siswa yang sudah Anda input.
+                </p>
+              </div>
+            </div>
+          </div>
+
           {/* Section: Tujuan Pembelajaran (TP) */}
-          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold uppercase text-slate-800 flex items-center gap-1.5">
-                <BookOpen className="w-4 h-4 text-emerald-600" />
+          <div className="bg-[var(--mcm-surface)] p-4 rounded-xl border border-[var(--mcm-border)] shadow-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase text-[var(--mcm-text)] flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 Tujuan Pembelajaran (TP) yang Diukur
               </label>
-              <span className="text-[10px] text-slate-500 font-medium">Acuan asesmen formatif &amp; sumatif</span>
+              <span className="text-[10px] text-[var(--mcm-text-muted)] font-medium">Acuan asesmen harian &amp; sumatif</span>
             </div>
             <textarea
               rows={2}
@@ -263,18 +289,18 @@ export default function KelolaKKTPModal({
               value={config.tujuan_pembelajaran}
               onChange={e => setConfig(prev => ({ ...prev, tujuan_pembelajaran: e.target.value }))}
               placeholder="Tuliskan tujuan pembelajaran yang hendak dicapai peserta didik..."
-              className="w-full text-xs p-3 rounded-lg border border-slate-200 bg-slate-50/50 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 focus:bg-white transition disabled:bg-slate-100 disabled:text-slate-500"
+              className="w-full text-xs p-3 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] font-medium text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 focus:bg-[var(--mcm-surface)] transition disabled:opacity-70 disabled:text-[var(--mcm-text-muted)]"
             />
           </div>
 
           {/* Section: 3 Pendekatan Utama Tab Switcher */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase text-slate-800 flex items-center gap-1.5">
-                <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+              <span className="text-xs font-bold uppercase text-[var(--mcm-text)] flex items-center gap-1.5">
+                <SlidersHorizontal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 Pilih 1 dari 3 Pendekatan Utama KKTP
               </span>
-              <span className="text-[10px] text-slate-600 font-medium bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+              <span className="text-[10px] text-[var(--mcm-warning-text)] font-medium bg-[var(--mcm-warning-bg)] border border-[var(--mcm-warning-border)] px-2 py-0.5 rounded">
                 Panduan Resmi BSKAP Kemendikbudristek / Kemenag
               </span>
             </div>
@@ -286,21 +312,21 @@ export default function KelolaKKTPModal({
                 onClick={() => handleApproachChange("deskripsi_kriteria")}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   activeTab === "deskripsi_kriteria"
-                    ? "bg-emerald-50 border-emerald-500 shadow-sm ring-1 ring-emerald-500"
-                    : "bg-white border-slate-200 hover:bg-slate-50"
+                    ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 dark:border-emerald-500 shadow-sm ring-1 ring-emerald-500"
+                    : "bg-[var(--mcm-surface)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-2">
-                    <ListFilter className="w-4 h-4 text-emerald-600" />
-                    <span className="text-xs font-bold text-slate-900">1. Deskripsi Kriteria</span>
+                    <ListFilter className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-xs font-bold text-[var(--mcm-text)]">1. Deskripsi Kriteria</span>
                   </div>
                   {activeTab === "deskripsi_kriteria" && (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600 font-normal leading-relaxed">
-                  Daftar kriteria konkret yang harus ditunjukkan siswa beserta syarat minimal kriteria tercapai.
+                <p className="text-[11px] text-[var(--mcm-text-secondary)] font-normal leading-relaxed">
+                  Daftar kriteria nyata yang harus ditunjukkan siswa beserta syarat minimal kriteria tercapai.
                 </p>
               </button>
 
@@ -310,20 +336,20 @@ export default function KelolaKKTPModal({
                 onClick={() => handleApproachChange("rubrik")}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   activeTab === "rubrik"
-                    ? "bg-blue-50 border-blue-500 shadow-sm ring-1 ring-blue-500"
-                    : "bg-white border-retro-border hover:bg-slate-100"
+                    ? "bg-blue-50 dark:bg-blue-950/60 border-blue-500 dark:border-blue-500 shadow-sm ring-1 ring-blue-500"
+                    : "bg-[var(--mcm-surface)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-2">
-                    <GraduationCap className="w-4 h-4 text-blue-600" />
-                    <span className="text-xs font-black text-retro-black">2. Rubrik Penilaian</span>
+                    <GraduationCap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span className="text-xs font-bold text-[var(--mcm-text)]">2. Rubrik Penilaian</span>
                   </div>
                   {activeTab === "rubrik" && (
-                    <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                    <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
+                <p className="text-[11px] text-[var(--mcm-text-secondary)] font-normal leading-relaxed">
                   Menilai tingkatan kinerja: <em>Baru Berkembang</em>, <em>Layak</em>, <em>Cakap</em>, <em>Mahir</em> dengan batas level tuntas.
                 </p>
               </button>
@@ -332,23 +358,23 @@ export default function KelolaKKTPModal({
               <button
                 type="button"
                 onClick={() => handleApproachChange("interval")}
-                className={`p-3 rounded-xl border-2 text-left transition-all ${
+                className={`p-3.5 rounded-xl border text-left transition-all ${
                   activeTab === "interval"
-                    ? "bg-purple-50 border-purple-500 shadow-retro ring-2 ring-purple-400"
-                    : "bg-white border-retro-border hover:bg-slate-100"
+                    ? "bg-purple-50 dark:bg-purple-950/60 border-purple-500 dark:border-purple-500 shadow-sm ring-1 ring-purple-500"
+                    : "bg-[var(--mcm-surface)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-2">
-                    <Percent className="w-4 h-4 text-purple-600" />
-                    <span className="text-xs font-black text-retro-black">3. Interval Nilai (Skala)</span>
+                    <Percent className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                    <span className="text-xs font-bold text-[var(--mcm-text)]">3. Interval Nilai (Skala)</span>
                   </div>
                   {activeTab === "interval" && (
-                    <CheckCircle2 className="w-4 h-4 text-purple-600" />
+                    <CheckCircle2 className="w-4 h-4 text-purple-600 dark:text-purple-400" />
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
-                  Rentang skor (0%–100%) dengan deskripsi tindak lanjut: Remedial Total, Remedial Sebagian, Tuntas, Pengayaan.
+                <p className="text-[11px] text-[var(--mcm-text-secondary)] font-normal leading-relaxed">
+                  Rentang skor (0%–100%) dengan catatan tindak lanjut: Remedial Total, Remedial Sebagian, Tuntas, Pengayaan.
                 </p>
               </button>
             </div>
@@ -358,32 +384,34 @@ export default function KelolaKKTPModal({
           
           {/* 1. DETAIL PENDEKATAN: DESKRIPSI KRITERIA */}
           {activeTab === "deskripsi_kriteria" && (
-            <div className="bg-white p-4 sm:p-5 rounded-xl border-2 border-retro-border shadow-retro-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-slate-200">
+            <div className="bg-[var(--mcm-surface)] p-4 sm:p-5 rounded-xl border border-[var(--mcm-border)] shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-[var(--mcm-border)]">
                 <div>
-                  <h4 className="text-xs font-black text-retro-black uppercase">
-                    Daftar Kriteria Konkret Ketercapaian
+                  <h4 className="text-xs font-bold text-[var(--mcm-text)] uppercase">
+                    Daftar Kriteria Ketercapaian
                   </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Siswa dianggap tuntas jika memenuhi syarat minimal jumlah kriteria yang ditentukan.
+                  <p className="text-[11px] text-[var(--mcm-text-muted)]">
+                    Siswa dinyatakan tuntas jika memenuhi syarat minimal jumlah kriteria yang ditentukan.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAddKriteria}
-                  className="btn-retro bg-brand-100 hover:bg-brand-200 text-brand-900 border border-brand-300 text-[11px] px-3 py-1 flex items-center gap-1 font-bold"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Kriteria</span>
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={handleAddKriteria}
+                    className="btn-secondary text-[11px] px-3 py-1.5 flex items-center gap-1 font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 min-h-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Kriteria</span>
+                  </button>
+                )}
               </div>
 
               {/* Syarat Minimal Kriteria & Ambang Skor Tuntas */}
-              <div className="p-3 bg-amber-50 rounded-lg border border-amber-300 flex flex-wrap items-center justify-between gap-3">
+              <div className="p-3 bg-[var(--mcm-warning-bg)] rounded-lg border border-[var(--mcm-warning-border)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span className="text-xs font-bold text-slate-800">
-                    Syarat Minimal Kriteria &amp; Skor Ekuivalen Tuntas:
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-[var(--mcm-text)]">
+                    Syarat Minimal Kriteria &amp; Batas Skor Tuntas:
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -399,14 +427,14 @@ export default function KelolaKKTPModal({
                         const nextVal = Math.max(1, Math.min(maxK, Number(e.target.value) || 1));
                         setConfig(prev => ({ ...prev, min_kriteria_tuntas: nextVal }));
                       }}
-                      className="w-16 text-center font-black py-1 px-2 border-2 border-retro-border rounded bg-white shadow-retro-sm text-xs disabled:bg-slate-100"
+                      className="w-16 text-center font-bold py-1 px-2 border border-[var(--mcm-border-strong)] rounded bg-[var(--mcm-surface)] text-[var(--mcm-text)] text-xs disabled:opacity-60"
                     />
-                    <span className="text-xs font-black text-slate-700">
+                    <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">
                       dari {config.kriteria_list.length} kriteria
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 border-l border-amber-300 pl-3">
-                    <span className="text-xs font-bold text-slate-700">Skor Tuntas ≥</span>
+                  <div className="flex items-center gap-1.5 border-l border-[var(--mcm-warning-border)] pl-3">
+                    <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">Skor Tuntas &ge;</span>
                     <input
                       type="number"
                       disabled={readOnly}
@@ -414,7 +442,7 @@ export default function KelolaKKTPModal({
                       max={100}
                       value={config.nilai_tuntas_minimal ?? 75}
                       onChange={e => handleMinTuntasChange(Number(e.target.value))}
-                      className="w-16 text-center font-black py-1 px-2 border-2 border-retro-border rounded bg-white shadow-retro-sm text-xs disabled:bg-slate-100"
+                      className="w-16 text-center font-bold py-1 px-2 border border-[var(--mcm-border-strong)] rounded bg-[var(--mcm-surface)] text-[var(--mcm-text)] text-xs disabled:opacity-60"
                     />
                   </div>
                 </div>
@@ -424,7 +452,7 @@ export default function KelolaKKTPModal({
               <div className="space-y-2">
                 {config.kriteria_list.map((kriteria, idx) => (
                   <div key={kriteria.id} className="flex items-center gap-2">
-                    <span className="w-6 text-center text-xs font-black text-slate-600">
+                    <span className="w-6 text-center text-xs font-bold text-[var(--mcm-text-muted)]">
                       {idx + 1}.
                     </span>
                     <input
@@ -433,14 +461,15 @@ export default function KelolaKKTPModal({
                       value={kriteria.deskripsi}
                       onChange={e => handleKriteriaChange(kriteria.id, e.target.value)}
                       placeholder={`Kriteria ${idx + 1}...`}
-                      className="flex-1 text-xs px-3 py-2 border-2 border-slate-200 rounded-lg font-medium focus:border-brand-500 focus:bg-white bg-slate-50/50 disabled:bg-slate-100"
+                      className="flex-1 text-xs px-3 py-2 border border-[var(--mcm-border)] rounded-lg font-medium text-[var(--mcm-text)] bg-[var(--mcm-surface-muted)] focus:border-emerald-600 focus:bg-[var(--mcm-surface)] focus:outline-none disabled:opacity-70"
                     />
                     {!readOnly && config.kriteria_list.length > 2 && (
                       <button
                         type="button"
                         onClick={() => handleRemoveKriteria(kriteria.id)}
-                        className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg"
+                        className="p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg"
                         title="Hapus kriteria"
+                        aria-label={`Hapus kriteria ${idx + 1}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -449,32 +478,32 @@ export default function KelolaKKTPModal({
                 ))}
               </div>
 
-              <div className="text-[11px] text-slate-500 italic bg-slate-100 p-2.5 rounded">
-                💡 <strong>Contoh:</strong> Jika ada 4 kriteria dan syarat minimal adalah 3, maka peserta didik yang mencapai minimal 3 kriteria dinyatakan telah tuntas tujuan pembelajaran.
+              <div className="text-[11px] text-[var(--mcm-text-secondary)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] p-2.5 rounded-lg">
+                <strong>Contoh:</strong> Jika ada 4 kriteria dan syarat minimal adalah 3, siswa yang memenuhi minimal 3 kriteria dinyatakan sudah tuntas.
               </div>
             </div>
           )}
 
           {/* 2. DETAIL PENDEKATAN: RUBRIK PENILAIAN */}
           {activeTab === "rubrik" && (
-            <div className="bg-white p-4 sm:p-5 rounded-xl border-2 border-retro-border shadow-retro-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-slate-200">
+            <div className="bg-[var(--mcm-surface)] p-4 sm:p-5 rounded-xl border border-[var(--mcm-border)] shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-[var(--mcm-border)]">
                 <div>
-                  <h4 className="text-xs font-black text-retro-black uppercase">
+                  <h4 className="text-xs font-bold text-[var(--mcm-text)] uppercase">
                     Tingkatan Level Kinerja Peserta Didik
                   </h4>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-[var(--mcm-text-muted)]">
                     Menilai capaian berdasarkan 4 tahapan perkembangan belajar.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-700">Level Minimum Tuntas:</span>
+                    <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">Level Minimum Tuntas:</span>
                     <select
                       disabled={readOnly}
                       value={config.rubrik_level_min}
                       onChange={e => setConfig(prev => ({ ...prev, rubrik_level_min: e.target.value as any }))}
-                      className="text-xs font-black py-1 px-3 border-2 border-retro-border rounded-lg bg-blue-50 text-blue-950 shadow-retro-sm disabled:bg-slate-100"
+                      className="text-xs font-bold py-1 px-3 border border-[var(--mcm-border-strong)] rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-950 dark:text-blue-100 disabled:opacity-70"
                     >
                       <option value="Baru Berkembang">Baru Berkembang</option>
                       <option value="Layak">Layak</option>
@@ -483,7 +512,7 @@ export default function KelolaKKTPModal({
                     </select>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-slate-700">Skor Tuntas ≥</span>
+                    <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">Skor Tuntas &ge;</span>
                     <input
                       type="number"
                       disabled={readOnly}
@@ -491,70 +520,70 @@ export default function KelolaKKTPModal({
                       max={100}
                       value={config.nilai_tuntas_minimal ?? 75}
                       onChange={e => handleMinTuntasChange(Number(e.target.value))}
-                      className="w-16 text-center font-black py-1 px-2 border-2 border-retro-border rounded bg-white shadow-retro-sm text-xs disabled:bg-slate-100"
+                      className="w-16 text-center font-bold py-1 px-2 border border-[var(--mcm-border-strong)] rounded bg-[var(--mcm-surface)] text-[var(--mcm-text)] text-xs disabled:opacity-70"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Tabel Deskripsi Rubrik 4 Level */}
-              <div className="overflow-x-auto rounded-lg border border-slate-300">
+              <div className="overflow-x-auto rounded-lg border border-[var(--mcm-border)]">
                 <table className="w-full text-xs text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 font-bold border-b border-slate-300 text-slate-900">
+                    <tr className="bg-[var(--mcm-surface-muted)] font-bold border-b border-[var(--mcm-border)] text-[var(--mcm-text)]">
                       <th className="p-2.5 w-32">Aspek / Kriteria</th>
-                      <th className="p-2.5 bg-rose-50/70 text-rose-900">Baru Berkembang</th>
-                      <th className="p-2.5 bg-amber-50/70 text-amber-900">Layak</th>
-                      <th className="p-2.5 bg-emerald-50/70 text-emerald-900">Cakap (Tuntas)</th>
-                      <th className="p-2.5 bg-purple-50/70 text-purple-900">Mahir</th>
+                      <th className="p-2.5 bg-rose-50/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200">Baru Berkembang</th>
+                      <th className="p-2.5 bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200">Layak</th>
+                      <th className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200">Cakap (Tuntas)</th>
+                      <th className="p-2.5 bg-purple-50/70 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200">Mahir</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-[var(--mcm-border)]">
                     {config.rubrik_items.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-slate-50/50">
-                        <td className="p-2.5 font-bold text-slate-900 bg-slate-50 align-top">
+                      <tr key={item.id} className="hover:bg-[var(--mcm-surface-muted)]/60">
+                        <td className="p-2.5 font-bold text-[var(--mcm-text)] bg-[var(--mcm-surface-muted)] align-top">
                           <input
                             type="text"
                             disabled={readOnly}
                             value={item.aspek}
                             onChange={e => handleRubrikItemChange(idx, "aspek", e.target.value)}
-                            className="w-full font-bold bg-transparent border-b border-dashed border-slate-400 focus:border-brand-500 focus:outline-hidden disabled:text-slate-500"
+                            className="w-full font-bold bg-transparent text-[var(--mcm-text)] border-b border-dashed border-[var(--mcm-border-strong)] focus:border-emerald-500 focus:outline-hidden disabled:opacity-70"
                           />
                         </td>
-                        <td className="p-2 align-top bg-rose-50/30">
+                        <td className="p-2 align-top bg-rose-50/30 dark:bg-rose-950/20">
                           <textarea
                             rows={2}
                             disabled={readOnly}
                             value={item.baru_berkembang}
                             onChange={e => handleRubrikItemChange(idx, "baru_berkembang", e.target.value)}
-                            className="w-full text-[11px] p-1.5 rounded border border-rose-200 bg-white disabled:bg-slate-100"
+                            className="w-full text-[11px] p-1.5 rounded border border-rose-200 dark:border-rose-800/70 bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                           />
                         </td>
-                        <td className="p-2 align-top bg-amber-50/30">
+                        <td className="p-2 align-top bg-amber-50/30 dark:bg-amber-950/20">
                           <textarea
                             rows={2}
                             disabled={readOnly}
                             value={item.layak}
                             onChange={e => handleRubrikItemChange(idx, "layak", e.target.value)}
-                            className="w-full text-[11px] p-1.5 rounded border border-amber-200 bg-white disabled:bg-slate-100"
+                            className="w-full text-[11px] p-1.5 rounded border border-amber-200 dark:border-amber-800/70 bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                           />
                         </td>
-                        <td className="p-2 align-top bg-emerald-50/30">
+                        <td className="p-2 align-top bg-emerald-50/30 dark:bg-emerald-950/20">
                           <textarea
                             rows={2}
                             disabled={readOnly}
                             value={item.cakap}
                             onChange={e => handleRubrikItemChange(idx, "cakap", e.target.value)}
-                            className="w-full text-[11px] p-1.5 rounded border border-emerald-200 bg-white disabled:bg-slate-100"
+                            className="w-full text-[11px] p-1.5 rounded border border-emerald-200 dark:border-emerald-800/70 bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                           />
                         </td>
-                        <td className="p-2 align-top bg-purple-50/30">
+                        <td className="p-2 align-top bg-purple-50/30 dark:bg-purple-950/20">
                           <textarea
                             rows={2}
                             disabled={readOnly}
                             value={item.mahir}
                             onChange={e => handleRubrikItemChange(idx, "mahir", e.target.value)}
-                            className="w-full text-[11px] p-1.5 rounded border border-purple-200 bg-white disabled:bg-slate-100"
+                            className="w-full text-[11px] p-1.5 rounded border border-purple-200 dark:border-purple-800/70 bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                           />
                         </td>
                       </tr>
@@ -563,26 +592,26 @@ export default function KelolaKKTPModal({
                 </table>
               </div>
 
-              <div className="text-[11px] text-slate-500 italic bg-blue-50/70 p-2.5 rounded border border-blue-200">
-                🎯 <strong>Ketentuan:</strong> Peserta didik dianggap tuntas tujuan pembelajaran jika seluruh atau mayoritas kriteria minimal mencapai level <strong>&quot;{config.rubrik_level_min}&quot;</strong>.
+              <div className="text-[11px] text-[var(--mcm-info-text)] bg-[var(--mcm-info-bg)] p-2.5 rounded-lg border border-[var(--mcm-info-border)]">
+                <strong>Ketentuan:</strong> Siswa dianggap tuntas tujuan pembelajaran jika mayoritas kriteria minimal mencapai level <strong>&quot;{config.rubrik_level_min}&quot;</strong>.
               </div>
             </div>
           )}
 
           {/* 3. DETAIL PENDEKATAN: INTERVAL NILAI (DINAMIS & DAPAT DIEDIT) */}
           {activeTab === "interval" && (
-            <div className="bg-white p-4 sm:p-5 rounded-xl border-2 border-retro-border shadow-retro-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-slate-200">
+            <div className="bg-[var(--mcm-surface)] p-4 sm:p-5 rounded-xl border border-[var(--mcm-border)] shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 border-[var(--mcm-border)]">
                 <div>
-                  <h4 className="text-xs font-black text-retro-black uppercase">
+                  <h4 className="text-xs font-bold text-[var(--mcm-text)] uppercase">
                     Rentang Interval Nilai (Skala 0% – 100%)
                   </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Sesuaikan batas rentang skor &amp; tindak lanjut pembelajaran. Perubahan langsung memengaruhi status ketuntasan di Tabel Nilai &amp; Leger.
+                  <p className="text-[11px] text-[var(--mcm-text-muted)]">
+                    Sesuaikan batas skor &amp; catatan tindak lanjut. Perubahan langsung memperbarui status Tuntas/Remedial di Tabel Nilai &amp; Leger.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-700">Batas Nilai Tuntas (KKTP) ≥</span>
+                  <span className="text-xs font-bold text-[var(--mcm-text-secondary)]">Batas Nilai Tuntas (KKTP Guru) &ge;</span>
                   <input
                     type="number"
                     disabled={readOnly}
@@ -590,7 +619,7 @@ export default function KelolaKKTPModal({
                     max={100}
                     value={config.nilai_tuntas_minimal ?? 75}
                     onChange={e => handleMinTuntasChange(Number(e.target.value))}
-                    className="w-16 text-center font-mono font-black py-1 px-2 border-2 border-emerald-500 rounded-lg bg-emerald-50 text-emerald-950 text-xs disabled:bg-slate-100"
+                    className="w-16 text-center font-mono font-bold py-1 px-2 border-2 border-emerald-500 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-950 dark:text-emerald-100 text-xs disabled:opacity-70"
                   />
                 </div>
               </div>
@@ -599,30 +628,30 @@ export default function KelolaKKTPModal({
                 {(config.interval_items || []).map((interval, idx) => {
                   const styleMap: Record<string, { box: string; badge: string; label: string }> = {
                     "Remedial Total": {
-                      box: "border-rose-300 bg-rose-50/70",
+                      box: "border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30",
                       badge: "bg-rose-200 text-rose-950",
-                      label: "text-rose-700",
+                      label: "text-rose-700 dark:text-rose-300",
                     },
                     "Remedial Sebagian": {
-                      box: "border-amber-300 bg-amber-50/70",
+                      box: "border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30",
                       badge: "bg-amber-200 text-amber-950",
-                      label: "text-amber-700",
+                      label: "text-amber-700 dark:text-amber-300",
                     },
                     Tuntas: {
-                      box: "border-emerald-300 bg-emerald-50/70",
+                      box: "border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30",
                       badge: "bg-emerald-200 text-emerald-950",
-                      label: "text-emerald-700",
+                      label: "text-emerald-700 dark:text-emerald-300",
                     },
                     Pengayaan: {
-                      box: "border-purple-300 bg-purple-50/70",
+                      box: "border-purple-300 dark:border-purple-800 bg-purple-50/70 dark:bg-purple-950/30",
                       badge: "bg-purple-200 text-purple-950",
-                      label: "text-purple-700",
+                      label: "text-purple-700 dark:text-purple-300",
                     },
                   };
                   const st = styleMap[interval.kategori] || styleMap["Tuntas"];
 
                   return (
-                    <div key={`${interval.kategori}-${idx}`} className={`p-3.5 rounded-xl border-2 space-y-2 shadow-retro-xs ${st.box}`}>
+                    <div key={`${interval.kategori}-${idx}`} className={`p-3.5 rounded-xl border space-y-2 ${st.box}`}>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <input
@@ -632,10 +661,10 @@ export default function KelolaKKTPModal({
                             max={100}
                             value={interval.min}
                             onChange={e => handleIntervalChange(idx, "min", Number(e.target.value))}
-                            className="w-14 text-center font-mono font-black text-xs py-0.5 px-1 rounded border border-slate-300 bg-white disabled:bg-slate-100"
+                            className="w-14 text-center font-mono font-bold text-xs py-0.5 px-1 rounded border border-[var(--mcm-border-strong)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                             aria-label={`Batas bawah ${interval.kategori}`}
                           />
-                          <span className="font-bold text-xs text-slate-600">–</span>
+                          <span className="font-bold text-xs text-[var(--mcm-text-secondary)]">–</span>
                           <input
                             type="number"
                             disabled={readOnly}
@@ -643,11 +672,11 @@ export default function KelolaKKTPModal({
                             max={100}
                             value={interval.max}
                             onChange={e => handleIntervalChange(idx, "max", Number(e.target.value))}
-                            className="w-14 text-center font-mono font-black text-xs py-0.5 px-1 rounded border border-slate-300 bg-white disabled:bg-slate-100"
+                            className="w-14 text-center font-mono font-bold text-xs py-0.5 px-1 rounded border border-[var(--mcm-border-strong)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] disabled:opacity-70"
                             aria-label={`Batas atas ${interval.kategori}`}
                           />
                         </div>
-                        <span className={`text-[11px] font-black uppercase ${st.label}`}>
+                        <span className={`text-[11px] font-bold uppercase ${st.label}`}>
                           {interval.kategori}
                         </span>
                       </div>
@@ -656,7 +685,7 @@ export default function KelolaKKTPModal({
                         disabled={readOnly}
                         value={interval.tindak_lanjut}
                         onChange={e => handleIntervalChange(idx, "tindak_lanjut", e.target.value)}
-                        className="w-full text-[11px] p-2 rounded border border-slate-200 bg-white text-slate-800 leading-snug disabled:bg-slate-100"
+                        className="w-full text-[11px] p-2 rounded border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] leading-snug disabled:opacity-70"
                         placeholder="Deskripsi tindak lanjut..."
                       />
                     </div>
@@ -667,59 +696,59 @@ export default function KelolaKKTPModal({
           )}
 
           {/* ================= 3 FUNGSI KKTP BAGI GURU MAPEL ================= */}
-          <div className="p-4 rounded-xl border-2 border-retro-border bg-amber-50/80 space-y-2.5">
-            <h4 className="text-xs font-black uppercase text-retro-black flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-amber-700" />
+          <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 space-y-2.5">
+            <h4 className="text-xs font-bold uppercase text-[var(--mcm-text)] flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-amber-700 dark:text-amber-400" />
               3 Fungsi Pokok KKTP bagi Guru Mata Pelajaran
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-              <div className="bg-white p-2.5 rounded-lg border border-amber-200">
-                <span className="font-black text-brand-900 block mb-0.5">1. Alat Ukur Asesmen</span>
-                <p className="text-[11px] text-slate-600">
-                  Menjadi acuan dasar dalam menyusun butir soal, kuis, atau rubrik penilaian harian agar relevan dengan TP.
+              <div className="bg-[var(--mcm-surface)] p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/60">
+                <span className="font-bold text-emerald-800 dark:text-emerald-300 block mb-0.5">1. Alat Ukur Penilaian</span>
+                <p className="text-[11px] text-[var(--mcm-text-secondary)]">
+                  Menjadi acuan menyusun soal, kuis, atau rubrik penilaian harian agar sesuai dengan TP.
                 </p>
               </div>
-              <div className="bg-white p-2.5 rounded-lg border border-amber-200">
-                <span className="font-black text-blue-900 block mb-0.5">2. Refleksi Pembelajaran</span>
-                <p className="text-[11px] text-slate-600">
-                  Membantu guru menganalisis indikator materi mana yang belum dipahami secara tuntas oleh seluruh siswa kelas.
+              <div className="bg-[var(--mcm-surface)] p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/60">
+                <span className="font-bold text-blue-800 dark:text-blue-300 block mb-0.5">2. Evaluasi Pembelajaran</span>
+                <p className="text-[11px] text-[var(--mcm-text-secondary)]">
+                  Membantu melihat materi mana yang belum dipahami siswa di kelas ini.
                 </p>
               </div>
-              <div className="bg-white p-2.5 rounded-lg border border-amber-200">
-                <span className="font-black text-purple-900 block mb-0.5">3. Dasar Tindak Lanjut</span>
-                <p className="text-[11px] text-slate-600">
-                  Menentukan siswa mana yang membutuhkan perlakuan remedial terarah atau apresiasi pengayaan materi.
+              <div className="bg-[var(--mcm-surface)] p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/60">
+                <span className="font-bold text-purple-800 dark:text-purple-300 block mb-0.5">3. Dasar Tindak Lanjut</span>
+                <p className="text-[11px] text-[var(--mcm-text-secondary)]">
+                  Menentukan siswa yang perlu bimbingan remedial atau materi pengayaan.
                 </p>
               </div>
             </div>
           </div>
 
           {/* Catatan Refleksi Guru */}
-          <div className="bg-white p-4 rounded-xl border-2 border-retro-border shadow-retro-sm space-y-1.5">
-            <label className="text-xs font-black uppercase text-retro-black flex items-center gap-1.5">
-              Catatan Refleksi &amp; Evaluasi Guru Mapel:
+          <div className="bg-[var(--mcm-surface)] p-4 rounded-xl border border-[var(--mcm-border)] shadow-xs space-y-1.5">
+            <label className="text-xs font-bold uppercase text-[var(--mcm-text)] flex items-center gap-1.5">
+              Catatan Evaluasi Guru Mapel:
             </label>
             <input
               type="text"
               disabled={readOnly}
               value={config.catatan_refleksi || ""}
               onChange={e => setConfig(prev => ({ ...prev, catatan_refleksi: e.target.value }))}
-              placeholder="Catatan analisis capaian pembelajaran kelas ini..."
-              className="w-full text-xs p-2.5 rounded-lg border-2 border-retro-border bg-slate-50 font-medium text-slate-800 focus:bg-white disabled:bg-slate-100"
+              placeholder="Catatan perkembangan pembelajaran kelas ini..."
+              className="w-full text-xs p-2.5 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] font-medium text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:bg-[var(--mcm-surface)] focus:outline-none focus:border-emerald-600 disabled:opacity-70"
             />
           </div>
 
         </div>
 
         {/* ================= FOOTER ACTIONS ================= */}
-        <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 bg-[var(--mcm-surface)] border-t border-[var(--mcm-border)] flex flex-wrap items-center justify-between gap-3">
           {!readOnly ? (
             <button
               type="button"
               onClick={handleResetConfirm}
               className="btn-secondary text-xs px-3.5 py-2 flex items-center gap-1.5"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <RotateCcw className="w-3.5 h-3.5 text-[var(--mcm-text-muted)]" />
               <span>Pulihkan Template Bawaan</span>
             </button>
           ) : (

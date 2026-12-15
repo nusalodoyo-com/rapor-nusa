@@ -911,9 +911,10 @@ export default function GuruDashboard({
     saveKKTPConfig(madrasahId, cfg);
     setKktpConfig(cfg);
     setIsKKTPModalOpen(false);
+    const savedThreshold = cfg.nilai_tuntas_minimal ?? activeKkm;
     setNotification({
       type: "success",
-      message: "Kriteria KKTP & Tujuan Pembelajaran berhasil disimpan!",
+      message: `KKTP Guru (≥ ${savedThreshold}) & Tujuan Pembelajaran disimpan. Status Tuntas/Remedial di Tabel Nilai & Leger diperbarui tanpa mengubah nilai murni siswa atau KKM Standar (${activeKkm}).`,
     });
   };
 
@@ -1054,7 +1055,10 @@ export default function GuruDashboard({
         setDataNilai(reloaded);
       }
       setProgressVersion((v) => v + 1);
-      setNotification({ type: "success", message: multiRes.message });
+      setNotification({
+        type: "success",
+        message: `${multiRes.message} Nilai Akhir (NA) dihitung ulang otomatis tanpa menghapus nilai PH, STS, atau SAS yang sudah Anda isi.`,
+      });
     } else {
       const saveRes = saveBobotNilai(madrasahId, normalizedBobot, tahun, semester);
       if (!saveRes.success) {
@@ -1095,7 +1099,7 @@ export default function GuruDashboard({
       setProgressVersion((v) => v + 1);
       setNotification({
         type: "success",
-        message: `Bobot penilaian kelas ${selectedKelas} berhasil diperbarui: Formatif ${formatWeightPct(normalizedBobot.bobot_formatif)}%, STS ${formatWeightPct(normalizedBobot.bobot_sts)}%, SAS ${formatWeightPct(normalizedBobot.bobot_sas)}%! Nilai Akhir (NA) telah dihitung ulang.`,
+        message: `Bobot penilaian kelas ${selectedKelas} berhasil diperbarui (Formatif ${formatWeightPct(normalizedBobot.bobot_formatif)}%, STS ${formatWeightPct(normalizedBobot.bobot_sts)}%, SAS ${formatWeightPct(normalizedBobot.bobot_sas)}%). Nilai Akhir (NA) diperbarui otomatis tanpa menghapus nilai PH, STS, atau SAS yang sudah Anda isi.`,
       });
     }
   };
@@ -1431,6 +1435,9 @@ export default function GuruDashboard({
   const activeKkm = useMemo(() => {
     return getStandardKKM(selectedKodeMapel, activeMapelObj?.nama);
   }, [activeMapelObj?.nama, selectedKodeMapel]);
+
+  // Ambang ketuntasan internal kelas (display-only; fallback ke KKM Standar)
+  const kktpThreshold = kktpConfig?.nilai_tuntas_minimal ?? activeKkm;
 
   const classMateris = useMemo(() => extractClassMateris(capaianDraft), [capaianDraft]);
 
@@ -1978,9 +1985,24 @@ export default function GuruDashboard({
                   </Badge>
                 )}
                 {tipePenilaian === "mapel" && (
-                  <Badge kind="count" tone="neutral">
-                    KKM {activeKkm}
-                  </Badge>
+                  <>
+                    <span
+                      title="Acuan standar madrasah untuk RDM dan katrol nilai"
+                      className="inline-flex cursor-help"
+                    >
+                      <Badge kind="count" tone="neutral">
+                        KKM Standar {activeKkm}
+                      </Badge>
+                    </span>
+                    <span
+                      title="Ambang ketuntasan internal kelas yang Anda atur di menu KKTP & TP"
+                      className="inline-flex cursor-help"
+                    >
+                      <Badge kind="count" tone="info">
+                        KKTP Guru &ge; {kktpThreshold}
+                      </Badge>
+                    </span>
+                  </>
                 )}
               </div>
               <p className="text-xs text-[var(--mcm-text-muted)] mt-1 flex items-center gap-2 flex-wrap">
@@ -3022,13 +3044,13 @@ export default function GuruDashboard({
                 </div>
 
                 {/* Tombol Aksi Bobot & KKTP */}
-                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
                   <div className="space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900">
+                    <p className="text-xs font-bold text-[var(--mcm-text)]">
                       Ubah Skema Bobot atau Kriteria Ketuntasan (KKTP)
                     </p>
-                    <p className="text-[11px] text-slate-500">
-                      Tersedia preset <strong>Proporsional Berimbang</strong> (33.33%/33.33%/33.34%
+                    <p className="text-[11px] text-[var(--mcm-text-muted)]">
+                      Tersedia pilihan <strong>Proporsional Berimbang</strong> (33,33%/33,33%/33,34%
                       atau 50%/50% sesuai komponen aktif) serta sinkronisasi multi-kelas.
                     </p>
                   </div>
@@ -3036,10 +3058,11 @@ export default function GuruDashboard({
                     <button
                       type="button"
                       onClick={handleOpenKKTPModal}
+                      title="Atur ambang ketuntasan kelas (KKTP Guru) dan tujuan pembelajaran tanpa mengubah nilai murni atau KKM Standar"
                       className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
-                      <Target className="w-4 h-4 text-amber-600" />
-                      <span>KKTP &amp; TP (KKM {activeKkm})</span>
+                      <Target className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>KKTP &amp; TP (&ge; {kktpThreshold})</span>
                     </button>
                     <button
                       type="button"
@@ -3096,7 +3119,12 @@ export default function GuruDashboard({
                         {formatWeightPct(bobot.bobot_sts)}% &bull; SAS{" "}
                         {formatWeightPct(bobot.bobot_sas)}%
                       </strong>{" "}
-                      &bull; KKM/KKTP <strong className="tabular-nums text-[var(--mcm-text)]">{activeKkm}</strong>
+                      &bull; KKM Standar{" "}
+                      <strong className="tabular-nums text-[var(--mcm-text)]">{activeKkm}</strong>{" "}
+                      &bull; KKTP Guru{" "}
+                      <strong className="tabular-nums text-[var(--mcm-text)]">
+                        &ge; {kktpThreshold}
+                      </strong>
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -3111,8 +3139,8 @@ export default function GuruDashboard({
                       }
                     >
                       {classStats.belowKkmKatrolCount > 0
-                        ? `${classStats.belowKkmKatrolCount} siswa di bawah KKM ${activeKkm}`
-                        : `Semua ≥ KKM ${activeKkm}`}
+                        ? `${classStats.belowKkmKatrolCount} siswa di bawah KKTP (${kktpThreshold})`
+                        : `Semua ≥ KKTP (${kktpThreshold})`}
                     </Badge>
                     <button
                       type="button"
@@ -3184,10 +3212,10 @@ export default function GuruDashboard({
                       <Sparkles className="w-4 h-4 text-emerald-600" />
                       <span>Langkah 4: Tinjau Capaian Kompetensi Otomatis</span>
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Deskripsi rapor disusun otomatis dari capaian PH1–PH6, STS, &amp; SAS terhadap
-                      KKM/KKTP <strong>{activeKkm}</strong>. Anda dapat menyunting manual tiap siswa
-                      atau membuat ulang otomatis.
+                    <p className="text-xs text-[var(--mcm-text-muted)] mt-0.5">
+                      Deskripsi rapor disusun otomatis dari nilai PH1–PH6, STS, &amp; SAS terhadap
+                      KKM Standar <strong>{activeKkm}</strong>. Anda dapat mengedit langsung tiap
+                      siswa atau membuat ulang otomatis.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -3370,8 +3398,11 @@ export default function GuruDashboard({
                         <strong>{selectedKelas}</strong> sebelum dikirim ke Wali Kelas.
                       </p>
                     </div>
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                      KKM / KKTP Aktif: {activeKkm}
+                    <span
+                      title="KKM Standar adalah acuan katrol RDM/rapor, sedangkan KKTP Guru adalah ambang ketuntasan internal kelas ini"
+                      className="px-3 py-1 rounded-full text-xs font-bold bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border border-[var(--mcm-border)] tabular-nums cursor-help"
+                    >
+                      KKM Standar: {activeKkm} &bull; KKTP Guru: &ge; {kktpThreshold}
                     </span>
                   </div>
 
