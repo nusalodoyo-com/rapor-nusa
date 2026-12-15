@@ -138,7 +138,10 @@ export default function Navbar({
       return user.is_super_admin ? "Super Admin" : "Operator Madrasah";
     }
     if (user.role === "kamad") return "Kepala Madrasah";
-    if (user.role === "guru_walikelas" || user.role === "wali_kelas") {
+    if (onToggleDualRole && dualRoleMode === "guru") {
+      return "Guru Mapel";
+    }
+    if (user.role === "guru_walikelas" || user.role === "wali_kelas" || dualRoleMode === "wali") {
       const k = user.kelas_diampu && user.kelas_diampu !== "-" ? ` (${user.kelas_diampu})` : "";
       return `Wali Kelas${k}`;
     }
@@ -173,7 +176,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={onToggleMobileMenu}
-              className="md:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0"
+              className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] transition-colors shrink-0 relative z-10"
               aria-label="Buka menu navigasi"
               title="Buka Menu Navigasi"
             >
@@ -181,8 +184,8 @@ export default function Navbar({
             </button>
           )}
 
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] p-1 border border-[var(--mcm-cream-border)] flex items-center justify-center overflow-hidden shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] p-1 border border-[var(--mcm-cream-border)] flex items-center justify-center overflow-hidden shrink-0">
               <img
                 src={logoSrc}
                 alt={`Logo ${currentConfig.jenjang}`}
@@ -192,18 +195,18 @@ export default function Navbar({
               />
             </div>
 
-            <div className="min-w-0 leading-tight">
+            <div className={`${currentUser ? "hidden sm:block" : "block"} min-w-0 leading-tight`}>
               <div className="flex items-center gap-1.5 whitespace-nowrap">
                 <span className="font-bold text-[14px] sm:text-[15px] text-[var(--mcm-text)] tracking-tight truncate">
                   Rapor Nusa
                 </span>
                 {!canSwitchMadrasah && (
-                  <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] shrink-0">
+                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] shrink-0">
                     {currentConfig.jenjang}
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-[12px] text-[var(--mcm-text-muted)] font-normal truncate max-w-[200px] lg:max-w-[240px]">
+              <p className="hidden xl:block text-[12px] text-[var(--mcm-text-muted)] font-normal truncate max-w-[220px]">
                 {currentConfig.nama_madrasah}
               </p>
             </div>
@@ -277,7 +280,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={() => onToggleDualRole(dualRoleMode === "guru" ? "wali" : "guru")}
-              className="md:hidden min-h-[44px] px-2.5 rounded-[var(--mcm-radius-sm)] text-[12px] font-semibold flex items-center gap-1.5 bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] transition-colors"
+              className="md:hidden min-h-[40px] px-2.5 rounded-[var(--mcm-radius-sm)] text-[12px] font-semibold flex items-center gap-1.5 bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] border border-[var(--mcm-primary-border)] transition-colors whitespace-nowrap shrink-0"
               aria-label="Ganti peran antara Guru Mapel dan Wali Kelas"
               title="Ganti peran antara Guru Mapel dan Wali Kelas"
             >
@@ -324,7 +327,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="hidden sm:inline-flex min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] text-[13px] font-medium items-center justify-center gap-2 transition-colors cursor-pointer"
                 aria-label="Pencarian cepat siswa dan guru"
                 title="Pencarian Cepat (Ctrl/Cmd+K)"
               >
@@ -340,7 +343,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={toggleTheme}
-              className="min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="hidden sm:inline-flex min-h-[44px] min-w-[44px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] items-center justify-center transition-colors cursor-pointer"
               aria-label={isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
               title={isDark ? "Mode Terang" : "Mode Gelap"}
             >
@@ -353,10 +356,12 @@ export default function Navbar({
 
             {/* Contextual Page Help (?) */}
             {helpRole && (
-              <PageHelpButton
-                role={helpRole}
-                onReplayOnboarding={onReplayOnboarding}
-              />
+              <div className="hidden sm:block">
+                <PageHelpButton
+                  role={helpRole}
+                  onReplayOnboarding={onReplayOnboarding}
+                />
+              </div>
             )}
 
             {/* Notification Bell + Popover */}

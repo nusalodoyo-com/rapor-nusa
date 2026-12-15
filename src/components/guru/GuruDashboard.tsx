@@ -36,6 +36,8 @@ import {
   getGuruKelasMapelProgress,
   getGuruAssignedPairsProgress,
   isAdminUser,
+  getEkskulList,
+  isUserAppointedPembina,
 } from "@/lib/storage";
 import {
   isSameKelas,
@@ -246,17 +248,30 @@ export default function GuruDashboard({
     }));
   }, [allMapel, madrasahId]);
 
-  // Fallback ekskul jika allEkskul kosong
+  const isAdminViewer = isAdminUser(currentUser);
+
+  // Daftar ekskul yang boleh diisi: hanya ekskul yang ditunjuk Admin MTs/MA kepada guru pembina ini (atau semua bagi Admin)
   const ekskulList = useMemo(() => {
-    if (allEkskul.length > 0) return allEkskul;
-    const def = madrasahId === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA;
-    return def.map((e) => e.nama_ekskul);
-  }, [allEkskul, madrasahId]);
+    const masterList = getEkskulList(madrasahId);
+    const source =
+      masterList.length > 0
+        ? masterList
+        : (madrasahId === "mts" ? SEED_EKSKUL_MTS : SEED_EKSKUL_MA);
+
+    if (isAdminViewer) {
+      return allEkskul.length > 0 ? allEkskul : source.map((e) => e.nama_ekskul);
+    }
+
+    return source
+      .filter((e) => isUserAppointedPembina(currentUser, e.pembina))
+      .map((e) => e.nama_ekskul);
+  }, [allEkskul, madrasahId, isAdminViewer, currentUser]);
+
+  const canManageEkskul = isAdminViewer || ekskulList.length > 0;
 
   // Counter pembaruan penugasan mengajar guru (Admin plotting atau self-config guru)
   const [assignmentsVersion, setAssignmentsVersion] = useState(0);
-
-  const isAdminViewer = isAdminUser(currentUser);
+  const [waliHintDismissed, setWaliHintDismissed] = useState(false);
 
   // Penugasan mengajar resmi / pilihan guru (TeacherAssignment)
   const myAssignments = useMemo(() => {
@@ -650,6 +665,7 @@ export default function GuruDashboard({
         setActiveStep(step);
         if (typeof window !== "undefined") {
           localStorage.setItem("rapor_guru_active_step_v2", String(step));
+          window.scrollTo({ top: 0, behavior: "smooth" });
         }
       };
 
@@ -1411,13 +1427,10 @@ export default function GuruDashboard({
   // =====================================================================
   // LANGKAH 4: HANDLER TINJAU & GENERATE ULANG CAPAIAN KOMPETENSI OTOMATIS
   // =====================================================================
+  // KKM Standar Madrasah (75 untuk MTK/IPA/B.Ind/B.Ing, 80 untuk mapel lain) — tidak tertimpa ambang KKTP internal 70
   const activeKkm = useMemo(() => {
-    return (
-      kktpConfig?.nilai_tuntas_minimal ??
-      activeMapelObj?.kkm ??
-      getStandardKKM(selectedKodeMapel, activeMapelObj?.nama)
-    );
-  }, [kktpConfig?.nilai_tuntas_minimal, activeMapelObj, selectedKodeMapel]);
+    return getStandardKKM(selectedKodeMapel, activeMapelObj?.nama);
+  }, [activeMapelObj?.nama, selectedKodeMapel]);
 
   const classMateris = useMemo(() => extractClassMateris(capaianDraft), [capaianDraft]);
 
@@ -1630,7 +1643,13 @@ export default function GuruDashboard({
             icon: ClipboardList,
             badge: selectedKelas || undefined,
             badgeColor: "bg-slate-100 text-slate-600",
-            isActive: tipePenilaian === "mapel" && activeStep === 1,
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "mapel" &&
+              activeStep === 1,
             onClick: () => {
               if (tipePenilaian !== "mapel") {
                 runIfCleanOrConfirm(() => {
@@ -1647,7 +1666,13 @@ export default function GuruDashboard({
             label: "Bobot Penilaian",
             icon: Sliders,
             badge: `${formatWeightPct(bobot.bobot_formatif)}/${formatWeightPct(bobot.bobot_sts)}/${formatWeightPct(bobot.bobot_sas)}%`,
-            isActive: tipePenilaian === "mapel" && activeStep === 2,
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "mapel" &&
+              activeStep === 2,
             onClick: () => {
               if (tipePenilaian !== "mapel") {
                 runIfCleanOrConfirm(() => {
@@ -1670,7 +1695,13 @@ export default function GuruDashboard({
                 : stepStatus.step3Partial
                   ? "bg-amber-50 text-amber-700"
                   : "bg-slate-100 text-slate-600",
-            isActive: tipePenilaian === "mapel" && activeStep === 3,
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "mapel" &&
+              activeStep === 3,
             onClick: () => {
               if (tipePenilaian !== "mapel") {
                 runIfCleanOrConfirm(() => {
@@ -1691,7 +1722,13 @@ export default function GuruDashboard({
               stepStatus.step4
                 ? "bg-emerald-100 text-emerald-800"
                 : "bg-slate-100 text-slate-600",
-            isActive: tipePenilaian === "mapel" && activeStep === 4,
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "mapel" &&
+              activeStep === 4,
             onClick: () => {
               if (tipePenilaian !== "mapel") {
                 runIfCleanOrConfirm(() => {
@@ -1711,7 +1748,13 @@ export default function GuruDashboard({
             badgeColor: statusKirim.is_sent
               ? "bg-emerald-100 text-emerald-800"
               : "bg-amber-50 text-amber-700",
-            isActive: tipePenilaian === "mapel" && activeStep === 5,
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "mapel" &&
+              activeStep === 5,
             onClick: () => {
               if (tipePenilaian !== "mapel") {
                 runIfCleanOrConfirm(() => {
@@ -1740,44 +1783,55 @@ export default function GuruDashboard({
                   badgeColor: hasOfficialAssignments
                     ? "bg-emerald-100 text-emerald-800"
                     : "bg-amber-50 text-amber-700",
+                  isActive: isSessionModalOpen,
                   onClick: () => setIsSessionModalOpen(true),
                 },
               ]
             : []),
-          {
-            id: "ekskul",
-            label: "Ekstrakurikuler",
-            icon: Trophy,
-            badge: selectedNamaEkskul ? "Aktif" : undefined,
-            badgeColor: "bg-teal-50 text-teal-700",
-            isActive: tipePenilaian === "ekskul",
-            onClick: () => {
-              if (tipePenilaian !== "ekskul") {
-                runIfCleanOrConfirm(() => setTipePenilaian("ekskul"));
-              }
-            },
-          },
+          ...(canManageEkskul
+            ? [
+                {
+                  id: "ekskul",
+                  label: "Nilai Ekstrakurikuler",
+                  icon: Trophy,
+                  isActive:
+                    !isSessionModalOpen &&
+                    !isKKTPModalOpen &&
+                    !isImportModalOpen &&
+                    !isHistoryModalOpen &&
+                    tipePenilaian === "ekskul",
+                  onClick: () => {
+                    if (tipePenilaian !== "ekskul") {
+                      runIfCleanOrConfirm(() => {
+                        setTipePenilaian("ekskul");
+                        if (typeof window !== "undefined") {
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }
+                      });
+                    }
+                  },
+                },
+              ]
+            : []),
         ],
       },
       {
-        title: "Data & Import",
+        title: "Data & Impor",
         items: [
           {
             id: "kktp",
-            label: isEffectiveLocked ? "KKTP & TP (Kunci)" : "KKTP & TP",
+            label: isEffectiveLocked ? "KKTP & TP (Terkunci)" : "KKTP & Tujuan Pembelajaran",
             icon: Target,
-            badge: `KKM ${activeKkm}`,
-            badgeColor: "bg-slate-100 text-slate-600",
+            isActive: isKKTPModalOpen,
             onClick: handleOpenKKTPModal,
           },
           {
             id: "import_excel",
-            label: isEffectiveLocked ? "Import (Kunci)" : "Import Excel",
+            label: isEffectiveLocked ? "Impor Nilai (Terkunci)" : "Impor Nilai Excel",
             icon: Upload,
-            badge: isEffectiveLocked ? "Kunci" : "PH1–PH6",
-            badgeColor: isEffectiveLocked
-              ? "bg-amber-50 text-amber-700"
-              : "bg-emerald-50 text-emerald-700",
+            badge: isEffectiveLocked ? "Kunci" : undefined,
+            badgeColor: isEffectiveLocked ? "bg-amber-50 text-amber-700" : undefined,
+            isActive: isImportModalOpen,
             onClick: () => {
               if (isEffectiveLocked) {
                 setNotification({
@@ -1786,31 +1840,21 @@ export default function GuruDashboard({
                 });
                 return;
               }
+              if (tipePenilaian !== "mapel") {
+                setTipePenilaian("mapel");
+              }
+              if (activeStep !== 3) {
+                handleSetStep(3);
+              }
               setIsImportModalOpen(true);
             },
           },
           {
             id: "history_import",
-            label: "Riwayat Import",
+            label: "Riwayat Impor",
             icon: History,
+            isActive: isHistoryModalOpen,
             onClick: () => setIsHistoryModalOpen(true),
-          },
-        ],
-      },
-      {
-        title: "Akun & Bantuan",
-        items: [
-          {
-            id: "profil_guru",
-            label: "Profil & Sandi",
-            icon: UserCog,
-            onClick: () => (onOpenProfile ? onOpenProfile() : setIsProfileModalOpen(true)),
-          },
-          {
-            id: "panduan_guru",
-            label: "Panduan",
-            icon: HelpCircle,
-            onClick: () => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true)),
           },
         ],
       },
@@ -1827,9 +1871,8 @@ export default function GuruDashboard({
       stepStatus.step3Partial,
       stepStatus.step4,
       statusKirim.is_sent,
-      selectedNamaEkskul,
+      canManageEkskul,
       isEffectiveLocked,
-      activeKkm,
       hasOfficialAssignments,
       exactAssignedPairs.length,
       currentUser.role,
@@ -1837,31 +1880,11 @@ export default function GuruDashboard({
       runIfCleanOrConfirm,
       handleSetStep,
       handleOpenKKTPModal,
-      onOpenProfile,
-      onOpenWelcome,
+      isSessionModalOpen,
+      isKKTPModalOpen,
+      isImportModalOpen,
+      isHistoryModalOpen,
     ]
-  );
-
-  const guruFooterActions = useMemo(
-    () => [
-      ...(onSwitchToWali
-        ? [
-            {
-              label: "Pindah ke Ruang Wali Kelas",
-              icon: UserCheck,
-              onClick: onSwitchToWali,
-              variant: "brand" as const,
-            },
-          ]
-        : []),
-      {
-        label: "Keluar / Logout",
-        icon: LogOut,
-        onClick: onLogout,
-        variant: "danger" as const,
-      },
-    ],
-    [onSwitchToWali, onLogout]
   );
 
   const STEPS_META = [
@@ -1900,15 +1923,16 @@ export default function GuruDashboard({
 
   return (
     <div className="flex w-full min-h-[calc(100vh-3.5rem)] bg-[var(--mcm-bg)]">
-      {/* SIDEBAR RUANG GURU */}
+      {/* SIDEBAR RUANG GURU MAPEL */}
       <DashboardSidebar
-        roleTitle="Ruang Guru"
+        roleTitle="Ruang Guru Mapel"
+        roleSubtitle={selectedKelas ? `Kelas ${selectedKelas}` : undefined}
+        workspaceTone="guru"
         config={config}
         currentUser={currentUser}
         groups={guruSidebarGroups}
         isMobileOpen={Boolean(isMobileSidebarOpen)}
         onCloseMobile={onCloseMobileSidebar || (() => {})}
-        footerActions={guruFooterActions}
         activePeriodLabel={activePeriodLabel}
       />
 
@@ -2346,237 +2370,39 @@ export default function GuruDashboard({
                   )}
                 </div>
 
-                {/* Menu Tunggal Impor & Ekspor Excel */}
-                <div ref={excelDropdownRef} className="relative inline-block text-left">
+                {/* Aksi Langsung: Unduh Template & Impor Nilai (terbuka 1 klik tanpa dropdown bertumpuk) */}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsExcelDropdownOpen((prev) => !prev)}
-                    className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
+                    onClick={() => handleDownloadTerintegrasi(true)}
+                    className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
+                    title="Unduh template Excel (.xlsx) terintegrasi PH1–PH6, STS, dan SAS"
                   >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                    <span>Impor &amp; Ekspor Excel</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                    <Download className="w-4 h-4 text-emerald-600" />
+                    <span>Unduh Template</span>
                   </button>
-
-                  {isExcelDropdownOpen && (
-                    <div className="origin-top-right absolute right-0 mt-2 w-72 rounded-xl shadow-lg bg-white border border-slate-200 divide-y divide-slate-100 z-50 animate-in fade-in zoom-in-95">
-                      <div className="p-2">
-                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Template Terintegrasi (PH1–PH6)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsExcelDropdownOpen(false);
-                            handleDownloadTerintegrasi(true);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-emerald-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Terintegrasi (Berisi Nilai)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              PH 1–6 + Self Report + STS + SAS + Catatan
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsExcelDropdownOpen(false);
-                            handleDownloadTerintegrasi(false);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Terintegrasi (Kosong)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Format baru PH 1–6 siap isi dari nol
-                            </div>
-                          </div>
-                        </button>
-                      </div>
-
-                      <div className="p-2">
-                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Template Resmi RDM Kemenag (MTs &amp; MA)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadRdmKatrol("sumatif")}
-                          className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-start gap-2 text-emerald-950 mb-1.5"
-                        >
-                          <Download className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-bold text-emerald-950">
-                              Unduh Template RDM Sumatif (Katrol Di Atas KKM)
-                            </div>
-                            <div className="text-[10px] text-emerald-800">
-                              Format asli RDM 15 Sheet (SUM 1–SUM 15) • Katrol KKM Standar {activeKkm} (maks. 98)
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadRdmKatrol("sas")}
-                          className="w-full text-left px-2.5 py-2 text-xs rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 flex items-start gap-2 text-teal-950 mb-1.5"
-                        >
-                          <Download className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-bold text-teal-950">
-                              Unduh Template RDM SAS (Katrol Di Atas KKM)
-                            </div>
-                            <div className="text-[10px] text-teal-800">
-                              Format asli RDM Sheet SAS 1 • Katrol KKM Standar {activeKkm} (maks. 98)
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadRdmKatrol("rekap_lm")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Rekap Lingkup Materi (1 Sheet • Katrol KKM)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Ringkasan PH1–PH6, STS, SAS, &amp; NA Olahan dalam 1 tabel
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadRdm("sum")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template RDM Sumatif (Nilai Murni)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              15 Sheet (SUM 1–SUM 15) tanpa katrol
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadRdm("pas")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template RDM SAS (Nilai Murni)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Sheet SAS 1 tanpa katrol
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadRdm("ph")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Nilai Harian (PH 1–15)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              15 Sheet standar formatif RDM
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadRdm("pts")}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Tengah Semester (PTS 1)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Sheet PTS 1 terisi otomatis
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadExcel(true)}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <Download className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Template Ringkas Standar (PH1–PH6)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Tanpa kolom Self Report, berisi nilai saat ini
-                            </div>
-                          </div>
-                        </button>
-                      </div>
-
-                      <div className="p-2">
-                        <span className="block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Impor Nilai Inkremental &amp; Riwayat
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isEffectiveLocked}
-                          onClick={() => {
-                            if (isEffectiveLocked) return;
-                            setIsExcelDropdownOpen(false);
-                            setIsImportModalOpen(true);
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg flex items-start gap-2 ${
-                            isEffectiveLocked
-                              ? "opacity-50 cursor-not-allowed bg-slate-50 text-slate-400"
-                              : "hover:bg-emerald-50 text-emerald-800"
-                          }`}
-                        >
-                          <Upload className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold">Impor Nilai dari Excel (.xlsx)</div>
-                            <div className="text-[10px] text-slate-500">
-                              {isEffectiveLocked
-                                ? "Terkunci: Nilai sedang dikunci/terkirim"
-                                : "Pratinjau perubahan per-sel & dukungan PH1–PH6"}
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsExcelDropdownOpen(false);
-                            setIsHistoryModalOpen(true);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-slate-50 flex items-start gap-2 text-slate-700"
-                        >
-                          <History className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              Riwayat Impor &amp; Urungkan (Undo)
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Lihat sesi impor lalu atau urungkan perubahan
-                            </div>
-                          </div>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    disabled={isEffectiveLocked}
+                    onClick={() => {
+                      if (isEffectiveLocked) return;
+                      if (activeStep !== 3) handleSetStep(3);
+                      setIsImportModalOpen(true);
+                    }}
+                    className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs rounded-lg border flex items-center gap-1.5 font-semibold transition-colors ${
+                      isEffectiveLocked
+                        ? "opacity-50 cursor-not-allowed bg-slate-100 text-slate-400 border-slate-200"
+                        : "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300"
+                    }`}
+                    title={
+                      isEffectiveLocked
+                        ? "Impor dinonaktifkan saat nilai terkunci/terkirim"
+                        : "Impor nilai siswa dari file Excel (.xlsx) dengan pratinjau aman"
+                    }
+                  >
+                    <Upload className="w-4 h-4 text-emerald-700" />
+                    <span>Impor Nilai</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -2609,38 +2435,25 @@ export default function GuruDashboard({
               </div>
             )}
 
-            {/* KARTU PINTASAN WALI KELAS (Dual-Role: Guru Mapel + Wali Kelas) */}
-            {onSwitchToWali && (
-              <Card variant="cream" padded={false} className="px-4 py-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] border border-[var(--mcm-cream-border)] flex items-center justify-center text-[var(--mcm-primary)] shrink-0">
-                      <UserCheck className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-sm font-semibold text-[var(--mcm-text)]">
-                          Tugas Wali Kelas
-                        </h2>
-                        <Badge tone="info" hideDefaultIcon>
-                          Peran Ganda
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-[var(--mcm-text-muted)] mt-0.5">
-                        Pantau progres nilai mapel, cek Leger, dan cetak rapor kelas binaan Anda.
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={onSwitchToWali}
-                    rightIcon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
-                  >
-                    Buka Ruang Wali Kelas
-                  </Button>
+            {/* Info Ringkas Peran Ganda (Non-modal, dapat ditutup; pindah peran tetap tunggal via Topbar) */}
+            {onSwitchToWali && !waliHintDismissed && currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && (
+              <div className="px-3.5 py-2 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-cream-border)] bg-[var(--mcm-cream)]/80 text-xs text-[var(--mcm-text-secondary)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserCheck className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                  <span>
+                    Anda juga Wali Kelas <strong>{currentUser.kelas_diampu}</strong>. Gunakan pemilih{" "}
+                    <strong>Guru Mapel | Wali Kelas</strong> di bilah atas untuk beralih ruang kerja.
+                  </span>
                 </div>
-              </Card>
+                <button
+                  type="button"
+                  onClick={() => setWaliHintDismissed(true)}
+                  aria-label="Tutup informasi peran ganda"
+                  className="text-slate-400 hover:text-slate-700 px-1.5 py-0.5 rounded font-bold shrink-0"
+                >
+                  ✕
+                </button>
+              </div>
             )}
 
             {/* LANJUTKAN PEKERJAAN & EMPTY STATE TUGAS MENGAJAR */}
@@ -2782,7 +2595,7 @@ export default function GuruDashboard({
             {/* ================================================================= */}
             {/* LANGKAH 1: PILIH KELAS & MATA PELAJARAN (INDIKATOR PROGRES)       */}
             {/* ================================================================= */}
-            {activeStep === 1 && (
+            {activeStep === 1 && (hasOfficialAssignments || isAdminViewer) && (
               <div className="space-y-4">
                 <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl shadow-sm space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -3588,32 +3401,46 @@ export default function GuruDashboard({
                       <span className="text-[11px] font-medium text-teal-800 block">
                         Rata-Rata Olahan
                       </span>
-                      <span className="text-xl font-bold text-teal-950">
+                      <span className="text-xl font-bold text-teal-950 tabular-nums">
                         {classStats.avgOlahan || "-"}
+                      </span>
+                      <span className="text-[10px] text-teal-700 block mt-0.5">
+                        Nilai akhir tampil di rapor
                       </span>
                     </div>
                     <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-center">
                       <span className="text-[11px] font-medium text-purple-800 block">
                         Rata-Rata Murni
                       </span>
-                      <span className="text-xl font-bold text-purple-950">
+                      <span className="text-xl font-bold text-purple-950 tabular-nums">
                         {classStats.avgMurni || "-"}
+                      </span>
+                      <span className="text-[10px] text-purple-700 block mt-0.5">
+                        Nilai asli sebelum olahan
                       </span>
                     </div>
                   </div>
 
-                  {/* Peringatan bila masih ada siswa belum terisi */}
-                  {classStats.graded < classStats.total && (
+                  {/* Peringatan jujur sesuai jumlah nilai terisi (G2) */}
+                  {classStats.graded === 0 ? (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Belum ada siswa yang memiliki nilai di kelas <strong>{selectedKelas}</strong>.
+                        Isi minimal 1 nilai siswa di <strong>Langkah 3: Input Nilai PH1–PH6</strong> agar tombol Kirim Nilai ke Wali Kelas aktif.
+                      </span>
+                    </div>
+                  ) : classStats.graded < classStats.total ? (
                     <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                       <span>
                         Masih ada{" "}
                         <strong>{classStats.total - classStats.graded} siswa</strong> yang belum
                         memiliki nilai di kelas {selectedKelas}. Anda tetap dapat mengirim nilai
-                        atau kembali ke Langkah 3 untuk melengkapinya terlebih dahulu.
+                        sebagian sekarang atau kembali ke Langkah 3 untuk melengkapinya terlebih dahulu.
                       </span>
                     </div>
-                  )}
+                  ) : null}
 
                   {/* Pengaturan Kunci Upload & Pengiriman ke Wali Kelas */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
@@ -3697,51 +3524,41 @@ export default function GuruDashboard({
                           <span>Batalkan Kirim (Buka Kunci Edit)</span>
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={classStats.total === 0 || classStats.graded === 0 || isEffectiveLocked}
-                          onClick={() => handleKirimNilai()}
-                          className="w-full btn-primary py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
-                          title={
-                            classStats.graded === 0
-                              ? "Isi minimal 1 nilai siswa terlebih dahulu sebelum mengirim ke Wali Kelas"
-                              : isEffectiveLocked
-                                ? "Pengiriman terkunci"
-                                : "Kirim nilai ke Wali Kelas"
-                          }
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Kirim Nilai ke Wali Kelas Sekarang</span>
-                        </button>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={classStats.total === 0 || classStats.graded === 0 || isEffectiveLocked}
+                            onClick={() => handleKirimNilai()}
+                            className="w-full btn-primary py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Kirim Nilai ke Wali Kelas Sekarang</span>
+                          </button>
+                          {(classStats.total === 0 || classStats.graded === 0 || isEffectiveLocked) && (
+                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 leading-snug">
+                              {classStats.total === 0
+                                ? "Tidak ada data siswa pada kelas ini."
+                                : classStats.graded === 0
+                                  ? "Tombol nonaktif: isi minimal 1 nilai siswa di Langkah 3 terlebih dahulu."
+                                  : "Tombol nonaktif: buka kunci upload terlebih dahulu sebelum mengirim."}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Tautan Cepat Cetak Rapor (Khusus Wali Kelas) / Info Cetak */}
-                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
-                      <Printer className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-                      <div>
-                        <h4 className="text-xs font-bold text-emerald-950 uppercase">
-                          Integrasi Otomatis ke Leger &amp; Cetak Rapor KMA 1503/2025
-                        </h4>
-                        <p className="text-[11px] text-emerald-900 mt-0.5">
-                          {onSwitchToWali
-                            ? "Sebagai Wali Kelas, Anda dapat langsung berpindah ke Ruang Wali Kelas untuk mengecek Leger dan mencetak buku rapor."
-                            : "Setelah status berubah menjadi TERKIRIM, seluruh nilai (LM, STS, SAS, Murni, NA, Predikat) dan narasi Capaian Kompetensi langsung tersedia di Ruang Wali Kelas."}
-                        </p>
-                      </div>
+                  {/* Info Integrasi Otomatis ke Leger & Rapor */}
+                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 flex items-start gap-2.5">
+                    <Printer className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="text-xs font-bold text-emerald-950 uppercase">
+                        Integrasi Otomatis ke Leger &amp; Cetak Rapor KMA 1503/2025
+                      </h4>
+                      <p className="text-[11px] text-emerald-900 mt-0.5">
+                        Setelah status berubah menjadi TERKIRIM, seluruh nilai dan narasi Capaian Kompetensi langsung tersedia di Ruang Wali Kelas untuk Leger dan cetak buku rapor.
+                      </p>
                     </div>
-                    {onSwitchToWali && (
-                      <button
-                        type="button"
-                        onClick={onSwitchToWali}
-                        className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5 shrink-0"
-                      >
-                        <FileText className="w-4 h-4" />
-                        <span>Ke Ruang Wali &amp; Cetak Rapor &rarr;</span>
-                      </button>
-                    )}
                   </div>
 
                   <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
@@ -3768,8 +3585,20 @@ export default function GuruDashboard({
           </div>
         )}
 
-        {/* ================= SECTION 2: NILAI EKSTRAKURIKULER ================= */}
+        {/* ================= SECTION 2: NILAI EKSTRAKURIKULER (KHUSUS PEMBINA DITUNJUK ADMIN) ================= */}
         {tipePenilaian === "ekskul" && (
+          !canManageEkskul ? (
+            <EmptyState
+              icon={<Trophy className="w-5 h-5 text-[var(--mcm-text-muted)]" />}
+              title="Akses Penilaian Ekstrakurikuler Terbatas"
+              description={`Hanya akun guru pembina ekstrakurikuler yang ditunjuk oleh Admin ${config.jenjang} yang dapat mengisi nilai ekstrakurikuler.`}
+              action={
+                <Button variant="secondary" size="sm" onClick={() => setTipePenilaian("mapel")}>
+                  Kembali ke Penilaian Mapel
+                </Button>
+              }
+            />
+          ) : (
           <div className="space-y-4">
             <div className="card-retro p-4 sm:p-5 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -3817,6 +3646,7 @@ export default function GuruDashboard({
               namaEkskul={selectedNamaEkskul}
             />
           </div>
+          )
         )}
 
         {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU (jangan render untuk Super Admin virtual) */}
@@ -3862,6 +3692,7 @@ export default function GuruDashboard({
           bobot={bobot}
           isLocked={isEffectiveLocked}
           onOpenHistory={() => setIsHistoryModalOpen(true)}
+          onDownloadTemplate={() => handleDownloadTerintegrasi(true)}
         />
 
         {/* MODAL RIWAYAT IMPOR & UNDO */}

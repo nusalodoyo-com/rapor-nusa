@@ -27,7 +27,7 @@ import {
 } from "@/lib/storage";
 import { getTingkatFromKelas, isSameKelas } from "@/lib/grading";
 import { downloadExcelWali, parseExcelUpload } from "@/lib/excel/excelHandler";
-import NilaiEkskulTable from "@/components/NilaiEkskulTable";
+import DashboardSidebar, { type SidebarGroup } from "@/components/layout/DashboardSidebar";
 import RaporWaliTable, { type AutoSaveStatus } from "@/components/RaporWaliTable";
 import CetakRaporModal from "@/components/CetakRaporModal";
 import {
@@ -87,6 +87,8 @@ interface Props {
   onOpenLegger: (kelas: string) => void;
   onOpenCetakRapor: (kelas: string) => void;
   onSwitchToGuru?: () => void;
+  isMobileSidebarOpen?: boolean;
+  onCloseMobileSidebar?: () => void;
 }
 
 interface MonitoringRow {
@@ -186,7 +188,8 @@ export default function WaliDashboard({
   activePeriodLabel,
   onOpenLegger,
   onOpenCetakRapor,
-  onSwitchToGuru,
+  isMobileSidebarOpen = false,
+  onCloseMobileSidebar,
 }: Props) {
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
@@ -203,9 +206,26 @@ export default function WaliDashboard({
   }, [currentUser.kelas_diampu, sortedKelas]);
 
   const selectableClasses = useMemo(() => {
+    const isAdminOrKamad =
+      currentUser.role === "admin" ||
+      currentUser.role === "kamad" ||
+      Boolean(currentUser.is_super_admin);
+    const rawAssigned = (currentUser.kelas_diampu || "").trim();
+
+    if (!isAdminOrKamad && rawAssigned && rawAssigned !== "-" && rawAssigned.toLowerCase() !== "semua") {
+      const assignedTokens = rawAssigned
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const matched = assignedTokens.map(
+        (tok) => sortedKelas.find((k) => isSameKelas(k, tok)) || tok
+      );
+      if (matched.length > 0) return Array.from(new Set(matched));
+    }
+
     if (sortedKelas.length > 0) return sortedKelas;
     return preferredKelas ? [preferredKelas] : [];
-  }, [sortedKelas, preferredKelas]);
+  }, [sortedKelas, preferredKelas, currentUser.role, currentUser.is_super_admin, currentUser.kelas_diampu]);
 
   const [activeKelas, setActiveKelas] = useState(preferredKelas);
   const [activeStep, setActiveStep] = useState<WizardStepId>(1);
@@ -799,10 +819,7 @@ export default function WaliDashboard({
     ).length;
   }, [leggerStudents, dataWali.length]);
 
-  const totalBlockers =
-    mapelBelumKirimCount +
-    (catatanEmptyCount > 0 ? 1 : 0) +
-    (keputusanEmptyCount > 0 ? 1 : 0);
+  const totalBlockers = mapelBelumKirimCount + step2Blockers;
 
   // Definisi 4 Langkah Wizard Stepper
   const wizardSteps: StepItem[] = [
@@ -906,6 +923,125 @@ export default function WaliDashboard({
     isTingkatAkhir,
   ]);
 
+  const waliSidebarGroups: SidebarGroup[] = useMemo(
+    () => [
+      {
+        title: "Tugas Wali Kelas",
+        items: [
+          {
+            id: "wali_step_1",
+            label: "Pantau Kelengkapan",
+            icon: ClipboardCheck,
+            badge: `${mapelTerkirim}/${totalMapel}`,
+            badgeTone: isMapelReady ? "success" : "warning",
+            isActive: activeStep === 1,
+            onClick: () => setActiveStep(1),
+          },
+          {
+            id: "wali_step_2",
+            label: "Data Pendukung Rapor",
+            icon: FileText,
+            badge: isStep2Ready ? "Lengkap" : `${step2Blockers} Cek`,
+            badgeTone: isStep2Ready ? "success" : "warning",
+            isActive: activeStep === 2,
+            onClick: () => setActiveStep(2),
+          },
+          {
+            id: "wali_step_3",
+            label: "Pratinjau Rapor Siswa",
+            icon: Eye,
+            badge: previewReviewed ? "Ditinjau" : `${previewStudentList.length}`,
+            badgeTone: previewReviewed ? "success" : "neutral",
+            isActive: activeStep === 3,
+            onClick: () => setActiveStep(3),
+          },
+          {
+            id: "wali_step_4",
+            label: "Cetak Rapor & Leger",
+            icon: Printer,
+            badge: totalBlockers === 0 ? "Siap" : `${totalBlockers} Cek`,
+            badgeTone: totalBlockers === 0 ? "success" : "warning",
+            isActive: activeStep === 4,
+            onClick: () => setActiveStep(4),
+          },
+        ],
+      },
+      {
+        title: "Isian Data Pendukung",
+        items: [
+          {
+            id: "wali_sub_absensi",
+            label: "Absensi & Kehadiran",
+            icon: Calendar,
+            isActive: activeStep === 2 && supportTab === "absensi",
+            onClick: () => {
+              setActiveStep(2);
+              setSupportTab("absensi");
+            },
+          },
+          {
+            id: "wali_sub_sikap",
+            label: "Sikap & Karakter",
+            icon: Heart,
+            isActive: activeStep === 2 && supportTab === "sikap",
+            onClick: () => {
+              setActiveStep(2);
+              setSupportTab("sikap");
+            },
+          },
+          {
+            id: "wali_sub_ekskul",
+            label: "Ringkasan Ekstrakurikuler",
+            icon: Award,
+            badge: "Pantau",
+            badgeTone: "neutral",
+            isActive: activeStep === 2 && supportTab === "ekskul",
+            onClick: () => {
+              setActiveStep(2);
+              setSupportTab("ekskul");
+            },
+          },
+          {
+            id: "wali_sub_catatan",
+            label: "Catatan Wali Kelas",
+            icon: BookOpen,
+            badge: `${catatanFilledCount}/${dataWali.length}`,
+            badgeTone: catatanFilledCount === dataWali.length && dataWali.length > 0 ? "success" : "neutral",
+            isActive: activeStep === 2 && supportTab === "catatan",
+            onClick: () => {
+              setActiveStep(2);
+              setSupportTab("catatan");
+            },
+          },
+          {
+            id: "wali_sub_prestasi",
+            label: "Prestasi Siswa",
+            icon: Trophy,
+            isActive: activeStep === 2 && supportTab === "prestasi",
+            onClick: () => {
+              setActiveStep(2);
+              setSupportTab("prestasi");
+            },
+          },
+        ],
+      },
+    ],
+    [
+      activeStep,
+      supportTab,
+      mapelTerkirim,
+      totalMapel,
+      isMapelReady,
+      isStep2Ready,
+      step2Blockers,
+      previewReviewed,
+      previewStudentList.length,
+      totalBlockers,
+      catatanFilledCount,
+      dataWali.length,
+    ]
+  );
+
   const openSingleStudentModal = (nis?: string) => {
     if (!activeKelas) return;
     setPreviewReviewed(true);
@@ -914,7 +1050,20 @@ export default function WaliDashboard({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5 min-w-0">
+    <div className="flex w-full min-h-[calc(100vh-4rem)] bg-[var(--mcm-bg)]">
+      <DashboardSidebar
+        roleTitle="Ruang Wali Kelas"
+        roleSubtitle={activeKelas ? `Kelas ${activeKelas}` : "Pilih Kelas Binaan"}
+        workspaceTone="wali"
+        config={config}
+        currentUser={currentUser}
+        groups={waliSidebarGroups}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={onCloseMobileSidebar || (() => {})}
+        activePeriodLabel={periodDisplay}
+      />
+
+      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5">
       {/* 1. Breadcrumb & Contextual Class Header (Ringkas, tanpa duplikasi nama pengguna / banner madrasah) */}
       <div className="space-y-2.5">
         <Breadcrumb
@@ -980,16 +1129,6 @@ export default function WaliDashboard({
             >
               Segarkan Data
             </Button>
-            {onSwitchToGuru && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onSwitchToGuru}
-                leftIcon={<GraduationCap className="w-4 h-4" />}
-              >
-                Buka Ruang Guru
-              </Button>
-            )}
           </div>
         </div>
       </div>
@@ -1004,121 +1143,12 @@ export default function WaliDashboard({
         />
       )}
 
-      {/* 2. 4-Step Wizard (Stepper + Ringkasan Status & Penghambat tiap Langkah) */}
-      <div className="space-y-2.5">
-        <Stepper
-          steps={wizardSteps}
-          onStepClick={(id) => setActiveStep(Number(id) as WizardStepId)}
-          ariaLabel="Tahapan penyelesaian rapor wali kelas"
-        />
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {/* Status Step 1 */}
-          <button
-            type="button"
-            onClick={() => setActiveStep(1)}
-            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
-              activeStep === 1
-                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
-                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
-                1. Pantau Kelengkapan
-              </span>
-              <Badge tone={isMapelReady ? "success" : "warning"}>
-                {isMapelReady ? "Lengkap" : `${mapelBelumKirimCount} Belum`}
-              </Badge>
-            </div>
-            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
-              {mapelTerkirim}/{totalMapel} mapel terkirim ({persenTerkirim}%)
-            </p>
-          </button>
-
-          {/* Status Step 2 */}
-          <button
-            type="button"
-            onClick={() => setActiveStep(2)}
-            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
-              activeStep === 2
-                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
-                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
-                2. Data Pendukung
-              </span>
-              <Badge tone={isStep2Ready ? "success" : "warning"}>
-                {isStep2Ready ? "Lengkap" : `${step2Blockers} Perlu Cek`}
-              </Badge>
-            </div>
-            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
-              Catatan {catatanFilledCount}/{dataWali.length} &bull;{" "}
-              {presensiReviewed ? "Absensi dicek" : "Absensi belum dicek"}
-            </p>
-          </button>
-
-          {/* Status Step 3 */}
-          <button
-            type="button"
-            onClick={() => setActiveStep(3)}
-            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
-              activeStep === 3
-                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
-                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
-                3. Pratinjau Rapor
-              </span>
-              <Badge
-                tone={
-                  previewReviewed
-                    ? "success"
-                    : studentsMissingGradesCount > 0
-                    ? "warning"
-                    : "info"
-                }
-              >
-                {previewReviewed
-                  ? "Ditinjau"
-                  : studentsMissingGradesCount > 0
-                  ? `${studentsMissingGradesCount} Kosong`
-                  : "Siap Tinjau"}
-              </Badge>
-            </div>
-            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1 tabular-nums">
-              Periksa rapor {previewStudentList.length} siswa sebelum cetak
-            </p>
-          </button>
-
-          {/* Status Step 4 */}
-          <button
-            type="button"
-            onClick={() => setActiveStep(4)}
-            className={`text-left min-h-[44px] rounded-[var(--mcm-radius-md)] border p-3 transition-colors ${
-              activeStep === 4
-                ? "border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/60"
-                : "border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:bg-[var(--mcm-cream)]/60"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-[var(--mcm-text-muted)]">
-                4. Cetak &amp; Leger
-              </span>
-              <Badge tone={totalBlockers === 0 ? "success" : "warning"}>
-                {totalBlockers === 0 ? "Siap Cetak" : `${totalBlockers} Catatan`}
-              </Badge>
-            </div>
-            <p className="text-[13px] font-semibold text-[var(--mcm-text)] mt-1">
-              Cetak satuan, massal, atau buka Leger
-            </p>
-          </button>
-        </div>
-      </div>
+      {/* 2. 4-Step Wizard (Compact Stepper tunggal; detail navigasi ada di Sidebar Ruang Wali) */}
+      <Stepper
+        steps={wizardSteps}
+        onStepClick={(id) => setActiveStep(Number(id) as WizardStepId)}
+        ariaLabel="Tahapan penyelesaian rapor wali kelas"
+      />
 
       {/* =================================================================== */}
       {/* STEP 1: PANTAU KELENGKAPAN                                          */}
@@ -1213,15 +1243,21 @@ export default function WaliDashboard({
                             {safeNonNegNum(item.total_siswa)} siswa
                           </p>
                         </div>
-                        <Button
-                          variant="cream"
-                          size="sm"
-                          onClick={() => handleRemindTeacher(item)}
-                          leftIcon={<BellRing className="w-3.5 h-3.5" />}
-                          className="shrink-0"
-                        >
-                          Ingatkan
-                        </Button>
+                        {item.teachers.length > 0 ? (
+                          <Button
+                            variant="cream"
+                            size="sm"
+                            onClick={() => handleRemindTeacher(item)}
+                            leftIcon={<BellRing className="w-3.5 h-3.5" />}
+                            className="shrink-0"
+                          >
+                            Ingatkan
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] font-medium text-[var(--mcm-text-muted)] shrink-0">
+                            Belum diplot
+                          </span>
+                        )}
                       </div>
                     );
                   })}
@@ -1381,7 +1417,7 @@ export default function WaliDashboard({
                             <span className="text-[12px] text-[var(--mcm-text-muted)]">
                               {row.tanggal_kirim || "Selesai"}
                             </span>
-                          ) : (
+                          ) : row.teachers.length > 0 ? (
                             <Button
                               variant="cream"
                               size="sm"
@@ -1390,6 +1426,10 @@ export default function WaliDashboard({
                             >
                               Ingatkan
                             </Button>
+                          ) : (
+                            <span className="text-[11px] text-[var(--mcm-text-muted)]">
+                              Belum diplot
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -1703,12 +1743,12 @@ export default function WaliDashboard({
             </Card>
           )}
 
-          {/* SUB-TAB 3: EKSKUL */}
+          {/* SUB-TAB 3: RINGKASAN EKSKUL (BACA-SAJA — DIISI PEMBINA EKSKUL DI RUANG GURU) */}
           {supportTab === "ekskul" && (
             <Card className="space-y-4">
               <CardHeader
-                title="Penilaian Kegiatan Ekstrakurikuler"
-                description="Centang siswa peserta ekstrakurikuler lalu simpan. Menghapus centang akan mengeluarkan siswa dari daftar ekskul di rapor."
+                title="Ringkasan Nilai Ekstrakurikuler (Baca-Saja)"
+                description="Penilaian ekstrakurikuler diisi oleh Guru Pembina yang ditunjuk Admin MTs/MA melalui Ruang Guru. Wali Kelas memantau ringkasan hasil yang akan tampil di rapor."
                 action={
                   allEkskul.length > 0 ? (
                     <div className="flex items-center gap-2">
@@ -1716,7 +1756,7 @@ export default function WaliDashboard({
                         htmlFor="wali-ekskul-select"
                         className="text-[13px] font-semibold text-[var(--mcm-text-secondary)]"
                       >
-                        Ekskul:
+                        Filter Ekskul:
                       </label>
                       <select
                         id="wali-ekskul-select"
@@ -1735,21 +1775,70 @@ export default function WaliDashboard({
                 }
               />
 
+              <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
+                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Mode baca-saja: hanya pembina ekstrakurikuler yang ditunjuk Admin {config.jenjang} yang dapat mengubah nilai ekstrakurikuler.
+                </span>
+              </div>
+
               {allEkskul.length === 0 ? (
                 <EmptyState
                   icon={<Award className="w-5 h-5" />}
                   title="Belum ada daftar ekstrakurikuler"
-                  description="Admin Madrasah dapat menambahkan daftar ekstrakurikuler melalui menu pengaturan madrasah."
+                  description="Admin Madrasah dapat menambahkan daftar ekstrakurikuler dan menunjuk pembina melalui menu Mapel & Ekskul."
                 />
-              ) : (
-                <NilaiEkskulTable
-                  initialData={dataEkskul}
-                  onSave={handleSaveEkskul}
-                  isSaving={isSaving}
-                  kelas={activeKelas}
-                  namaEkskul={selectedEkskul}
-                />
-              )}
+              ) : (() => {
+                const gradedRows = dataEkskul.filter(
+                  (row) => Boolean(row.predikat) || Boolean(row.keterangan?.trim())
+                );
+                if (gradedRows.length === 0) {
+                  return (
+                    <EmptyState
+                      icon={<Award className="w-5 h-5" />}
+                      title={`Belum ada nilai ${selectedEkskul} untuk Kelas ${activeKelas}`}
+                      description="Pembina ekstrakurikuler belum mengisi nilai peserta dari kelas ini."
+                    />
+                  );
+                }
+                return (
+                  <div className="overflow-x-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
+                    <table className="w-full text-left border-collapse text-[13px]">
+                      <thead>
+                        <tr className="bg-[var(--mcm-surface-muted)] border-b border-[var(--mcm-border)] text-[11px] uppercase tracking-wider text-[var(--mcm-text-muted)]">
+                          <th className="py-2.5 px-3 w-12 text-center">No</th>
+                          <th className="py-2.5 px-3">Nama Siswa</th>
+                          <th className="py-2.5 px-3 w-36 text-center">Predikat</th>
+                          <th className="py-2.5 px-3">Keterangan / Capaian</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--mcm-border)]">
+                        {gradedRows.map((row, idx) => (
+                          <tr key={row.nis || idx} className="hover:bg-[var(--mcm-surface-muted)]/50">
+                            <td className="py-2.5 px-3 text-center tabular-nums text-[var(--mcm-text-muted)]">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 font-medium text-[var(--mcm-text)]">
+                              <div>{row.nama_siswa}</div>
+                              <div className="text-[11px] text-[var(--mcm-text-muted)] tabular-nums">
+                                NIS {row.nis}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <Badge tone="success" hideDefaultIcon>
+                                {row.predikat || "Baik"}
+                              </Badge>
+                            </td>
+                            <td className="py-2.5 px-3 text-[var(--mcm-text-secondary)]">
+                              {row.keterangan || "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </Card>
           )}
 
@@ -2399,6 +2488,7 @@ export default function WaliDashboard({
         onConfirm={() => confirmState?.onConfirm()}
         onCancel={() => setConfirmState(null)}
       />
+      </div>
     </div>
   );
 }

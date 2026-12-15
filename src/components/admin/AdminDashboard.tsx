@@ -49,6 +49,7 @@ import {
   deleteMapel,
   getEkskulList,
   addEkskul,
+  updateEkskulPembina,
   deleteEkskul,
   sortRombelList,
   getAcademicPeriods,
@@ -4972,15 +4973,21 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                       className={getFormInputClass(false)}
                     />
                   </FormField>
-                  <FormField id="ekskul-pembina" label="Pembina (Opsional)">
+                  <FormField id="ekskul-pembina" label="Akun Guru Pembina (Penunjukan Admin)">
                     <input
                       id="ekskul-pembina"
                       type="text"
+                      list="ekskul-pembina-guru-list"
                       value={newEkskulPembina}
                       onChange={e => setNewEkskulPembina(e.target.value)}
-                      placeholder="Nama guru pembina"
+                      placeholder="Pilih atau ketik nama / @username guru"
                       className={getFormInputClass(false)}
                     />
+                    <datalist id="ekskul-pembina-guru-list">
+                      {teachers.map((g) => (
+                        <option key={g.id} value={`${g.nama_user} (@${g.username})`} />
+                      ))}
+                    </datalist>
                   </FormField>
                   <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
                     Simpan Ekstrakurikuler
@@ -5008,24 +5015,57 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                     {ekskulList.map((eks, idx) => (
                       <div
                         key={eks.id}
-                        className="p-3.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-cream)]/60 flex items-center justify-between gap-3"
+                        className="p-3.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-cream)]/60 space-y-2"
                       >
-                        <div className="min-w-0">
-                          <p className="text-[14px] font-semibold text-[var(--mcm-text)] truncate">
-                            {idx + 1}. {eks.nama_ekskul}
-                          </p>
-                          <p className="text-[12px] text-[var(--mcm-text-muted)] truncate">
-                            Pembina: {eks.pembina || "-"}
-                          </p>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-[var(--mcm-text)] truncate">
+                              {idx + 1}. {eks.nama_ekskul}
+                            </p>
+                            <p className="text-[12px] text-[var(--mcm-text-muted)] truncate">
+                              Pembina: {eks.pembina || "Belum ditunjuk"}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteEkskul(eks)}
+                            aria-label={`Hapus ekstrakurikuler ${eks.nama_ekskul}`}
+                            className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-danger-text)] hover:bg-[var(--mcm-danger-bg)] shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteEkskul(eks)}
-                          aria-label={`Hapus ekstrakurikuler ${eks.nama_ekskul}`}
-                          className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-[var(--mcm-radius-sm)] text-[var(--mcm-danger-text)] hover:bg-[var(--mcm-danger-bg)] shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {(() => {
+                          const matched = teachers.find(
+                            (g) =>
+                              `${g.nama_user} (@${g.username})` === (eks.pembina || "") ||
+                              g.nama_user === (eks.pembina || "") ||
+                              g.username === (eks.pembina || "").replace(/^@+/, "")
+                          );
+                          const selectedVal = matched ? `${matched.nama_user} (@${matched.username})` : "";
+                          return (
+                            <select
+                              aria-label={`Tunjuk guru pembina untuk ${eks.nama_ekskul}`}
+                              value={selectedVal}
+                              onChange={(e) => {
+                                const res = updateEkskulPembina(madrasahId, eks.id, e.target.value);
+                                setMessage({ type: res.success ? "success" : "error", text: res.message });
+                                if (res.success) {
+                                  refreshData(true);
+                                  onMasterDataUpdated?.();
+                                }
+                              }}
+                              className="w-full min-h-[36px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[12px] text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                            >
+                              <option value="">-- Tunjuk akun guru pembina --</option>
+                              {teachers.map((g) => (
+                                <option key={g.id} value={`${g.nama_user} (@${g.username})`}>
+                                  {g.nama_user} (@{g.username})
+                                </option>
+                              ))}
+                            </select>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>

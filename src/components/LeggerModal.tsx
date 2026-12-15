@@ -91,7 +91,7 @@ export default function LeggerModal({
         <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <h3 className="text-sm font-bold text-slate-900">
-              Legger Nilai ({config.jenjang} &bull; Kelas {kelas || "-"})
+              Leger Nilai ({config.jenjang} &bull; Kelas {kelas || "-"})
             </h3>
             <button
               type="button"
@@ -143,8 +143,8 @@ export default function LeggerModal({
     try {
       await downloadLeggerExcel(leggerData, tahun, semester, kelas, config);
     } catch (err) {
-      console.error("Gagal mengunduh file Excel Legger:", err);
-      alert("Terjadi kesalahan saat membuat file Excel Legger.");
+      console.error("Gagal mengunduh file Excel Leger:", err);
+      alert("Terjadi kesalahan saat membuat file Excel Leger.");
     } finally {
       setIsDownloading(false);
     }
@@ -168,21 +168,21 @@ export default function LeggerModal({
             <div className="flex flex-wrap items-center gap-3">
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 uppercase">
-                  <span>📊 Legger Nilai &amp; Peringkat Siswa:</span>
+                  <span>📊 Leger Nilai &amp; Peringkat Siswa:</span>
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                     Kelas {kelas} ({config.jenjang})
                   </span>
                 </h3>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
                   {config.nama_madrasah} &bull; Tahun {tahun} &bull; Semester{" "}
-                  {semester === "1" ? "Gasal (1)" : "Genap (2)"}
+                  {semester === "1" ? "Gasal" : "Genap"}
                 </p>
               </div>
               {canSwitchKelas && onChangeKelas && (
                 <select
                   value={kelas}
                   onChange={(e) => onChangeKelas(e.target.value)}
-                  aria-label="Pilih Kelas Legger"
+                  aria-label="Pilih Kelas Leger"
                   className="text-xs py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 shadow-xs focus:outline-none focus:border-emerald-600"
                 >
                   {selectableKelas.map((k) => (
@@ -198,24 +198,24 @@ export default function LeggerModal({
                 type="button"
                 onClick={handlePrintLegger}
                 className="btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                title="Cetak Legger dalam orientasi Landscape A4"
+                title="Cetak Leger dalam orientasi Landscape A4"
               >
                 <Printer className="w-4 h-4 text-emerald-600" />
-                <span>Cetak Legger (Landscape)</span>
+                <span>Cetak Leger (Landscape)</span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadExcel}
                 disabled={isDownloading}
                 className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50"
-                title="Unduh file Legger dalam format Microsoft Excel (.xlsx)"
+                title="Unduh file Leger dalam format Microsoft Excel (.xlsx)"
               >
                 {isDownloading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <FileSpreadsheet className="w-4 h-4" />
                 )}
-                <span>{isDownloading ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
+                <span>{isDownloading ? "Menyiapkan Excel..." : "Unduh Excel (.xlsx)"}</span>
               </button>
               <button
                 type="button"

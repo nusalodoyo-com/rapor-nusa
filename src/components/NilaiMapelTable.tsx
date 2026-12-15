@@ -377,7 +377,7 @@ export default function NilaiMapelTable({
     });
   }, [data, studentSearch, filterUnfilled, isRowFilled]);
 
-  // Tutup dropdown "Lainnya" saat klik di luar
+  // Tutup dropdown "Lainnya" saat klik di luar atau tekan Escape
   useEffect(() => {
     if (!isMoreMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
@@ -385,8 +385,17 @@ export default function NilaiMapelTable({
         setIsMoreMenuOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMoreMenuOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [isMoreMenuOpen]);
 
   // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
@@ -1605,6 +1614,37 @@ export default function NilaiMapelTable({
             )}
           </div>
 
+          {/* Aksi Langsung: Unduh Template & Impor Nilai (tidak tersembunyi di menu Lainnya) */}
+          {onDownloadTemplate && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onDownloadTemplate}
+              leftIcon={<Download className="w-3.5 h-3.5 text-[var(--mcm-primary)]" aria-hidden="true" />}
+              title="Unduh template Excel (.xlsx) untuk mengisi nilai di komputer"
+            >
+              Unduh Template
+            </Button>
+          )}
+
+          {onOpenImport && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={readOnly}
+              onClick={onOpenImport}
+              leftIcon={<Upload className="w-3.5 h-3.5 text-[var(--mcm-primary)]" aria-hidden="true" />}
+              className="border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/70 text-[var(--mcm-primary)] hover:bg-[var(--mcm-primary-soft)] font-semibold"
+              title={
+                readOnly
+                  ? "Impor dinonaktifkan saat nilai terkunci/terkirim"
+                  : "Impor nilai dari file Excel (.xlsx) dengan pratinjau aman"
+              }
+            >
+              Impor Nilai
+            </Button>
+          )}
+
           {/* Aksi Primer: Simpan Sekarang */}
           <Button
             variant="primary"
@@ -1618,7 +1658,7 @@ export default function NilaiMapelTable({
             Simpan Sekarang
           </Button>
 
-          {/* Menu Dropdown "Lainnya": Unduh Template, Impor, Ekspor, Sinkron RDM */}
+          {/* Menu Dropdown "Lainnya": Ekspor, Template RDM, Bobot, Self Report, Riwayat */}
           <div className="relative" ref={moreMenuRef}>
             <Button
               variant="secondary"
@@ -1635,39 +1675,8 @@ export default function NilaiMapelTable({
             {isMoreMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-60 rounded-[var(--mcm-radius-md)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-lg)] py-1.5 z-40"
+                className="absolute right-0 mt-1.5 w-64 rounded-[var(--mcm-radius-md)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-lg)] py-1.5 z-40"
               >
-                {onDownloadTemplate && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMoreMenuOpen(false);
-                      onDownloadTemplate();
-                    }}
-                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
-                  >
-                    <Download className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
-                    <span>Unduh Template</span>
-                  </button>
-                )}
-
-                {onOpenImport && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={readOnly}
-                    onClick={() => {
-                      setIsMoreMenuOpen(false);
-                      onOpenImport();
-                    }}
-                    className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] disabled:opacity-40 flex items-center gap-2.5"
-                  >
-                    <Upload className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
-                    <span>Impor</span>
-                  </button>
-                )}
-
                 {onExportExcel && (
                   <button
                     type="button"
@@ -1833,7 +1842,7 @@ export default function NilaiMapelTable({
                     className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                   >
                     <History className="w-4 h-4 text-[var(--mcm-text-muted)] shrink-0" aria-hidden="true" />
-                    <span>Riwayat Perubahan &amp; Impor</span>
+                    <span>Riwayat Impor</span>
                   </button>
                 )}
               </div>
@@ -2066,102 +2075,102 @@ export default function NilaiMapelTable({
                     colSpan={1}
                     className="py-1.5 px-2 text-center bg-amber-50/80 text-amber-950 border-b border-amber-200/70 border-r border-slate-200/70"
                   >
-                    Sumatif
+                    STS
                   </th>
                   <th
                     scope="colgroup"
                     colSpan={1}
                     className="py-1.5 px-2 text-center bg-blue-50/80 text-blue-950 border-b border-blue-200/70 border-r border-slate-200/70"
                   >
-                    PAS/SAS
+                    SAS
+                  </th>
+                  <th
+                    scope="colgroup"
+                    colSpan={1}
+                    className="py-1.5 px-3 text-left bg-slate-50 text-slate-700 border-b border-slate-200 border-r border-slate-200/70"
+                  >
+                    Status KKTP
                   </th>
                 </>
               )}
               <th
                 scope="colgroup"
                 colSpan={2}
-                className="py-1.5 px-2 text-center bg-slate-100 text-slate-900 border-b border-slate-200 border-r border-slate-200/70"
+                className="py-1.5 px-2 text-center bg-slate-100 text-slate-900 border-b border-slate-200 md:sticky md:right-0 md:z-30 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]"
               >
                 Nilai Akhir
-              </th>
-              <th
-                scope="colgroup"
-                colSpan={viewMode === "lengkap" ? 2 : 1}
-                className="py-1.5 px-3 text-left bg-slate-50 text-slate-700 border-b border-slate-200"
-              >
-                {viewMode === "lengkap" ? "KKTP & Capaian Kompetensi" : "Capaian Kompetensi"}
               </th>
             </tr>
 
             {/* Baris 2: Sub-kolom detail */}
             <tr>
-              {/* MODE LENGKAP: Tampilkan Lingkup Materi H1-H4, STS, SAS */}
+              {/* MODE LENGKAP: Tampilkan Lingkup Materi PH1–PH6, STS, SAS */}
               {viewMode === "lengkap" && (
                 <>
-                  {/* H1 / Reading */}
+                  {/* PH1 / Reading */}
                   <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                     <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Reading" : "H1"}</span>
+                      <span>{isLanguageDevProgram ? "Reading" : "PH1"}</span>
                       <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 1: Reading" : "Harian 1 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif materi 1 (skor 0-100)."
+                        title={isLanguageDevProgram ? "Sub 1: Reading" : "PH 1 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif lingkup materi 1 (skor 0-100)."
                       />
                     </div>
                   </th>
 
-                  {/* H2 / Speaking */}
+                  {/* PH2 / Speaking */}
                   <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                     <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Speaking" : "H2"}</span>
+                      <span>{isLanguageDevProgram ? "Speaking" : "PH2"}</span>
                       <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 2: Speaking" : "Harian 2 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif materi 2 (skor 0-100)."
+                        title={isLanguageDevProgram ? "Sub 2: Speaking" : "PH 2 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif lingkup materi 2 (skor 0-100)."
                       />
                     </div>
                   </th>
 
-                  {/* H3 / Listening */}
+                  {/* PH3 / Listening */}
                   <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                     <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Listening" : "H3"}</span>
+                      <span>{isLanguageDevProgram ? "Listening" : "PH3"}</span>
                       <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 3: Listening" : "Harian 3 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif materi 3 (skor 0-100)."
+                        title={isLanguageDevProgram ? "Sub 3: Listening" : "PH 3 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif lingkup materi 3 (skor 0-100)."
                       />
                     </div>
                   </th>
 
-                  {/* H4 / Writing */}
+                  {/* PH4 / Writing */}
                   <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                     <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Writing" : "H4"}</span>
+                      <span>{isLanguageDevProgram ? "Writing" : "PH4"}</span>
                       <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 4: Writing" : "Harian 4 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif materi 4 (skor 0-100)."
+                        title={isLanguageDevProgram ? "Sub 4: Writing" : "PH 4 (Asesmen Formatif)"}
+                        content="Nilai asesmen formatif lingkup materi 4 (skor 0-100)."
                       />
                     </div>
                   </th>
 
                   {!isLanguageDevProgram && (
                     <>
-                      {/* H5 */}
+                      {/* PH5 */}
                       <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                         <div className="flex items-center justify-center gap-1">
-                          <span>H5</span>
+                          <span>PH5</span>
                           <HelpTooltip
-                            title="Harian 5 (Asesmen Formatif)"
-                            content="Nilai asesmen formatif materi 5 (skor 0-100)."
+                            title="PH 5 (Asesmen Formatif)"
+                            content="Nilai asesmen formatif lingkup materi 5 (skor 0-100)."
                           />
                         </div>
                       </th>
 
-                      {/* H6 */}
+                      {/* PH6 */}
                       <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
                         <div className="flex items-center justify-center gap-1">
-                          <span>H6</span>
+                          <span>PH6</span>
                           <HelpTooltip
-                            title="Harian 6 (Asesmen Formatif)"
-                            content="Nilai asesmen formatif materi 6 (skor 0-100)."
+                            title="PH 6 (Asesmen Formatif)"
+                            content="Nilai asesmen formatif lingkup materi 6 (skor 0-100)."
                           />
                         </div>
                       </th>
@@ -2185,15 +2194,26 @@ export default function NilaiMapelTable({
                       <span>SAS</span>
                       <HelpTooltip
                         title="Sumatif Akhir Semester (SAS)"
-                        content={`Nilai tes sumatif di akhir semester (sebelumnya dikenal sebagai PAS/PAT). Bobot aktif: ${formatBobot(bobot?.bobot_sas, 25)}%.`}
+                        content={`Nilai tes sumatif di akhir semester. Bobot aktif: ${formatBobot(bobot?.bobot_sas, 25)}%.`}
+                      />
+                    </div>
+                  </th>
+
+                  {/* Status KKTP & Tindak Lanjut */}
+                  <th scope="col" className="py-3 px-3 min-w-[170px] bg-slate-50 text-slate-800 border-b border-slate-200">
+                    <div className="flex items-center gap-1">
+                      <span>Status KKTP &amp; Tindak Lanjut</span>
+                      <HelpTooltip
+                        title="Kriteria Ketercapaian Tujuan Pembelajaran"
+                        content="Deskripsi capaian rapor dapat ditinjau & disunting khusus pada Langkah 4: Capaian Kompetensi."
                       />
                     </div>
                   </th>
                 </>
               )}
 
-              {/* Nilai Akhir (NA) */}
-              <th scope="col" className="py-3 px-2 text-center w-16 bg-slate-100 text-slate-900 border-b border-slate-200">
+              {/* Nilai Akhir (NA) — Sticky Right Desktop */}
+              <th scope="col" className="py-3 px-2 text-center w-[76px] min-w-[76px] bg-slate-100 text-slate-900 border-b border-l border-slate-200 md:sticky md:right-[64px] md:z-30 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                 <div className="flex items-center justify-center gap-1">
                   <span>NA</span>
                   <HelpTooltip
@@ -2203,37 +2223,13 @@ export default function NilaiMapelTable({
                 </div>
               </th>
 
-              {/* Predikat */}
-              <th scope="col" className="py-3 px-2 text-center w-14 bg-slate-100 text-slate-900 border-b border-slate-200">
+              {/* Predikat — Sticky Right Desktop */}
+              <th scope="col" className="py-3 px-2 text-center w-[64px] min-w-[64px] bg-slate-100 text-slate-900 border-b border-slate-200 md:sticky md:right-0 md:z-30">
                 <div className="flex items-center justify-center gap-1">
                   <span>Pred</span>
                   <HelpTooltip
                     title="Predikat Capaian"
                     content="A = Sangat Baik (>=90), B = Baik (80-89), C = Cukup (70-79), D = Perlu Bimbingan (<70)."
-                  />
-                </div>
-              </th>
-
-              {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap) */}
-              {viewMode === "lengkap" && (
-                <th scope="col" className="py-3 px-3 min-w-[190px] bg-slate-50 text-slate-800 border-b border-slate-200">
-                  <div className="flex items-center gap-1">
-                    <span>Status KKTP & Tindak Lanjut</span>
-                    <HelpTooltip
-                      title="Kriteria Ketercapaian Tujuan Pembelajaran"
-                      content="Standar ketuntasan belajar Kurikulum Merdeka yang ditentukan oleh guru mata pelajaran."
-                    />
-                  </div>
-                </th>
-              )}
-
-              {/* Capaian Kompetensi (RDM) */}
-              <th scope="col" className="py-3 px-3 min-w-[220px] bg-slate-50 text-slate-800 border-b border-slate-200">
-                <div className="flex items-center gap-1">
-                  <span>Capaian Kompetensi (Deskripsi Rapor)</span>
-                  <HelpTooltip
-                    title="Catatan Deskripsi RDM"
-                    content="Kalimat deskripsi capaian pembelajaran siswa yang akan dicetak di lembar buku rapor."
                   />
                 </div>
               </th>
@@ -2245,7 +2241,7 @@ export default function NilaiMapelTable({
             {filteredData.length === 0 ? (
               <tr>
                 <td
-                  colSpan={viewMode === "ringkas" ? 5 : isLanguageDevProgram ? 11 : 13}
+                  colSpan={viewMode === "ringkas" ? 4 : isLanguageDevProgram ? 10 : 12}
                   className="py-10 px-4 text-center"
                 >
                   <p className="text-sm font-semibold text-slate-700">
@@ -2288,7 +2284,7 @@ export default function NilaiMapelTable({
                         <span className="font-semibold text-[var(--mcm-text)] truncate block" title={item.nama_siswa}>
                           {item.nama_siswa}
                         </span>
-                        <span className="text-[11px] text-[var(--mcm-text-muted)] tabular-nums block">
+                        <span className="text-[11.5px] text-slate-600 dark:text-slate-400 tabular-nums block">
                           {item.nis}
                         </span>
                       </div>
@@ -2559,8 +2555,42 @@ export default function NilaiMapelTable({
                     </>
                   )}
 
-                  {/* Nilai Akhir NA */}
-                  <td className="py-2 px-2 text-center font-bold bg-emerald-50/40 border-l border-r border-emerald-100">
+                  {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap; deskripsi dikelola di Langkah 4) */}
+                  {viewMode === "lengkap" && (
+                    <td className="py-2 px-3 bg-slate-50/40">
+                      {kktpEval ? (
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10.5px] font-bold px-2 py-0.5 rounded ${
+                                kktpEval.isTuntas
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {kktpEval.status}
+                            </span>
+                            {kktpEval.isTuntas ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
+                            )}
+                          </div>
+                          <span
+                            className="text-[11.5px] text-slate-700 dark:text-slate-300 font-normal line-clamp-1 leading-tight"
+                            title={kktpEval.tindakLanjut}
+                          >
+                            {kktpEval.tindakLanjut}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-[11.5px] text-slate-600 dark:text-slate-400 italic">Belum dinilai</span>
+                      )}
+                    </td>
+                  )}
+
+                  {/* Nilai Akhir NA — Sticky Right Desktop */}
+                  <td className="py-2 px-2 text-center font-bold bg-emerald-50/95 dark:bg-emerald-950/60 border-l border-r border-emerald-200/80 md:sticky md:right-[64px] md:z-20 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                     {viewMode === "ringkas" ? (
                       <DebouncedScoreInput
                         inputRefCallback={el => (inputRefs.current[`${item.nis}-na`] = el)}
@@ -2575,7 +2605,7 @@ export default function NilaiMapelTable({
                       />
                     ) : (
                       <div className="flex flex-col items-center gap-0.5 tabular-nums">
-                        <span className="text-xs font-bold text-slate-900" title={`Nilai Olahan (Rapor): ${na}`}>
+                        <span className="text-xs font-bold text-slate-900 dark:text-emerald-100" title={`Nilai Olahan (Rapor): ${na}`}>
                           {calc.hasScore ? na : "—"}
                         </span>
                         {calc.hasScore && naMurni < activeKkm && (
@@ -2588,7 +2618,7 @@ export default function NilaiMapelTable({
                           </span>
                         )}
                         {calc.hasScore && naMurni !== na && (
-                          <span className="text-[10px] font-medium text-slate-500" title={`Nilai Murni Asli: ${naMurni}`}>
+                          <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300" title={`Nilai Murni Asli: ${naMurni}`}>
                             Murni: {naMurni}
                           </span>
                         )}
@@ -2596,8 +2626,8 @@ export default function NilaiMapelTable({
                     )}
                   </td>
 
-                  {/* Predikat */}
-                  <td className="py-2 px-1 text-center font-bold">
+                  {/* Predikat — Sticky Right Desktop */}
+                  <td className="py-2 px-1 text-center font-bold bg-[var(--mcm-surface)] group-hover:bg-[var(--mcm-surface-muted)] md:sticky md:right-0 md:z-20">
                     {pred ? (
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
@@ -2613,91 +2643,10 @@ export default function NilaiMapelTable({
                         {pred}
                       </span>
                     ) : (
-                      <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-400">
+                      <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600">
                         -
                       </span>
                     )}
-                  </td>
-
-                  {/* Status KKTP & Tindak Lanjut (Hanya tampil di Mode Lengkap) */}
-                  {viewMode === "lengkap" && (
-                    <td className="py-2 px-3 bg-slate-50/40">
-                      {kktpEval ? (
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                                kktpEval.isTuntas
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
-                            >
-                              {kktpEval.status}
-                            </span>
-                            {kktpEval.isTuntas ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline" />
-                            ) : (
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 inline" />
-                            )}
-                          </div>
-                          <span
-                            className="text-[11px] text-slate-600 font-normal line-clamp-1 leading-tight"
-                            title={kktpEval.tindakLanjut}
-                          >
-                            {kktpEval.tindakLanjut}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-400 italic">Belum dinilai</span>
-                      )}
-                    </td>
-                  )}
-
-                  {/* Catatan / Lingkup Kompetensi RDM */}
-                  <td className="p-1.5">
-                    <div className="space-y-1">
-                      <DebouncedTextInput
-                        inputRefCallback={el => (inputRefs.current[`${item.nis}-cat`] = el)}
-                        disabled={readOnly}
-                        value={item.catatan_mapel || ""}
-                        onChange={val => handleRowChange(item.nis, "catatan_mapel", val)}
-                        onNavigateDown={() => navigateVertical(idx, "cat", "down")}
-                        onNavigateUp={() => navigateVertical(idx, "cat", "up")}
-                        placeholder="Otomatis terisi saat nilai diinput..."
-                      />
-                      <div className="flex items-center justify-between gap-1.5 px-0.5">
-                        {item.is_manual_catatan ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                            Manual
-                          </span>
-                        ) : (item.catatan_mapel || "").trim() ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            Otomatis
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-400 italic">
-                            Belum ada deskripsi
-                          </span>
-                        )}
-
-                        {!readOnly && (item.is_manual_catatan || calc.hasScore) && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetRowDeskripsi(item.nis)}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-emerald-700 transition px-1 py-0.5 rounded hover:bg-emerald-50"
-                            title={
-                              item.is_manual_catatan
-                                ? "Kembalikan ke deskripsi otomatis berdasarkan nilai PH & KKTP"
-                                : "Generate ulang deskripsi otomatis baris ini"
-                            }
-                          >
-                            <RotateCcw className="w-2.5 h-2.5" />
-                            <span>{item.is_manual_catatan ? "Reset Otomatis" : "Perbarui"}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
                   </td>
                 </tr>
               );

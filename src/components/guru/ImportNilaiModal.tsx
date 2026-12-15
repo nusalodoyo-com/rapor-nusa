@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import {
   X,
   Upload,
+  Download,
   FileSpreadsheet,
   AlertTriangle,
   CheckCircle2,
@@ -36,6 +37,7 @@ interface ImportNilaiModalProps {
   bobot?: BobotNilai;
   isLocked?: boolean;
   onOpenHistory?: () => void;
+  onDownloadTemplate?: () => void;
 }
 
 type PreviewTab = "all" | "conflict" | "new" | "delete" | "invalid" | "same" | "unmatched";
@@ -54,6 +56,7 @@ export default function ImportNilaiModal({
   bobot,
   isLocked = false,
   onOpenHistory,
+  onDownloadTemplate,
 }: ImportNilaiModalProps) {
   const [step, setStep] = useState<"upload" | "preview" | "success">("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -251,7 +254,7 @@ export default function ImportNilaiModal({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-500">
-                {namaMapel} • Kelas {kelas} • {tahun} (Sem. {semester})
+                {namaMapel} &bull; Kelas {kelas} &bull; {semester === "1" ? "Gasal" : "Genap"} {tahun}
               </p>
             </div>
           </div>
@@ -327,10 +330,26 @@ export default function ImportNilaiModal({
                   Pilih atau Tarik File Excel ke Sini
                 </h4>
                 <p className="text-xs sm:text-sm text-slate-500 max-w-md">
-                  Mendukung template resmi Rapor Madrasah, template RDM Formatif (PH 1-4), RDM PTS/STS, dan RDM PAS/SAS (.xlsx).
+                  Mendukung template resmi Rapor Nusa (PH 1–6), template RDM Sumatif (SUM 1–15), RDM PTS/STS, dan RDM SAS/PAS (.xlsx).
                 </p>
-                <div className="mt-4 px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-emerald-700 shadow-xs hover:border-emerald-300">
-                  Telusuri Berkas Komputer
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <span className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-emerald-700 shadow-xs hover:border-emerald-300">
+                    Telusuri Berkas Komputer
+                  </span>
+                  {onDownloadTemplate && (
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onDownloadTemplate();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Unduh Template Excel</span>
+                    </button>
+                  )}
                 </div>
               </label>
 

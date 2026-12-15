@@ -45,6 +45,8 @@ export interface MobileBottomNavItem {
 
 interface DashboardSidebarProps {
   roleTitle: string;
+  roleSubtitle?: string;
+  workspaceTone?: "guru" | "wali" | "admin";
   config: SchoolConfig;
   currentUser?: User;
   groups: SidebarGroup[];
@@ -74,6 +76,8 @@ function inferBadgeTone(badgeTone?: BadgeTone, badgeColor?: string): BadgeTone {
 
 export default function DashboardSidebar({
   roleTitle,
+  roleSubtitle,
+  workspaceTone = "guru",
   groups,
   isMobileOpen,
   onCloseMobile,
@@ -114,17 +118,34 @@ export default function DashboardSidebar({
 
     return (
       <div className="flex flex-col h-full bg-[var(--mcm-surface)] text-[var(--mcm-text)] select-none">
-        {/* 1. Compact Workspace Header (tanpa duplikasi nama pengguna / pemilih lembaga) */}
+        {/* 1. Compact Workspace Header (identitas ruang kerja jelas tanpa duplikasi topbar) */}
         <div
-          className={`px-3 py-2.5 border-b border-[var(--mcm-border)] flex items-center gap-2 shrink-0 ${
+          className={`px-3.5 py-3 border-b border-[var(--mcm-border)] flex items-center gap-2 shrink-0 ${
             expanded ? "justify-between" : "justify-center"
+          } ${
+            workspaceTone === "wali"
+              ? "bg-teal-50/70 dark:bg-teal-950/30"
+              : workspaceTone === "admin"
+              ? "bg-slate-50/80 dark:bg-slate-900/40"
+              : "bg-[var(--mcm-primary-soft)]/40"
           }`}
         >
           {expanded && (
-            <div className="min-w-0 flex-1 pl-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--mcm-text-muted)] truncate">
+            <div className="min-w-0 flex-1 pl-0.5">
+              <p
+                className={`text-[11px] font-bold uppercase tracking-wider leading-tight ${
+                  workspaceTone === "wali"
+                    ? "text-teal-800 dark:text-teal-300"
+                    : "text-[var(--mcm-primary)]"
+                }`}
+              >
                 {roleTitle}
               </p>
+              {roleSubtitle && (
+                <p className="text-[12px] font-medium text-[var(--mcm-text-secondary)] mt-0.5 leading-tight">
+                  {roleSubtitle}
+                </p>
+              )}
             </div>
           )}
 
@@ -181,6 +202,12 @@ export default function DashboardSidebar({
                       ? "Belum lengkap"
                       : undefined;
 
+                  const badgeText = item.badge !== undefined ? String(item.badge) : "";
+                  const isLongBadge = badgeText.length > 7;
+                  const fullTooltip = `${item.label}${badgeText ? ` (${badgeText})` : ""}${
+                    dotLabel ? ` • ${dotLabel}` : ""
+                  }`;
+
                   return (
                     <button
                       key={item.id}
@@ -190,27 +217,15 @@ export default function DashboardSidebar({
                         if (isMobileView) onCloseMobile();
                       }}
                       aria-current={active ? "page" : undefined}
-                      aria-label={
-                        !expanded
-                          ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ""}${
-                              dotLabel ? ` - ${dotLabel}` : ""
-                            }`
-                          : undefined
-                      }
-                      title={
-                        !expanded
-                          ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ""}${
-                              dotLabel ? ` • ${dotLabel}` : ""
-                            }`
-                          : undefined
-                      }
-                      className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--mcm-radius-sm)] text-[14px] transition-colors duration-150 text-left relative group ${
+                      aria-label={!expanded ? fullTooltip : undefined}
+                      title={fullTooltip}
+                      className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--mcm-radius-sm)] text-[13.5px] transition-colors duration-150 text-left relative group ${
                         active
                           ? "bg-[var(--mcm-primary-soft)] text-[var(--mcm-primary)] font-semibold before:content-[''] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r-full before:bg-[var(--mcm-primary)]"
                           : "text-[var(--mcm-text-secondary)] hover:text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] font-medium"
                       } ${!expanded ? "justify-center px-0" : ""}`}
                     >
-                      <span className="relative shrink-0 inline-flex items-center justify-center">
+                      <span className="relative shrink-0 inline-flex items-center justify-center self-start mt-0.5">
                         <Icon
                           className={`w-[18px] h-[18px] shrink-0 transition-colors ${
                             active
@@ -230,22 +245,35 @@ export default function DashboardSidebar({
 
                       {expanded && (
                         <>
-                          <span className="truncate flex-1 flex items-center gap-1.5 min-w-0">
-                            <span className="truncate">{item.label}</span>
-                            {item.dotTone && (
-                              <span
-                                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                                  item.dotTone === "danger"
-                                    ? "bg-red-600 ring-2 ring-[var(--mcm-surface)]"
-                                    : "bg-amber-500 ring-2 ring-[var(--mcm-surface)]"
-                                }`}
-                                title={dotLabel}
-                                aria-label={dotLabel}
-                              />
+                          <span className="flex-1 min-w-0 flex flex-col items-start gap-0.5">
+                            <span className="flex items-center gap-1.5 w-full">
+                              <span className="whitespace-normal leading-snug break-words">
+                                {item.label}
+                              </span>
+                              {item.dotTone && (
+                                <span
+                                  className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                                    item.dotTone === "danger"
+                                      ? "bg-red-600 ring-2 ring-[var(--mcm-surface)]"
+                                      : "bg-amber-500 ring-2 ring-[var(--mcm-surface)]"
+                                  }`}
+                                  title={dotLabel}
+                                  aria-label={dotLabel}
+                                />
+                              )}
+                            </span>
+                            {item.badge !== undefined && isLongBadge && (
+                              <Badge
+                                kind={badgeKind}
+                                tone={badgeTone}
+                                className="text-[10.5px] leading-4 mt-0.5"
+                              >
+                                {item.badge}
+                              </Badge>
                             )}
                           </span>
 
-                          {item.badge !== undefined && (
+                          {item.badge !== undefined && !isLongBadge && (
                             <Badge
                               kind={badgeKind}
                               tone={badgeTone}
@@ -301,7 +329,7 @@ export default function DashboardSidebar({
                   } ${!expanded ? "justify-center px-0" : ""}`}
                 >
                   <ActionIcon className="w-4 h-4 shrink-0" />
-                  {expanded && <span className="truncate">{action.label}</span>}
+                  {expanded && <span className="whitespace-normal leading-snug">{action.label}</span>}
                 </button>
               );
             })}
@@ -314,8 +342,8 @@ export default function DashboardSidebar({
   return (
     <>
       <aside
-        className={`hidden md:flex flex-col shrink-0 border-r border-[var(--mcm-border)] sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 ease-out z-20 bg-[var(--mcm-surface)] ${
-          isCollapsed ? "w-[72px]" : "w-64"
+        className={`hidden lg:flex flex-col shrink-0 border-r border-[var(--mcm-border)] sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 ease-out z-20 bg-[var(--mcm-surface)] ${
+          isCollapsed ? "w-[72px]" : "w-72"
         }`}
       >
         {renderContent(false)}
@@ -323,7 +351,7 @@ export default function DashboardSidebar({
 
       {isMobileOpen && (
         <div
-          className="fixed inset-0 z-50 md:hidden flex"
+          className="fixed inset-0 z-50 lg:hidden flex"
           role="dialog"
           aria-modal="true"
           aria-label="Menu navigasi"

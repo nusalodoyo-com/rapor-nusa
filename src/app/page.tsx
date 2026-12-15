@@ -393,7 +393,11 @@ export default function HomePage() {
           if (savedSession?.dualRoleMode === "guru" || savedSession?.dualRoleMode === "wali") {
             setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
           } else {
-            setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+            const lastRole =
+              typeof window !== "undefined"
+                ? localStorage.getItem(`rapor_nusa_last_role_${restoredUser.id}`)
+                : null;
+            setDualRoleMode(isNonAdminWali && lastRole === "wali" ? "wali" : "guru");
           }
         } else {
           // Belum login di server -> bersihkan localStorage session lama agar tidak bisa spoof
@@ -424,7 +428,11 @@ export default function HomePage() {
             if (savedSession.dualRoleMode === "guru" || savedSession.dualRoleMode === "wali") {
               setDualRoleMode(isTeacherRestored ? savedSession.dualRoleMode : "guru");
             } else {
-              setDualRoleMode(isNonAdminWali ? "wali" : "guru");
+              const lastRole =
+                typeof window !== "undefined"
+                  ? localStorage.getItem(`rapor_nusa_last_role_${restoredUser.id}`)
+                  : null;
+              setDualRoleMode(isNonAdminWali && lastRole === "wali" ? "wali" : "guru");
             }
           } else {
             savePersistedSession(null);
@@ -514,7 +522,7 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [currentUser]);
 
-  // Persist sesi setiap kali user / madrasah / dualRoleMode berubah
+  // Persist sesi & peran terakhir setiap kali user / madrasah / dualRoleMode berubah
   useEffect(() => {
     if (!currentUser || !selectedMadrasah) return;
     savePersistedSession({
@@ -525,22 +533,10 @@ export default function HomePage() {
       is_super_admin: currentUser.is_super_admin,
       dualRoleMode,
     });
-  }, [currentUser, selectedMadrasah, dualRoleMode]);
-
-  // Buka Welcome Modal otomatis 1x saat login (berlaku untuk Guru & Wali Kelas, tidak re-pop saat pindah tab)
-  useEffect(() => {
-    if (
-      typeof window !== "undefined" &&
-      currentUser?.id &&
-      currentUser.role !== "admin" &&
-      currentUser.role !== "kamad"
-    ) {
-      const dismissed = localStorage.getItem(`rapor_nusa_welcome_dismissed_${currentUser.id}`);
-      if (dismissed !== "true") {
-        setIsWelcomeModalOpen(true);
-      }
+    if (typeof window !== "undefined" && currentUser.id) {
+      localStorage.setItem(`rapor_nusa_last_role_${currentUser.id}`, dualRoleMode);
     }
-  }, [currentUser?.id, currentUser?.role]);
+  }, [currentUser, selectedMadrasah, dualRoleMode]);
 
   const handleSelectMadrasah = (mid: MadrasahId) => {
     loadMadrasahContext(mid);
@@ -650,7 +646,12 @@ export default function HomePage() {
         if (isNonAdminWali) {
           const firstClass = user.kelas_diampu!.split(",")[0].trim();
           setFilterKelas(firstClass || opts.kelas[0] || "");
-          setDualRoleMode("wali");
+          // Peran terakhir dipakai; login pertama selalu mendarat di Ruang Guru Mapel
+          const lastRole =
+            typeof window !== "undefined"
+              ? localStorage.getItem(`rapor_nusa_last_role_${user.id}`)
+              : null;
+          setDualRoleMode(lastRole === "wali" ? "wali" : "guru");
         } else {
           // Untuk Admin, Kamad, dan Guru Mapel biasa: pastikan filterKelas adalah kelas pertama yang valid (bukan "Semua")
           setFilterKelas(opts.kelas[0] || "");
@@ -1512,22 +1513,21 @@ export default function HomePage() {
 
         {/* 3. VIEW WALI KELAS */}
         {showWaliView && (
-          <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
-            <WaliDashboard
-              madrasahId={selectedMadrasah}
-              currentUser={currentUser}
-              config={activeCfg}
-              allKelas={dropdowns.kelas}
-              allMapel={dropdowns.mapel}
-              allEkskul={dropdowns.ekskul}
-              tahun={filterTahun}
-              semester={filterSemester}
-              activePeriodLabel={activePeriod?.label}
-              onOpenLegger={k => handleOpenLegger(k)}
-              onOpenCetakRapor={k => handleOpenCetakRapor(k)}
-              onSwitchToGuru={() => (isAdmin ? setAdminViewMode("guru") : setDualRoleMode("guru"))}
-            />
-          </div>
+          <WaliDashboard
+            madrasahId={selectedMadrasah}
+            currentUser={currentUser}
+            config={activeCfg}
+            allKelas={dropdowns.kelas}
+            allMapel={dropdowns.mapel}
+            allEkskul={dropdowns.ekskul}
+            tahun={filterTahun}
+            semester={filterSemester}
+            activePeriodLabel={activePeriod?.label}
+            onOpenLegger={k => handleOpenLegger(k)}
+            onOpenCetakRapor={k => handleOpenCetakRapor(k)}
+            isMobileSidebarOpen={isMobileSidebarOpen}
+            onCloseMobileSidebar={() => setIsMobileSidebarOpen(false)}
+          />
         )}
 
         {/* 4. VIEW KEPALA MADRASAH (KAMAD) */}

@@ -225,7 +225,7 @@ export default function KelolaKKTPModal({
                 </span>
               </div>
               <p className="text-xs text-emerald-100 font-medium">
-                Kriteria Ketercapaian Tujuan Pembelajaran &bull; <strong className="text-white">{namaMapel}</strong> (Kelas {kelas} - Sem {semester} {tahun})
+                Kriteria Ketercapaian Tujuan Pembelajaran &bull; <strong className="text-white">{namaMapel}</strong> (Kelas {kelas} &bull; {semester === "1" ? "Gasal" : "Genap"} {tahun})
               </p>
             </div>
           </div>
@@ -578,7 +578,7 @@ export default function KelolaKKTPModal({
                     Rentang Interval Nilai (Skala 0% – 100%)
                   </h4>
                   <p className="text-[11px] text-slate-500">
-                    Sesuaikan batas rentang skor &amp; tindak lanjut pembelajaran. Perubahan langsung memengaruhi status ketuntasan di Tabel Nilai &amp; Legger.
+                    Sesuaikan batas rentang skor &amp; tindak lanjut pembelajaran. Perubahan langsung memengaruhi status ketuntasan di Tabel Nilai &amp; Leger.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">

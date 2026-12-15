@@ -2737,6 +2737,59 @@ export function addEkskul(
   return { success: true, message: `Ekstrakurikuler ${cleanName} berhasil ditambahkan!`, ekskul: newItem };
 }
 
+export function updateEkskulPembina(
+  madrasahId: MadrasahId,
+  ekskulId: string,
+  pembina: string
+): { success: boolean; message: string; ekskul?: Ekskul } {
+  const keys = getStorageKeys(madrasahId);
+  const list = getEkskulList(madrasahId);
+  const idx = list.findIndex((e) => e.id === ekskulId);
+  if (idx === -1) {
+    return { success: false, message: "Ekstrakurikuler tidak ditemukan!" };
+  }
+  const updated: Ekskul = {
+    ...list[idx],
+    pembina: pembina.trim() || undefined,
+  };
+  list[idx] = updated;
+  setStoreData(keys.EKSKUL, list);
+  invalidateQueryCache(madrasahId);
+  syncD1("POST", "/api/ekskul", updated);
+  return {
+    success: true,
+    message: updated.pembina
+      ? `Pembina ${updated.nama_ekskul} diperbarui ke ${updated.pembina}.`
+      : `Pembina ${updated.nama_ekskul} dikosongkan.`,
+    ekskul: updated,
+  };
+}
+
+export function isUserAppointedPembina(user: User | null | undefined, pembina?: string): boolean {
+  if (!user) return false;
+  if (user.role === "admin" || user.is_super_admin) return true;
+  if (!pembina || !pembina.trim()) return false;
+
+  const norm = (s: string) => s.trim().toLowerCase().replace(/^@+/, "").replace(/\s+/g, " ");
+  const uName = norm(user.username || "");
+  const fullName = norm(user.nama_user || "");
+
+  const tokens = pembina
+    .split(/[,;/|]+/)
+    .map((t) => norm(t))
+    .filter(Boolean);
+
+  for (const tok of tokens) {
+    if (uName && (tok === uName || tok.includes(`(${uName})`) || tok.includes(`@${uName}`))) {
+      return true;
+    }
+    if (fullName && (tok === fullName || tok.startsWith(`${fullName} (`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function deleteEkskul(
   madrasahId: MadrasahId,
   ekskulId: string
