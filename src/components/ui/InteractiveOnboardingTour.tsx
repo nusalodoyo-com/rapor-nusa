@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import {
   X,
   ChevronLeft,
@@ -35,11 +35,17 @@ interface TourStepConfig {
   showTemplateGuide?: boolean;
 }
 
-function getTourSteps(role: InteractiveTourRole, user: User, config: SchoolConfig): TourStepConfig[] {
-  const displayName = user.nama_user || "Bapak/Ibu Guru";
+function getTourSteps(
+  role: InteractiveTourRole,
+  displayName: string,
+  kelasDiampu: string,
+  namaMadrasah: string
+): TourStepConfig[] {
+  const safeName = displayName || "Bapak/Ibu Guru";
+  const safeMadrasah = namaMadrasah || "Madrasah";
   const kelasInfo =
-    user.kelas_diampu && user.kelas_diampu !== "-" && user.kelas_diampu !== "Semua"
-      ? ` (Kelas ${user.kelas_diampu})`
+    kelasDiampu && kelasDiampu !== "-" && kelasDiampu !== "Semua"
+      ? ` (Kelas ${kelasDiampu})`
       : "";
 
   if (role === "wali") {
@@ -48,7 +54,7 @@ function getTourSteps(role: InteractiveTourRole, user: User, config: SchoolConfi
         id: "wali-welcome",
         category: "Alur Kerja Utama",
         title: `Selamat Datang di Ruang Wali Kelas${kelasInfo}`,
-        description: `Halo ${displayName}! Panduan singkat ini akan menunjukkan urutan kerja Wali Kelas di ${config.nama_madrasah} beserta letak tombol-tombol pentingnya.`,
+        description: `Halo ${safeName}! Panduan singkat ini akan menunjukkan urutan kerja Wali Kelas di ${safeMadrasah} beserta letak tombol-tombol pentingnya.`,
         actionHint: "Klik Lanjut untuk melihat lokasi setiap menu langsung di layar, atau klik Lewati jika sudah paham.",
         workflowSteps: [
           "1. Pantau kelengkapan nilai dari seluruh guru mapel",
@@ -112,8 +118,8 @@ function getTourSteps(role: InteractiveTourRole, user: User, config: SchoolConfi
     {
       id: "guru-welcome",
       category: "Alur Kerja Utama",
-      title: `Selamat Datang, ${displayName}!`,
-      description: `Mari kenali alur pengisian nilai di ${config.nama_madrasah} dalam 1 menit. Tur interaktif ini akan menyorot langsung letak menu dan tombol penting di layar Anda.`,
+      title: `Selamat Datang, ${safeName}!`,
+      description: `Mari kenali alur pengisian nilai di ${safeMadrasah} dalam 1 menit. Tur interaktif ini akan menyorot langsung letak menu dan tombol penting di layar Anda.`,
       actionHint: "Klik Lanjut untuk memulai tur bertahap, atau klik Lewati bila ingin langsung bekerja.",
       workflowSteps: [
         "1. Pilih tugas mengajar (mata pelajaran & kelas yang diampu)",
@@ -215,123 +221,163 @@ export default function InteractiveOnboardingTour({
   const [cardPos, setCardPos] = useState<{ top: number; left: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  const steps = getTourSteps(role, currentUser, config);
+  const userName = currentUser?.nama_user || "Bapak/Ibu Guru";
+  const userKelas = currentUser?.kelas_diampu || "";
+  const madrasahName = config?.nama_madrasah || "Madrasah";
+
+  const steps = useMemo(
+    () => getTourSteps(role, userName, userKelas, madrasahName),
+    [role, userName, userKelas, madrasahName]
+  );
   const totalSteps = steps.length;
-  const currentStep = steps[stepIndex] || steps[0];
-  const isFirst = stepIndex === 0;
-  const isLast = stepIndex >= totalSteps - 1;
+  const safeIndex = Math.min(Math.max(0, stepIndex), Math.max(0, totalSteps - 1));
+  const currentStep = steps[safeIndex] || steps[0];
+  const isFirst = safeIndex === 0;
+  const isLast = safeIndex >= totalSteps - 1;
   const isMissingContact =
-    !currentUser.is_super_admin &&
-    currentUser.role !== "admin" &&
-    (!currentUser.email?.trim() || !currentUser.no_wa?.trim());
+    !currentUser?.is_super_admin &&
+    currentUser?.role !== "admin" &&
+    (!currentUser?.email?.trim() || !currentUser?.no_wa?.trim());
+
+  const targetSelector = currentStep?.targetSelector || "";
+  const fallbackSelector = currentStep?.fallbackSelector || "";
 
   // Reset langkah ke awal tiap kali tur dibuka atau peran berganti
   useEffect(() => {
     if (open) {
       setStepIndex(0);
+      setTargetRect(null);
+      setCardPos(null);
     }
   }, [open, role]);
 
-  const resolveVisibleTarget = useCallback((step: TourStepConfig): HTMLElement | null => {
-    if (typeof document === "undefined") return null;
-    const candidates = [step.targetSelector, step.fallbackSelector].filter(Boolean) as string[];
+  const resolveVisibleTarget = useCallback((): HTMLElement | null => {
+    if (typeof document === "undefined" || typeof window === "undefined") return null;
+    const candidates = [targetSelector, fallbackSelector].filter(Boolean);
     for (const sel of candidates) {
-      const el = document.querySelector<HTMLElement>(sel);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const style = window.getComputedStyle(el);
-      if (rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none") {
-        return el;
+      try {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        if (rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none") {
+          return el;
+        }
+      } catch {
+        // Abaikan selector tidak valid
       }
     }
     return null;
-  }, []);
+  }, [targetSelector, fallbackSelector]);
 
   const updatePosition = useCallback(() => {
     if (!open || typeof window === "undefined") return;
 
-    const el = resolveVisibleTarget(currentStep);
-    if (!el) {
-      setTargetRect(null);
-      setCardPos(null);
-      return;
-    }
-
-    const r = el.getBoundingClientRect();
-    const pad = 6;
-    const clampedTop = Math.max(4, r.top - pad);
-    const clampedLeft = Math.max(4, r.left - pad);
-    const clampedWidth = Math.min(window.innerWidth - clampedLeft - 4, r.width + pad * 2);
-    const clampedHeight = Math.min(window.innerHeight - clampedTop - 4, r.height + pad * 2);
-
-    const nextRect: TargetRect = {
-      top: clampedTop,
-      left: clampedLeft,
-      width: Math.max(24, clampedWidth),
-      height: Math.max(24, clampedHeight),
-    };
-    setTargetRect(nextRect);
-
-    // Hitung posisi kartu panduan agar tidak menutupi target & tidak keluar layar
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const cardW = Math.min(400, vw - 24);
-    const cardH = cardRef.current?.offsetHeight || 310;
-    const gap = 14;
-
-    let left = nextRect.left;
-    let top = nextRect.top + nextRect.height + gap;
-
-    // Jika target adalah sidebar tinggi di sisi kiri (desktop), tempatkan kartu di sebelah kanannya
-    const isTallLeftTarget = nextRect.left < 80 && nextRect.height > vh * 0.5 && vw >= 768;
-    if (isTallLeftTarget && nextRect.left + nextRect.width + gap + cardW <= vw - 12) {
-      left = nextRect.left + nextRect.width + gap;
-      top = Math.min(Math.max(84, nextRect.top + 32), vh - cardH - 16);
-    } else if (top + cardH > vh - 12) {
-      // Coba di atas target
-      const aboveTop = nextRect.top - cardH - gap;
-      if (aboveTop >= 12) {
-        top = aboveTop;
-      } else {
-        // Fallback aman di area bawah layar
-        top = Math.max(12, vh - cardH - 16);
+    try {
+      const el = resolveVisibleTarget();
+      if (!el) {
+        setTargetRect((prev) => (prev === null ? prev : null));
+        setCardPos((prev) => (prev === null ? prev : null));
+        return;
       }
-    }
 
-    // Pastikan left tetap di dalam layar
-    if (left + cardW > vw - 12) {
-      left = vw - cardW - 12;
-    }
-    if (left < 12) {
-      left = 12;
-    }
+      const r = el.getBoundingClientRect();
+      const pad = 6;
+      const clampedTop = Math.round(Math.max(4, r.top - pad));
+      const clampedLeft = Math.round(Math.max(4, r.left - pad));
+      const clampedWidth = Math.round(
+        Math.max(24, Math.min(window.innerWidth - clampedLeft - 4, r.width + pad * 2))
+      );
+      const clampedHeight = Math.round(
+        Math.max(24, Math.min(window.innerHeight - clampedTop - 4, r.height + pad * 2))
+      );
 
-    setCardPos({ top, left });
-  }, [open, currentStep, resolveVisibleTarget]);
+      const nextRect: TargetRect = {
+        top: clampedTop,
+        left: clampedLeft,
+        width: clampedWidth,
+        height: clampedHeight,
+      };
+      setTargetRect((prev) =>
+        prev &&
+        prev.top === nextRect.top &&
+        prev.left === nextRect.left &&
+        prev.width === nextRect.width &&
+        prev.height === nextRect.height
+          ? prev
+          : nextRect
+      );
+
+      // Hitung posisi kartu panduan agar tidak menutupi target & tidak keluar layar
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cardW = Math.min(400, vw - 24);
+      const cardH = cardRef.current?.offsetHeight || 310;
+      const gap = 14;
+
+      let left = nextRect.left;
+      let top = nextRect.top + nextRect.height + gap;
+
+      // Jika target adalah sidebar tinggi di sisi kiri (desktop), tempatkan kartu di sebelah kanannya
+      const isTallLeftTarget = nextRect.left < 80 && nextRect.height > vh * 0.5 && vw >= 768;
+      if (isTallLeftTarget && nextRect.left + nextRect.width + gap + cardW <= vw - 12) {
+        left = nextRect.left + nextRect.width + gap;
+        top = Math.min(Math.max(84, nextRect.top + 32), vh - cardH - 16);
+      } else if (top + cardH > vh - 12) {
+        const aboveTop = nextRect.top - cardH - gap;
+        if (aboveTop >= 12) {
+          top = aboveTop;
+        } else {
+          top = Math.max(12, vh - cardH - 16);
+        }
+      }
+
+      if (left + cardW > vw - 12) {
+        left = vw - cardW - 12;
+      }
+      if (left < 12) {
+        left = 12;
+      }
+
+      const nextPos = { top: Math.round(top), left: Math.round(left) };
+      setCardPos((prev) =>
+        prev && prev.top === nextPos.top && prev.left === nextPos.left ? prev : nextPos
+      );
+    } catch {
+      setTargetRect((prev) => (prev === null ? prev : null));
+      setCardPos((prev) => (prev === null ? prev : null));
+    }
+  }, [open, resolveVisibleTarget]);
 
   // Scroll target ke tampilan saat langkah berubah, lalu ukur ulang posisi
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open || typeof window === "undefined") return;
-    const el = resolveVisibleTarget(currentStep);
-    if (el) {
-      const r = el.getBoundingClientRect();
-      const inView = r.top >= 64 && r.bottom <= window.innerHeight - 24;
-      if (!inView && r.height < window.innerHeight * 0.85) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+    try {
+      const el = resolveVisibleTarget();
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const inView = r.top >= 64 && r.bottom <= window.innerHeight - 24;
+        if (!inView && r.height < window.innerHeight * 0.85) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
       }
+    } catch {
+      // Abaikan bila scrollIntoView gagal
     }
-    updatePosition();
-    const t1 = window.setTimeout(updatePosition, 180);
-    const t2 = window.setTimeout(updatePosition, 420);
+
+    const rafId = window.requestAnimationFrame(updatePosition);
+    const t1 = window.setTimeout(updatePosition, 200);
+    const t2 = window.setTimeout(updatePosition, 450);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open, stepIndex, currentStep, resolveVisibleTarget, updatePosition]);
+  }, [open, safeIndex, targetSelector, fallbackSelector, resolveVisibleTarget, updatePosition]);
 
   // Navigasi keyboard (Esc, panah kanan/kiri)
   useEffect(() => {
@@ -436,7 +482,7 @@ export default function InteractiveOnboardingTour({
                   {currentStep.category}
                 </span>
                 <span className="text-[11px] text-[var(--mcm-text-muted)] tabular-nums">
-                  &bull; Langkah {stepIndex + 1} dari {totalSteps}
+                  &bull; Langkah {safeIndex + 1} dari {totalSteps}
                 </span>
               </div>
               <p className="text-[12px] font-medium text-[var(--mcm-text-secondary)] truncate">
@@ -465,7 +511,7 @@ export default function InteractiveOnboardingTour({
               onClick={() => setStepIndex(idx)}
               tabIndex={-1}
               className={`h-1.5 flex-1 rounded-full transition-colors cursor-pointer ${
-                idx <= stepIndex ? "bg-[var(--mcm-primary)]" : "bg-[var(--mcm-border)]"
+                idx <= safeIndex ? "bg-[var(--mcm-primary)]" : "bg-[var(--mcm-border)]"
               }`}
               title={`Ke langkah ${idx + 1}: ${s.title}`}
             />
@@ -556,7 +602,7 @@ export default function InteractiveOnboardingTour({
           </div>
 
           <div className="flex items-center gap-2">
-            {stepIndex > 0 && (
+            {safeIndex > 0 && (
               <button
                 type="button"
                 onClick={() => setStepIndex((i) => Math.max(0, i - 1))}

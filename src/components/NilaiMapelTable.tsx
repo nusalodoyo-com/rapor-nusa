@@ -1614,13 +1614,14 @@ export default function NilaiMapelTable({
             )}
           </div>
 
-          {/* Aksi Langsung: Unduh Template & Impor Nilai (tidak tersembunyi di menu Lainnya) */}
+          {/* Aksi Langsung: Unduh Template (Biru) & Impor Nilai (Indigo) — warna kontras tinggi & mudah dibedakan */}
           {onDownloadTemplate && (
             <Button
               variant="secondary"
               size="sm"
               onClick={onDownloadTemplate}
-              leftIcon={<Download className="w-3.5 h-3.5 text-[var(--mcm-primary)]" aria-hidden="true" />}
+              leftIcon={<Download className="w-3.5 h-3.5 text-white" aria-hidden="true" />}
+              className="!bg-sky-700 hover:!bg-sky-800 !text-white !border-sky-700 font-semibold shadow-xs"
               title="Unduh template Excel (.xlsx) untuk mengisi nilai di komputer"
             >
               Unduh Template
@@ -1633,8 +1634,8 @@ export default function NilaiMapelTable({
               size="sm"
               disabled={readOnly}
               onClick={onOpenImport}
-              leftIcon={<Upload className="w-3.5 h-3.5 text-[var(--mcm-primary)]" aria-hidden="true" />}
-              className="border-[var(--mcm-primary-border)] bg-[var(--mcm-primary-soft)]/70 text-[var(--mcm-primary)] hover:bg-[var(--mcm-primary-soft)] font-semibold"
+              leftIcon={<Upload className="w-3.5 h-3.5 text-white" aria-hidden="true" />}
+              className="!bg-indigo-600 hover:!bg-indigo-700 !text-white !border-indigo-600 font-semibold shadow-xs disabled:!bg-slate-200 disabled:!text-slate-500 disabled:!border-slate-300"
               title={
                 readOnly
                   ? "Impor dinonaktifkan saat nilai terkunci/terkirim"
@@ -1645,7 +1646,7 @@ export default function NilaiMapelTable({
             </Button>
           )}
 
-          {/* Aksi Primer: Simpan Sekarang */}
+          {/* Aksi Primer: Simpan Sekarang (Hijau Emerald) */}
           <Button
             variant="primary"
             size="sm"
@@ -1658,7 +1659,7 @@ export default function NilaiMapelTable({
             Simpan Sekarang
           </Button>
 
-          {/* Menu Dropdown "Lainnya": Ekspor, Template RDM, Bobot, Self Report, Riwayat */}
+          {/* Menu Dropdown "Lainnya" (Abu-abu Netral Kontras Tinggi) */}
           <div className="relative" ref={moreMenuRef}>
             <Button
               variant="secondary"
@@ -1668,6 +1669,7 @@ export default function NilaiMapelTable({
               aria-haspopup="menu"
               leftIcon={<MoreVertical className="w-3.5 h-3.5" aria-hidden="true" />}
               rightIcon={<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />}
+              className="!bg-slate-100 hover:!bg-slate-200 !text-slate-900 !border-slate-300 font-semibold"
             >
               Lainnya
             </Button>

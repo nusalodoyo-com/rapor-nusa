@@ -169,7 +169,7 @@ export default function Navbar({
   };
 
   return (
-    <header className="bg-[var(--mcm-surface)]/95 backdrop-blur-xs border-b border-[var(--mcm-border)] sticky top-0 z-30 no-print">
+    <header className="bg-[var(--mcm-surface)]/95 backdrop-blur-xs border-b border-[var(--mcm-border)] shadow-[var(--mcm-shadow-xs)] sticky top-0 z-40 no-print">
       <div className="w-full px-3 sm:px-5 h-16 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Mobile Drawer Trigger + Brand Identity + Single MTs/MA Switcher (admin with access) */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">

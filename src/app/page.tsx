@@ -1365,7 +1365,7 @@ export default function HomePage() {
 
   return (
     <div className={`min-h-screen bg-[var(--mcm-bg)] flex flex-col ${isCetakRaporOpen ? "print:bg-white print:p-0 print:m-0" : ""}`}>
-      <div className="no-print">
+      <div className="sticky top-0 z-40 no-print">
         <Navbar
           currentUser={currentUser}
           currentConfig={activeCfg}

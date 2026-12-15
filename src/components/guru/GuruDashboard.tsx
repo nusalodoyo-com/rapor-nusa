@@ -2336,9 +2336,9 @@ export default function GuruDashboard({
                       <button
                         type="button"
                         onClick={handleBatalKirim}
-                        className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300 flex items-center gap-1"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white border border-amber-700 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <Unlock className="w-3.5 h-3.5 text-amber-700" />
+                        <Unlock className="w-3.5 h-3.5 text-white" />
                         <span>Buka Kunci</span>
                       </button>
                     </>
@@ -2372,15 +2372,15 @@ export default function GuruDashboard({
                   )}
                 </div>
 
-                {/* Aksi Langsung: Unduh Template & Impor Nilai (terbuka 1 klik tanpa dropdown bertumpuk) */}
+                {/* Aksi Langsung: Unduh Template (Biru) & Impor Nilai (Indigo) — warna kontras tinggi & mudah dibedakan */}
                 <div data-tour="guru-excel-actions" className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleDownloadTerintegrasi(true)}
-                    className="btn-secondary min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs flex items-center gap-1.5 font-semibold text-slate-800"
+                    className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg border border-sky-700 bg-sky-700 hover:bg-sky-800 text-white text-xs flex items-center gap-1.5 font-semibold shadow-xs transition-colors cursor-pointer"
                     title="Unduh template Excel (.xlsx) terintegrasi PH1–PH6, STS, dan SAS"
                   >
-                    <Download className="w-4 h-4 text-emerald-600" />
+                    <Download className="w-4 h-4 text-white shrink-0" />
                     <span>Unduh Template</span>
                   </button>
                   <button
@@ -2391,10 +2391,10 @@ export default function GuruDashboard({
                       if (activeStep !== 3) handleSetStep(3);
                       setIsImportModalOpen(true);
                     }}
-                    className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs rounded-lg border flex items-center gap-1.5 font-semibold transition-colors ${
+                    className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs rounded-lg border flex items-center gap-1.5 font-semibold shadow-xs transition-colors ${
                       isEffectiveLocked
-                        ? "opacity-50 cursor-not-allowed bg-slate-100 text-slate-400 border-slate-200"
-                        : "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300"
+                        ? "opacity-60 cursor-not-allowed bg-slate-200 text-slate-600 border-slate-300"
+                        : "bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700 cursor-pointer"
                     }`}
                     title={
                       isEffectiveLocked
@@ -2402,7 +2402,7 @@ export default function GuruDashboard({
                         : "Impor nilai siswa dari file Excel (.xlsx) dengan pratinjau aman"
                     }
                   >
-                    <Upload className="w-4 h-4 text-emerald-700" />
+                    <Upload className="w-4 h-4 shrink-0" />
                     <span>Impor Nilai</span>
                   </button>
                 </div>
@@ -2614,31 +2614,31 @@ export default function GuruDashboard({
                       <button
                         type="button"
                         onClick={() => void handleDownloadRdmKatrol("sumatif")}
-                        className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        className="px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-teal-700 bg-teal-700 text-white hover:bg-teal-800 shadow-xs transition-colors cursor-pointer"
                         title={`Unduh Template Nilai Sumatif RDM (SUM 1–15) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
                       >
-                        <Download className="w-4 h-4 text-emerald-700" />
+                        <Download className="w-4 h-4 text-white shrink-0" />
                         <span>Template RDM Sumatif (Katrol)</span>
-                        <span className="px-1.5 py-0.2 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-bold tabular-nums">
+                        <span className="px-1.5 py-0.5 rounded bg-teal-900/60 text-white border border-teal-400/50 text-[10px] font-bold tabular-nums">
                           KKM {activeKkm}
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDownloadRdmKatrol("sas")}
-                        className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                        className="px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-violet-700 bg-violet-700 text-white hover:bg-violet-800 shadow-xs transition-colors cursor-pointer"
                         title={`Unduh Template SAS RDM (SAS 1) dengan katrol otomatis di atas KKM ${activeKkm} (maks. 98)`}
                       >
-                        <Download className="w-4 h-4 text-teal-700" />
+                        <Download className="w-4 h-4 text-white shrink-0" />
                         <span>Template RDM SAS (Katrol)</span>
                       </button>
                       {!isAdminViewer && (
                         <button
                           type="button"
                           onClick={() => setIsSessionModalOpen(true)}
-                          className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-teal-200 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                          className="px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200 shadow-xs transition-colors cursor-pointer"
                         >
-                          <Layers className="w-4 h-4 text-teal-700" />
+                          <Layers className="w-4 h-4 text-amber-800 shrink-0" />
                           <span>Atur / Ubah Tugas Mengajar</span>
                         </button>
                       )}
