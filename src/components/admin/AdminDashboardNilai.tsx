@@ -632,14 +632,22 @@ export function AdminDashboardNilai({
 
   return (
     <div className="space-y-5">
-      {/* Toast Umpan Balik */}
+      {/* Floating Viewport Toast Umpan Balik */}
       {toast && (
-        <Toast
-          tone={toast.tone}
-          title={toast.title}
-          description={toast.description}
-          onClose={() => setToast(null)}
-        />
+        <div
+          role="region"
+          aria-live="polite"
+          aria-label="Notifikasi dashboard nilai"
+          className="fixed bottom-5 right-4 sm:right-6 z-[70] w-[min(25rem,calc(100vw-2rem))] no-print animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          <Toast
+            tone={toast.tone}
+            title={toast.title}
+            description={toast.description}
+            onClose={() => setToast(null)}
+            className="shadow-[var(--mcm-shadow-lg)] ring-1 ring-black/10 dark:ring-white/15"
+          />
+        </div>
       )}
 
       {/* Header Ringkas: 1 tombol primer + 1 tombol sekunder */}

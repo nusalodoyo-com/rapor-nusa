@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   MadrasahId,
   User,
@@ -326,7 +326,35 @@ export default function AdminDashboard({
   const [allSiswa, setAllSiswa] = useState<Siswa[]>([]);
   const [mapelList, setMapelList] = useState<Mapel[]>([]);
   const [ekskulList, setEkskulList] = useState<Ekskul[]>([]);
-  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [message, setMessageState] = useState<{
+    id: number;
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [justSavedSection, setJustSavedSection] = useState<string | null>(null);
+
+  const setMessage = useCallback(
+    (next: { type: "success" | "error"; text: string } | null) => {
+      if (!next) {
+        setMessageState(null);
+        return;
+      }
+      setMessageState({ id: Date.now() + Math.random(), ...next });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessageState(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  useEffect(() => {
+    if (!justSavedSection) return;
+    const timer = window.setTimeout(() => setJustSavedSection(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [justSavedSection]);
 
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
 
@@ -904,6 +932,7 @@ export default function AdminDashboard({
     });
     if (res.success) {
       setMessage({ type: "success", text: res.message });
+      setJustSavedSection("guru");
       setNewNama("");
       setNewNip("-");
       setNewUsername("");
@@ -983,6 +1012,7 @@ export default function AdminDashboard({
         setConfirmState(null);
         if (res.success) {
           refreshData(false);
+          setMessage({ type: "success", text: `Kata sandi ${t.nama_user} berhasil direset dan siap disalin.` });
           setResetPasswordModal({
             nama: t.nama_user,
             username: formatUsernameHandle(t.username),
@@ -1106,6 +1136,7 @@ export default function AdminDashboard({
         type: "success",
         text: `Berhasil menyimpan plotting ${mapel.nama_mapel} untuk ${guru.nama_user} di ${okCount} kelas.`,
       });
+      setJustSavedSection("plotting");
       setPlotSelectedClasses([]);
       refreshData(true);
     } else {
@@ -1191,6 +1222,7 @@ export default function AdminDashboard({
       guruId ? (g ? g.nama_user : "") : ""
     );
     setMessage({ type: "success", text: res.message });
+    setJustSavedSection("wali");
     refreshData(true);
   };
 
@@ -1454,6 +1486,10 @@ export default function AdminDashboard({
     const finalSwapOrder = currOrder === swapOrder ? index + 1 : currOrder;
     updateMapel(madrasahId, { ...curr, urutan: finalCurrOrder });
     updateMapel(madrasahId, { ...swap, urutan: finalSwapOrder });
+    setMessage({
+      type: "success",
+      text: `Urutan mata pelajaran "${curr.nama_mapel}" berhasil diperbarui.`,
+    });
     refreshData(true);
     onMasterDataUpdated?.();
   };
@@ -1485,6 +1521,7 @@ export default function AdminDashboard({
     });
     setMessage({ type: res.success ? "success" : "error", text: res.message });
     if (res.success) {
+      setJustSavedSection("ekskul");
       setNewEkskulNama("");
       setNewEkskulPembina("");
       refreshData(true);
@@ -1549,6 +1586,13 @@ export default function AdminDashboard({
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!cfgNamaKamad.trim() || !cfgKotaTgl.trim() || !cfgTglRapor.trim()) {
+      setMessage({
+        type: "error",
+        text: "Nama Kepala Madrasah, Kota / Tempat Rapor, dan Tanggal Cetak Rapor wajib diisi!",
+      });
+      return;
+    }
     const curPer = periods.find(p => p.id === activePeriodId) || effectiveActivePeriod;
     const updated: SchoolConfig = {
       ...config,
@@ -1561,7 +1605,11 @@ export default function AdminDashboard({
     };
     updateSchoolConfig(madrasahId, updated);
     onConfigUpdated(updated);
-    setMessage({ type: "success", text: "Pengaturan madrasah & periode aktif berhasil disimpan!" });
+    setJustSavedSection("config");
+    setMessage({
+      type: "success",
+      text: "Pengaturan madrasah (Kepala Madrasah, Kota, dan Tanggal Cetak Rapor) berhasil disimpan!",
+    });
     refreshData(true);
   };
 
@@ -1573,6 +1621,7 @@ export default function AdminDashboard({
     }
     const res = addAcademicYear(madrasahId, newYearInput);
     if (res.success) {
+      setJustSavedSection("tahun");
       setMessage({ type: "success", text: res.message });
       setPeriods(res.periods);
       onPeriodsUpdated?.(res.periods);
@@ -1637,6 +1686,7 @@ export default function AdminDashboard({
         localStorage.removeItem(`rapor_tenggat_${madrasahId}`);
       }
     }
+    setJustSavedSection("tenggat");
     setMessage({
       type: "success",
       text: cfgTenggatDate
@@ -1722,6 +1772,7 @@ export default function AdminDashboard({
       is_active: inputIsActive,
     });
     setIntegrationConfig(updated);
+    setJustSavedSection("integrasi");
     setMessage({ type: "success", text: "Konfigurasi target API SI-NUSA berhasil disimpan!" });
   };
 
@@ -1885,6 +1936,7 @@ export default function AdminDashboard({
   const handleCopySnippet = (codeText: string) => {
     navigator.clipboard.writeText(codeText);
     setCopiedSnippet(true);
+    setMessage({ type: "success", text: "Potongan kode integrasi disalin ke papan klip." });
     setTimeout(() => setCopiedSnippet(false), 2000);
   };
 
@@ -2427,14 +2479,23 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
           </div>
         </div>
 
-        {/* Toast Notifikasi Aksi */}
+        {/* Floating Viewport Toast Notifikasi Aksi Admin (selalu terlihat di mana pun posisi scroll / modal) */}
         {message && (
-          <Toast
-            tone={message.type === "success" ? "success" : "danger"}
-            title={message.type === "success" ? "Berhasil" : "Perlu Perhatian"}
-            description={message.text}
-            onClose={() => setMessage(null)}
-          />
+          <div
+            key={message.id}
+            role="region"
+            aria-live="polite"
+            aria-label="Notifikasi aksi admin"
+            className="fixed bottom-5 right-4 sm:right-6 z-[70] w-[min(25rem,calc(100vw-2rem))] no-print animate-in fade-in slide-in-from-bottom-2 duration-200"
+          >
+            <Toast
+              tone={message.type === "success" ? "success" : "danger"}
+              title={message.type === "success" ? "Tersimpan" : "Perlu Perhatian"}
+              description={message.text}
+              onClose={() => setMessage(null)}
+              className="shadow-[var(--mcm-shadow-lg)] ring-1 ring-black/10 dark:ring-white/15"
+            />
+          </div>
         )}
 
       {/* ================= TAB 1: DASHBOARD NILAI (AdminDashboardNilai) ================= */}
@@ -2625,7 +2686,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
-                    <span className="text-[12px] text-[var(--mcm-text-muted)] block">Titimangsa Rapor</span>
+                    <span className="text-[12px] text-[var(--mcm-text-muted)] block">Tanggal Cetak Rapor</span>
                     <span className="text-[14px] font-semibold text-[var(--mcm-text)]">
                       {config.kota_tanggal || "Blitar"}, {config.tanggal_rapor || "-"}
                     </span>
@@ -2658,8 +2719,14 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                       description="Tambahkan data siswa terlebih dahulu agar rombel muncul untuk pencetakan rapor."
                     />
                   )}
-                  <Button variant="secondary" onClick={() => setActiveTab("pengaturan")}>
-                    Ubah Titimangsa & TTD
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setActiveTab("pengaturan");
+                      setPengaturanSubTab("umum");
+                    }}
+                  >
+                    Ubah Tanggal Cetak &amp; TTD
                   </Button>
                 </div>
               </Card>
@@ -2724,7 +2791,10 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => refreshData(true)}
+                  onClick={() => {
+                    refreshData(true);
+                    setMessage({ type: "success", text: "Data audit pembobotan & rumus berhasil disegarkan." });
+                  }}
                   aria-label="Segarkan Data Pembobotan"
                   leftIcon={<RefreshCw className="w-4 h-4" />}
                 >
@@ -3429,9 +3499,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 />
               </FormField>
 
-              <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
-                Simpan Akun Guru
-              </Button>
+              <div className="space-y-2">
+                <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
+                  Simpan Akun Guru
+                </Button>
+                {justSavedSection === "guru" && (
+                  <Badge kind="status" tone="success" className="w-full justify-center">
+                    Akun guru tersimpan
+                  </Badge>
+                )}
+              </div>
             </form>
           </Card>
 
@@ -4005,9 +4082,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                 </div>
               </div>
 
-              <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
-                Simpan Plotting {plotSelectedClasses.length > 0 ? `(${plotSelectedClasses.length} Kelas)` : ""}
-              </Button>
+              <div className="space-y-2">
+                <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
+                  Simpan Plotting {plotSelectedClasses.length > 0 ? `(${plotSelectedClasses.length} Kelas)` : ""}
+                </Button>
+                {justSavedSection === "plotting" && (
+                  <Badge kind="status" tone="success" className="w-full justify-center">
+                    Plotting mengajar tersimpan
+                  </Badge>
+                )}
+              </div>
             </form>
           </Card>
 
@@ -4203,9 +4287,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                     />
                   )}
 
-                  <Button type="submit" variant="primary" className="w-full" leftIcon={<Check className="w-4 h-4" />}>
-                    Simpan Wali Kelas
-                  </Button>
+                  <div className="space-y-2">
+                    <Button type="submit" variant="primary" className="w-full" leftIcon={<Check className="w-4 h-4" />}>
+                      Simpan Wali Kelas
+                    </Button>
+                    {justSavedSection === "wali" && (
+                      <Badge kind="status" tone="success" className="w-full justify-center">
+                        Wali kelas tersimpan
+                      </Badge>
+                    )}
+                  </div>
                 </form>
               </Card>
 
@@ -4989,9 +5080,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                       ))}
                     </datalist>
                   </FormField>
-                  <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
-                    Simpan Ekstrakurikuler
-                  </Button>
+                  <div className="space-y-2">
+                    <Button type="submit" variant="primary" className="w-full" leftIcon={<Plus className="w-4 h-4" />}>
+                      Simpan Ekstrakurikuler
+                    </Button>
+                    {justSavedSection === "ekskul" && (
+                      <Badge kind="status" tone="success" className="w-full justify-center">
+                        Ekstrakurikuler tersimpan
+                      </Badge>
+                    )}
+                  </div>
                 </form>
               </Card>
 
@@ -5443,13 +5541,16 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   <Button type="submit" variant="secondary" leftIcon={<Plus className="w-4 h-4" />}>
                     Daftarkan Tahun Ajaran
                   </Button>
+                  {justSavedSection === "tahun" && (
+                    <Badge kind="status" tone="success">Tahun ajaran tersimpan</Badge>
+                  )}
                 </form>
               </Card>
 
-              {/* Profil Pimpinan & Titimangsa */}
+              {/* Profil Pimpinan & Tanggal Cetak Rapor */}
               <Card variant="default" className="space-y-4">
                 <CardHeader
-                  title={`Profil Pimpinan & Titimangsa Rapor (${config.jenjang})`}
+                  title={`Profil Pimpinan & Tanggal Cetak Rapor (${config.jenjang})`}
                   description="Data ini dicetak resmi pada halaman cover, biodata, leger, dan rapor siswa."
                 />
                 <form onSubmit={handleSaveConfig} className="space-y-4">
@@ -5483,7 +5584,12 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                         className={getFormInputClass(false)}
                       />
                     </FormField>
-                    <FormField id="cfg-tgl-rapor" label="Tanggal Titimangsa Rapor" required>
+                    <FormField
+                      id="cfg-tgl-rapor"
+                      label="Tanggal Cetak Rapor"
+                      helper="Ditampilkan pada kolom pengesahan cetak rapor (mis. 28 Desember 2026)."
+                      required
+                    >
                       <input
                         id="cfg-tgl-rapor"
                         type="text"
@@ -5494,8 +5600,13 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                       />
                     </FormField>
                   </div>
-                  <div className="flex justify-end pt-2 border-t border-[var(--mcm-border)]">
-                    <Button type="submit" variant="primary">
+                  <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-[var(--mcm-border)]">
+                    {justSavedSection === "config" && (
+                      <Badge kind="status" tone="success">
+                        Pengaturan tersimpan
+                      </Badge>
+                    )}
+                    <Button type="submit" variant="primary" leftIcon={<Check className="w-4 h-4" />}>
                       Simpan Pengaturan Madrasah
                     </Button>
                   </div>
@@ -5619,8 +5730,8 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                     className={getFormInputClass(false)}
                   />
                 </FormField>
-                <div className="flex items-center gap-2">
-                  <Button type="submit" variant="primary">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="submit" variant="primary" leftIcon={<Check className="w-4 h-4" />}>
                     Simpan Tenggat
                   </Button>
                   {cfgTenggatDate && (
@@ -5631,11 +5742,17 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                         if (typeof window !== "undefined") {
                           localStorage.removeItem(`rapor_tenggat_${madrasahId}`);
                         }
+                        setJustSavedSection("tenggat");
                         setMessage({ type: "success", text: "Tenggat pengisian nilai dihapus." });
                       }}
                     >
                       Hapus Tenggat
                     </Button>
+                  )}
+                  {justSavedSection === "tenggat" && (
+                    <Badge kind="status" tone="success">
+                      Tenggat tersimpan
+                    </Badge>
                   )}
                 </div>
               </form>
@@ -5807,7 +5924,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   />
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--mcm-border)]">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--mcm-border)]">
                   <Button type="submit" variant="primary" leftIcon={<Check className="w-4 h-4" />}>
                     Simpan Konfigurasi
                   </Button>
@@ -5819,6 +5936,11 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
                   >
                     Uji Koneksi
                   </Button>
+                  {justSavedSection === "integrasi" && (
+                    <Badge kind="status" tone="success">
+                      Konfigurasi tersimpan
+                    </Badge>
+                  )}
                 </div>
               </form>
             </Card>
