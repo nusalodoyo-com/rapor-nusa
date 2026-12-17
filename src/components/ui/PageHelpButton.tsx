@@ -49,6 +49,36 @@ const PAGE_HELP_TIPS: Record<OnboardingRoleKey, { title: string; items: string[]
 const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
   guru: [
     {
+      question: "Bagaimana cara kerja auto-save, draf lokal, dan sinkronisasi ke server?",
+      answer:
+        "Setiap kali Anda mengetik nilai, aplikasi langsung menyimpan salinan aman di browser perangkat Anda (Draf Lokal) dalam sekejap. Setelah Anda berhenti mengetik selama 9 detik, menekan tombol Simpan Sekarang, atau berpindah halaman/kelas, barulah perubahan dikirim ke server pusat (database D1). Dengan cara ini, aplikasi lebih ringan, hemat kuota server, dan ketikan Anda tidak mudah hilang.",
+    },
+    {
+      question: "Apa bedanya status 'Draf Lokal', 'Tersimpan di Server', dan 'Menunggu Sinkron ke Server'?",
+      answer:
+        "• Draf Lokal (biru): nilai baru saja diamankan di browser perangkat ini dan sedang menunggu jeda 9 detik untuk dikirim ke server.\n• Tersimpan di Server (hijau): data sudah benar-benar masuk dan dikonfirmasi oleh server pusat.\n• Menunggu Sinkron ke Server (kuning): pengiriman ke server tertunda karena internet putus atau server sedang sibuk/limit, namun nilai Anda tetap aman di perangkat ini.",
+    },
+    {
+      question: "Mengapa hanya nilai siswa yang berubah yang dikirim ke server?",
+      answer:
+        "Agar proses simpan cepat dan server kuat dipakai puluhan guru secara bersamaan, sistem otomatis membandingkan data baru dengan data terakhir di server. Jika Anda hanya mengubah nilai 1–2 siswa dari 45 siswa, hanya 1–2 baris itu yang dikirim—baris yang tidak berubah atau masih kosong dilewati dengan aman.",
+    },
+    {
+      question: "Apa yang terjadi jika internet putus atau server sibuk saat saya input nilai?",
+      answer:
+        "Ketikan Anda tidak hilang karena langsung disimpan ke Draf Lokal di browser perangkat ini dan indikator berubah menjadi kuning 'Menunggu Sinkron ke Server'. Anda bisa langsung klik 'Ekspor Excel Cadangan' untuk menyimpan file backup di laptop/HP, lalu klik 'Kirim Ulang' saat internet atau server sudah normal kembali.",
+    },
+    {
+      question: "Bagaimana cara memulihkan draf jika halaman tidak sengaja tertutup atau di-reload?",
+      answer:
+        "Saat Anda membuka kembali kelas dan mata pelajaran yang sama di perangkat tersebut, akan muncul kotak peringatan 'Draf Lokal Ditemukan'. Klik 'Pulihkan Draf & Kirim Ulang' untuk mengembalikan nilai dan mengirimkannya ke server, klik 'Ekspor Draf ke Excel' jika ingin menyimpannya dulu sebagai cadangan, atau klik 'Gunakan Data Server' jika ingin memakai data terbaru dari server.",
+    },
+    {
+      question: "Apa bedanya status 'Draf Lengkap' dan 'Terkirim' ke Wali Kelas?",
+      answer:
+        "Draf Lengkap artinya seluruh nilai siswa (100%) sudah terisi dan sudah bisa dilihat Wali Kelas di pratinjau rapor, tetapi tabel nilai masih terbuka (belum dikunci) sehingga rawan berubah. Status Terkirim artinya Anda sudah menyelesaikan Langkah 5 (Finalisasi & Kirim): nilai dikunci aman sehingga Wali Kelas dapat mencetak rapor resmi tanpa khawatir angka berubah. Alur yang benar: Isi/Impor Nilai → Cek Capaian → Klik Finalisasi & Kirim di Langkah 5.",
+    },
+    {
       question: "Kenapa setelah saya ubah KKTP jadi 70, KKM Standar tetap 80? Apakah nilai siswa berubah?",
       answer:
         "KKM Standar (75 untuk Matematika, IPA, B. Indonesia, B. Inggris; 80 untuk mapel lainnya) adalah acuan resmi madrasah untuk rapor dan katrol RDM, sehingga tetap tidak berubah. KKTP yang Anda ubah hanya mengatur batas Tuntas atau Remedial di kelas Anda, tanpa mengubah angka nilai murni siswa.",
@@ -57,11 +87,6 @@ const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
       question: "Apa bedanya Nilai Murni dan Nilai Olahan?",
       answer:
         "Nilai Murni adalah hasil hitung langsung dari PH, STS, dan SAS sesuai bobot apa adanya. Nilai Olahan adalah nilai yang disesuaikan agar memenuhi KKM Standar saat seluruh komponen berbobot sudah terisi—dipakai untuk kebutuhan rapor/RDM sementara nilai asli siswa tetap tercatat di Nilai Murni.",
-    },
-    {
-      question: "Apa bedanya status Draft dan Terkirim ke Wali Kelas?",
-      answer:
-        "Status Draft berarti nilai masih Anda kerjakan dan bebas diubah, namun belum ditandai selesai untuk Wali Kelas. Saat Anda menekan Kirim ke Wali Kelas, status berubah menjadi Terkirim dan tabel nilai dikunci agar aman ketika rapor dicetak.",
     },
     {
       question: "Kenapa deskripsi capaian kompetensi tidak berubah otomatis saat nilai diedit?",
@@ -86,9 +111,19 @@ const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
   ],
   wali: [
     {
+      question: "Harus 'Terkirim' atau cukup 'Draf Lengkap'? Kenapa nilai 'Draf Lengkap' sudah tampil di Cetak Rapor?",
+      answer:
+        "Untuk cetak rapor resmi, semua mata pelajaran wajib berstatus 'Terkirim'. Nilai berstatus 'Draf Lengkap' memang sudah 100% terisi sehingga otomatis muncul di pratinjau Cetak Rapor agar mudah diperiksa, tetapi guru mapel belum menekan tombol Kirim & Kunci di Langkah 5—artinya nilai masih bisa berubah sewaktu-waktu. Klik tombol 'Minta Finalisasi' pada mapel Draf Lengkap agar guru segera mengunci nilainya sebelum rapor dicetak resmi.",
+    },
+    {
       question: "Kenapa masih ada mapel yang kosong di kelas saya?",
       answer:
-        "Biasanya guru mata pelajaran belum selesai mengisi atau belum menekan Kirim ke Wali Kelas, atau mapel tersebut belum dihubungkan ke guru pengampu oleh Admin. Klik tombol Ingatkan pada mapel yang sudah ada gurunya, atau hubungi Admin jika statusnya Belum Ada Guru.",
+        "Biasanya guru mata pelajaran belum selesai mengisi atau belum menekan Kirim ke Wali Kelas, atau mapel tersebut belum dihubungkan ke guru pengampu oleh Admin. Klik tombol Ingatkan / Minta Finalisasi pada mapel yang sudah ada gurunya, atau hubungi Admin jika statusnya Belum Ada Guru.",
+    },
+    {
+      question: "Bagaimana cara kerja simpan otomatis absensi & catatan wali jika koneksi terganggu?",
+      answer:
+        "Setiap perubahan langsung diamankan ke Draf Lokal di browser perangkat Anda dan dikirim ke server setelah jeda 9 detik (hanya baris siswa yang berubah saja yang dikirim). Jika internet/server bermasalah, status berubah menjadi kuning 'Menunggu Sinkron ke Server'—klik 'Ekspor Excel Cadangan' untuk menyimpan backup dan 'Kirim Ulang' saat koneksi pulih.",
     },
     {
       question: "Kenapa data Ekstrakurikuler di Ruang Wali bersifat baca-saja?",
@@ -101,17 +136,27 @@ const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
         "Sesuai kebijakan madrasah, hanya Peringkat 1 sampai 10 yang ditampilkan di Leger maupun cetakan rapor. Siswa di luar 10 besar tetap dihitung nilai rata-ratanya, namun kolom peringkatnya ditampilkan tanda \"-\".",
     },
     {
-      question: "Apakah data absensi, sikap, dan catatan wali tersimpan otomatis?",
-      answer:
-        "Ya. Setiap perubahan pada absensi, sikap (P5RA), maupun catatan wali akan tersimpan otomatis beberapa saat setelah Anda berhenti mengetik (perhatikan tanda Tersimpan otomatis). Anda juga tetap bisa menekan tombol Simpan kapan saja.",
-    },
-    {
       question: "Bisa cetak rapor satu siswa saja atau langsung seluruh kelas?",
       answer:
         "Keduanya bisa. Di langkah Cetak & Leger, pilih Cetak 1 Siswa untuk mencetak rapor per anak (termasuk sampul atau lembar P5RA), atau pilih Cetak Seluruh Kelas untuk mencetak seluruh rapor kelas sekaligus dalam format A4.",
     },
   ],
   admin: [
+    {
+      question: "Bagaimana mekanisme penyimpanan nilai, draf lokal, dan efisiensi kuota database D1?",
+      answer:
+        "Aplikasi memisahkan Draf Lokal (disimpan instan di browser guru/wali) dari pengiriman ke database D1 (dikirim setelah jeda 9 detik, klik Simpan Sekarang, atau pindah menu). Hanya baris siswa yang benar-benar berubah yang dikirim (dirty-row diff) dan baris kosong dilewati, sehingga beban penulisan D1 jauh lebih hemat dan aman dipakai input massal.",
+    },
+    {
+      question: "Apa yang harus Admin lakukan jika terjadi gangguan jaringan atau batas kuota harian D1?",
+      answer:
+        "Data yang sudah masuk D1 tetap aman dan tidak hilang. Guru yang sedang mengetik akan melihat status kuning 'Menunggu Sinkron ke Server' karena nilainya diamankan di Draf Lokal perangkat masing-masing. Arahkan guru untuk klik 'Ekspor Excel Cadangan' sebelum menutup browser, lalu klik 'Kirim Ulang' (atau pulihkan draf saat membuka ulang) begitu layanan/kuota D1 pulih.",
+    },
+    {
+      question: "Apa alur kerja resmi dari Guru Mapel → Wali Kelas → Admin sebelum cetak rapor?",
+      answer:
+        "1) Admin melengkapi data siswa, guru, mapel, plotting, wali kelas, dan tanggal cetak rapor. 2) Guru Mapel mengisi/mengimpor nilai lalu wajib menyelesaikan Langkah 5 (Finalisasi & Kirim) agar status berubah dari 'Draf Lengkap' menjadi 'Terkirim' (terkunci). 3) Wali Kelas melengkapi absensi, sikap, catatan wali, dan memastikan semua mapel berstatus Terkirim sebelum mencetak rapor resmi atau mengunduh Leger.",
+    },
     {
       question: "Apa bedanya KKM Standar (75/80) dengan KKTP yang diatur Guru?",
       answer:
@@ -325,7 +370,7 @@ export function PageHelpButton({ role, onReplayOnboarding, inverted = false }: P
                           id={panelId}
                           role="region"
                           aria-labelledby={btnId}
-                          className="px-4 pb-3.5 pt-2 text-[12.5px] leading-relaxed text-[var(--mcm-text-secondary)] bg-[var(--mcm-surface-muted)]/60 border-t border-[var(--mcm-border)]/70"
+                          className="px-4 pb-3.5 pt-2 text-[12.5px] leading-relaxed whitespace-pre-line text-[var(--mcm-text-secondary)] bg-[var(--mcm-surface-muted)]/60 border-t border-[var(--mcm-border)]/70"
                         >
                           {faq.answer}
                         </div>

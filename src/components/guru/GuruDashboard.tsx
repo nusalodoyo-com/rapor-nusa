@@ -421,10 +421,24 @@ export default function GuruDashboard({
   } | null>(null);
 
   // Konfirmasi via ConfirmDialog bila ada perubahan yang belum sempat tersimpan sebelum ganti kelas/mapel/tab
+  const tableFlushRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  const handleRegisterTableFlush = useCallback((fn: (() => Promise<boolean>) | null) => {
+    tableFlushRef.current = fn;
+  }, []);
+
   const runIfCleanOrConfirm = useCallback(
     (action: () => void) => {
       if (!isTableDirty && !isCapaianDirty) {
         action();
+        return;
+      }
+      if (isTableDirty && tableFlushRef.current) {
+        // Flush draf lokal + sinkronkan perubahan ke server saat guru berpindah langkah/halaman
+        void tableFlushRef.current().finally(() => {
+          setIsTableDirty(false);
+          action();
+        });
         return;
       }
       setConfirmDialog({
@@ -1104,17 +1118,17 @@ export default function GuruDashboard({
     }
   };
 
-  // Simpan Nilai Mapel (mendukung mode silent untuk auto-save & guard status terkunci)
+  // Simpan Nilai Mapel (mendukung mode silent untuk auto-save, dirty-row diff, & status sync jujur)
   const handleSaveNilai = useCallback(
-    (items: NilaiMapelItem[], options?: { silent?: boolean }): boolean => {
-      if (!selectedKelas || !selectedKodeMapel) return false;
+    (items: NilaiMapelItem[], options?: { silent?: boolean }) => {
+      if (!selectedKelas || !selectedKodeMapel) return false as const;
 
       if (isEffectiveLocked) {
         setNotification({
           type: "error",
           message: "Gagal menyimpan: Nilai kelas ini sedang terkunci/terkirim ke Wali Kelas.",
         });
-        return false;
+        return false as const;
       }
 
       setIsSaving(true);
@@ -1139,17 +1153,37 @@ export default function GuruDashboard({
             selectedKodeMapel
           );
           setDataNilai(reloaded);
-          setIsTableDirty(false);
           setIsCapaianDirty(false);
-          setNotification({
-            type: "success",
-            message: "Nilai & Capaian Kompetensi berhasil disimpan sebagai draf aman.",
-          });
+          if (res.syncPromise) {
+            void res.syncPromise.then((syncRes) => {
+              if (syncRes.ok) {
+                setIsTableDirty(false);
+                setNotification({
+                  type: "success",
+                  message:
+                    res.changedCount && res.changedCount > 0
+                      ? `${res.changedCount} perubahan nilai siswa berhasil tersinkron ke server.`
+                      : "Semua nilai sudah tersinkron dengan server.",
+                });
+              } else {
+                setNotification({
+                  type: "error",
+                  message: `Menunggu sinkron ke server (${syncRes.message || "gangguan jaringan/kuota"}). Nilai tetap aman di draf lokal perangkat ini — gunakan tombol Kirim Ulang atau Ekspor Excel Cadangan.`,
+                });
+              }
+            });
+          } else {
+            setIsTableDirty(false);
+            setNotification({
+              type: "success",
+              message: res.message,
+            });
+          }
         }
-        return true;
+        return res;
       } else {
         setNotification({ type: "error", message: res.message });
-        return false;
+        return false as const;
       }
     },
     [selectedKelas, selectedKodeMapel, isEffectiveLocked, madrasahId, tahun, semester, bobot]
@@ -1298,20 +1332,26 @@ export default function GuruDashboard({
   };
 
   // Unduh Excel Format Standar
-  const handleDownloadExcel = (includeScores: boolean = false) => {
+  const handleDownloadExcel = (includeScores: boolean = false, overrideData?: NilaiMapelItem[]) => {
     if (!activeMapelObj || !selectedKelas) return;
-    const freshData = getNilaiByKelasMapel(
-      madrasahId,
-      tahun,
-      semester,
-      selectedKelas,
-      selectedKodeMapel
-    );
+    const sourceData =
+      overrideData && overrideData.length > 0
+        ? overrideData
+        : (() => {
+            const freshData = getNilaiByKelasMapel(
+              madrasahId,
+              tahun,
+              semester,
+              selectedKelas,
+              selectedKodeMapel
+            );
+            return freshData.length > 0 ? freshData : dataNilai;
+          })();
     downloadExcelMapel(
       selectedKelas,
       selectedKodeMapel,
       activeMapelObj.nama,
-      freshData.length > 0 ? freshData : dataNilai,
+      sourceData,
       { includeExistingScores: includeScores }
     );
     setIsExcelDropdownOpen(false);
@@ -3153,6 +3193,31 @@ export default function GuruDashboard({
                   </div>
                 </div>
 
+                {/* Pengingat Finalisasi: Nilai 100% terisi (Draf Lengkap) tetapi belum dikunci untuk Wali Kelas */}
+                {!statusKirim.is_sent && classStats.total > 0 && classStats.graded >= classStats.total && (
+                  <div className="p-3.5 rounded-[var(--mcm-radius-md)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] text-[var(--mcm-info-text)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-0.5">
+                        <p className="font-bold">
+                          Status saat ini: Draf Lengkap ({classStats.graded}/{classStats.total} siswa) — Belum Dikunci
+                        </p>
+                        <p className="opacity-90 leading-relaxed">
+                          Nilai sudah tampil di pratinjau rapor Wali Kelas, namun <strong>masih bisa berubah</strong> sampai Anda menekan <strong>Kirim ke Wali Kelas</strong> di Langkah 5. Segera finalisasi jika nilai sudah pasti.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleSetStep(5)}
+                      rightIcon={<ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />}
+                    >
+                      Ke Langkah 5: Finalisasi
+                    </Button>
+                  </div>
+                )}
+
                 {/* Tabel Utama Penilaian PH1–PH6 */}
                 <NilaiMapelTable
                   initialData={dataNilai}
@@ -3160,6 +3225,7 @@ export default function GuruDashboard({
                   onKirimNilai={handleKirimNilai}
                   onBatalKirim={handleBatalKirim}
                   onDirtyChange={setIsTableDirty}
+                  onRegisterFlush={handleRegisterTableFlush}
                   isSaving={isSaving}
                   bobot={bobot}
                   readOnly={isEffectiveLocked}
@@ -3176,7 +3242,7 @@ export default function GuruDashboard({
                   onDownloadRdmKatrol={handleDownloadRdmKatrol}
                   onOpenImport={() => setIsImportModalOpen(true)}
                   onDownloadTemplate={() => handleDownloadTerintegrasi(true)}
-                  onExportExcel={() => handleDownloadExcel(true)}
+                  onExportExcel={(overrideRows) => handleDownloadExcel(true, overrideRows)}
                   onOpenHistory={() => setIsHistoryModalOpen(true)}
                 />
 

@@ -10,6 +10,7 @@ import {
   getNilaiP5RA,
   saveUserTtd,
   getWaliKelasByKelas,
+  getRekapKirimNilaiKelas,
 } from "@/lib/storage";
 import { getFaseFromKelas, isSameKelas } from "@/lib/grading";
 
@@ -75,6 +76,13 @@ export default function CetakRaporModal({
     () => (Array.isArray(leggerData?.mapel) ? leggerData.mapel : []),
     [leggerData]
   );
+
+  // Deteksi mapel yang sudah ada nilainya namun masih berstatus Draf (belum difinalisasi/dikunci guru)
+  const unfinalizedDraftMapels = useMemo(() => {
+    if (!isOpen || !kelas || !config?.id) return [];
+    const rekap = getRekapKirimNilaiKelas(config.id, kelas, tahun, semester);
+    return rekap.filter((r) => !r.is_sent).map((r) => r.mapel.nama_mapel);
+  }, [isOpen, config?.id, kelas, tahun, semester]);
 
   // Reset selectedNis saat modal dibuka, ganti kelas, ganti leggerData, atau menerima initialNis
   useEffect(() => {
@@ -872,6 +880,16 @@ export default function CetakRaporModal({
               )}
             </div>
           </div>
+
+          {unfinalizedDraftMapels.length > 0 && (
+            <div className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-[11px] flex items-start gap-2">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+              <span>
+                <strong>Catatan Pratinjau ({unfinalizedDraftMapels.length} mapel belum dikunci):</strong>{" "}
+                Nilai berstatus <em>Draf Lengkap</em> memang sudah tampil di pratinjau rapor ini agar mudah diperiksa, tetapi masih dapat berubah jika guru mengedit ulang. Pastikan semua guru menekan <strong>Kirim ke Wali Kelas</strong> (status <em>Terkirim</em>) sebelum mencetak rapor resmi.
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Modal Printable Sheet */}

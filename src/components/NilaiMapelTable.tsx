@@ -37,8 +37,17 @@ import {
   Table2,
   ChevronDown,
 } from "lucide-react";
-import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig } from "@/lib/storage";
+import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig, type D1SyncResult } from "@/lib/storage";
 import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
+import {
+  buildNilaiDraftKey,
+  computeNilaiFingerprint,
+  areNilaiBatchesEquivalent,
+  saveLocalDraft,
+  loadLocalDraft,
+  clearLocalDraft,
+  type LocalDraftEnvelope,
+} from "@/lib/localDraft";
 import { downloadTemplateRdmSiapUnggah } from "@/lib/excel/excelHandler";
 import { Badge, Button, EmptyState, HelpTooltip } from "@/components/ui";
 
@@ -280,12 +289,24 @@ const DebouncedTextInput = memo(function DebouncedTextInput({
   );
 });
 
+export type SaveNilaiResult =
+  | boolean
+  | void
+  | {
+      success: boolean;
+      message?: string;
+      changedCount?: number;
+      skippedCount?: number;
+      syncPromise?: Promise<D1SyncResult>;
+    };
+
 interface Props {
   initialData: NilaiMapelItem[];
-  onSave: (data: NilaiMapelItem[], options?: { silent?: boolean }) => boolean | void;
+  onSave: (data: NilaiMapelItem[], options?: { silent?: boolean }) => SaveNilaiResult;
   onKirimNilai?: (latestData?: NilaiMapelItem[]) => void;
   onBatalKirim?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onRegisterFlush?: (flushFn: (() => Promise<boolean>) | null) => void;
   isSaving: boolean;
   bobot?: BobotNilai;
   readOnly?: boolean;
@@ -300,7 +321,7 @@ interface Props {
   onDownloadRdmKatrol?: (format?: "sumatif" | "sas" | "rekap_lm") => void;
   onOpenImport?: () => void;
   onDownloadTemplate?: () => void;
-  onExportExcel?: () => void;
+  onExportExcel?: (overrideData?: NilaiMapelItem[]) => void;
   onOpenHistory?: () => void;
 }
 
@@ -310,6 +331,7 @@ export default function NilaiMapelTable({
   onKirimNilai,
   onBatalKirim,
   onDirtyChange,
+  onRegisterFlush,
   isSaving,
   bobot,
   readOnly = false,
@@ -398,10 +420,17 @@ export default function NilaiMapelTable({
     };
   }, [isMoreMenuOpen]);
 
-  // Status Penyimpanan: 'idle' | 'saved' | 'saving' | 'unsaved' | 'error'
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "unsaved" | "error">("idle");
+  // Status Penyimpanan Jujur:
+  // 'idle' | 'local_saved' (draf lokal tersimpan, menunggu jeda sync) | 'saving' | 'saved' (server terkonfirmasi) | 'pending_sync' (gagal sync server, aman di draf lokal)
+  const [saveStatus, setSaveStatus] = useState<"idle" | "local_saved" | "saving" | "saved" | "pending_sync">("idle");
   const [lastSavedTime, setLastSavedTime] = useState<string>("");
+  const [lastLocalDraftTime, setLastLocalDraftTime] = useState<string>("");
+  const [syncErrorMessage, setSyncErrorMessage] = useState<string>("");
   const [isDirty, setIsDirty] = useState(false);
+  const [recoverableDraft, setRecoverableDraft] = useState<{
+    draft: LocalDraftEnvelope<NilaiMapelItem>;
+    hasServerChanged: boolean;
+  } | null>(null);
 
   // Modal Konfirmasi Kirim Nilai
   const [isConfirmKirimOpen, setIsConfirmKirimOpen] = useState(false);
@@ -423,8 +452,33 @@ export default function NilaiMapelTable({
   // Input references map untuk navigasi keyboard panah & enter
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncInFlightRef = useRef<boolean>(false);
+  const queuedSyncAfterFlightRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const contextKey = `${madrasahId}|${tahun}|${semester}|${kelas}|${kodeMapel}`;
+  const draftKey = useMemo(
+    () =>
+      kelas && kodeMapel
+        ? buildNilaiDraftKey(madrasahId, tahun, semester, kelas, kodeMapel)
+        : "",
+    [madrasahId, tahun, semester, kelas, kodeMapel]
+  );
   const lastContextKeyRef = useRef<string>(contextKey);
+  const serverFingerprintRef = useRef<string>("");
+  const latestStateRef = useRef<{
+    isDirty: boolean;
+    readOnly: boolean;
+    draftKey: string;
+    saveStatus: "idle" | "local_saved" | "saving" | "saved" | "pending_sync";
+    buildPayload: () => NilaiMapelItem[];
+    onSave: Props["onSave"];
+    madrasahId: MadrasahId;
+    tahun: string;
+    semester: string;
+    kelas: string;
+    kodeMapel: string;
+  } | null>(null);
 
   // Muat preferensi view mode dari localStorage
   useEffect(() => {
@@ -462,25 +516,81 @@ export default function NilaiMapelTable({
     }
   }, [madrasahId, kodeMapel, kelas, tahun, semester, namaMapel]);
 
-  // Sinkronkan data & materi saat initialData / konteks berubah
+  // Sinkronkan data & materi saat initialData / konteks berubah + cek pemulihan draf lokal
   useEffect(() => {
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
+    if (localDraftTimerRef.current) {
+      clearTimeout(localDraftTimerRef.current);
+      localDraftTimerRef.current = null;
+    }
 
     const isContextChanged = lastContextKeyRef.current !== contextKey;
     if (isContextChanged) {
+      // Flush draf lokal & sync dari konteks sebelumnya jika masih dirty sebelum berpindah
+      const prev = latestStateRef.current;
+      if (prev && prev.isDirty && !prev.readOnly && prev.draftKey) {
+        try {
+          const prevPayload = prev.buildPayload();
+          saveLocalDraft({
+            version: 1,
+            kind: "nilai",
+            contextKey: prev.draftKey,
+            madrasahId: prev.madrasahId,
+            tahun: prev.tahun,
+            semester: prev.semester,
+            kelas: prev.kelas,
+            kodeMapel: prev.kodeMapel,
+            savedAt: new Date().toISOString(),
+            baseFingerprint: serverFingerprintRef.current,
+            syncState: "local_only",
+            items: prevPayload,
+          });
+          prev.onSave(prevPayload, { silent: true });
+        } catch {
+          // Non-blocking saat pindah konteks
+        }
+      }
+
       lastContextKeyRef.current = contextKey;
       setLastSavedTime("");
+      setLastLocalDraftTime("");
+      setSyncErrorMessage("");
       setSaveStatus("idle");
       setUndoStack([]);
       setRedoStack([]);
       setNaBreakdown(null);
+      setRecoverableDraft(null);
     }
 
     setData(initialData);
     setIsDirty(false);
+
+    const serverFp = computeNilaiFingerprint(initialData);
+    serverFingerprintRef.current = serverFp;
+
+    // Cek apakah terdapat draf lokal yang belum tersinkron ke server (mis. setelah reload/offline/limit)
+    if (draftKey && !readOnly && initialData.length > 0) {
+      const existingDraft = loadLocalDraft<NilaiMapelItem>(draftKey);
+      if (existingDraft && existingDraft.syncState !== "synced") {
+        if (areNilaiBatchesEquivalent(existingDraft.items, initialData)) {
+          clearLocalDraft(draftKey);
+          setRecoverableDraft(null);
+        } else {
+          setRecoverableDraft({
+            draft: existingDraft,
+            hasServerChanged:
+              Boolean(existingDraft.baseFingerprint) && existingDraft.baseFingerprint !== serverFp,
+          });
+        }
+      } else {
+        setRecoverableDraft(null);
+      }
+    } else {
+      setRecoverableDraft(null);
+    }
 
     if (initialData.length > 0) {
       const stripPlaceholder = (v?: string) => {
@@ -521,24 +631,45 @@ export default function NilaiMapelTable({
       setMateri5("");
       setMateri6("");
     }
-  }, [initialData, contextKey, isLanguageDevProgram, isEDP]);
+  }, [initialData, contextKey, draftKey, readOnly, isLanguageDevProgram, isEDP]);
 
-  // Laporkan status dirty ke parent (GuruDashboard)
+  // Laporkan status dirty/pending ke parent (GuruDashboard)
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChange?.(isDirty || saveStatus === "pending_sync");
+  }, [isDirty, saveStatus, onDirtyChange]);
 
-  // Peringatan keluar halaman jika ada perubahan yang belum disimpan
+  // Peringatan keluar halaman + simpan draf lokal instan sebelum tab ditutup
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isDirty) {
+      const snap = latestStateRef.current;
+      if (snap && (snap.isDirty || snap.saveStatus === "pending_sync") && !snap.readOnly) {
+        if (snap.draftKey) {
+          try {
+            saveLocalDraft({
+              version: 1,
+              kind: "nilai",
+              contextKey: snap.draftKey,
+              madrasahId: snap.madrasahId,
+              tahun: snap.tahun,
+              semester: snap.semester,
+              kelas: snap.kelas,
+              kodeMapel: snap.kodeMapel,
+              savedAt: new Date().toISOString(),
+              baseFingerprint: serverFingerprintRef.current,
+              syncState: snap.saveStatus === "pending_sync" ? "failed" : "local_only",
+              items: snap.buildPayload(),
+            });
+          } catch {
+            // Abaikan error kuota storage
+          }
+        }
         e.preventDefault();
-        e.returnValue = "Anda memiliki perubahan nilai yang belum disimpan!";
+        e.returnValue = "Masih ada perubahan nilai yang menunggu sinkron ke server. Draf lokal sudah diamankan di perangkat ini.";
       }
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isDirty]);
+  }, []);
 
   const activeKkm = useMemo(
     () => kktpConfig.nilai_tuntas_minimal ?? getStandardKKM(kodeMapel, namaMapel),
@@ -562,8 +693,8 @@ export default function NilaiMapelTable({
         materi_4: materi4,
         materi_5: isLanguageDevProgram ? undefined : materi5,
         materi_6: isLanguageDevProgram ? undefined : materi6,
-        nilai_harian_5: isLanguageDevProgram ? undefined : (item.nilai_harian_5 ?? 0),
-        nilai_harian_6: isLanguageDevProgram ? undefined : (item.nilai_harian_6 ?? 0),
+        nilai_harian_5: isLanguageDevProgram ? undefined : (item.nilai_harian_5 ?? null),
+        nilai_harian_6: isLanguageDevProgram ? undefined : (item.nilai_harian_6 ?? null),
         rata_harian_murni: calc.rataHarianMurni,
         rata_harian_olahan: calc.rataHarianOlahan,
         nilai_uts_olahan: calc.stsOlahan,
@@ -601,7 +732,206 @@ export default function NilaiMapelTable({
     return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   };
 
-  // Auto-save debounced nyata (1,5 detik setelah guru selesai mengubah sel)
+  // Simpan salinan draf lokal instan ke localStorage
+  const persistLocalDraftNow = useCallback(
+    (payloadOverride?: NilaiMapelItem[], syncState: "local_only" | "syncing" | "failed" = "local_only", errMsg?: string) => {
+      if (!draftKey || readOnly) return;
+      const items = payloadOverride ?? buildPayload();
+      const saved = saveLocalDraft<NilaiMapelItem>({
+        version: 1,
+        kind: "nilai",
+        contextKey: draftKey,
+        madrasahId,
+        tahun,
+        semester,
+        kelas,
+        kodeMapel,
+        savedAt: new Date().toISOString(),
+        baseFingerprint: serverFingerprintRef.current,
+        syncState,
+        lastSyncError: errMsg,
+        items,
+      });
+      if (saved && isMountedRef.current) {
+        setLastLocalDraftTime(formatNowTime());
+      }
+    },
+    [draftKey, readOnly, buildPayload, madrasahId, tahun, semester, kelas, kodeMapel]
+  );
+
+  // Sinkronisasi single-flight ke server D1 dengan status jujur (anti duplikasi request)
+  const executeSyncToServer = useCallback(
+    async (options?: { silent?: boolean; payloadOverride?: NilaiMapelItem[] }): Promise<boolean> => {
+      if (readOnly || data.length === 0) return false;
+
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (localDraftTimerRef.current) {
+        clearTimeout(localDraftTimerRef.current);
+        localDraftTimerRef.current = null;
+      }
+
+      if (syncInFlightRef.current) {
+        queuedSyncAfterFlightRef.current = true;
+        return false;
+      }
+
+      const payload = options?.payloadOverride ?? buildPayload();
+      persistLocalDraftNow(payload, "syncing");
+
+      syncInFlightRef.current = true;
+      if (isMountedRef.current) {
+        setSaveStatus("saving");
+      }
+
+      try {
+        const result = onSave(payload, { silent: options?.silent ?? true });
+        if (result === false) {
+          persistLocalDraftNow(payload, "failed", "Penyimpanan ditolak atau nilai terkunci.");
+          if (isMountedRef.current) {
+            setSyncErrorMessage("Penyimpanan ditolak atau nilai sedang terkunci.");
+            setSaveStatus("pending_sync");
+          }
+          return false;
+        }
+
+        const syncPromise =
+          result && typeof result === "object" && "syncPromise" in result
+            ? result.syncPromise
+            : undefined;
+
+        if (syncPromise) {
+          const syncRes = await syncPromise;
+          if (!syncRes.ok) {
+            const reason =
+              syncRes.message ||
+              (syncRes.status === 0
+                ? "Koneksi internet terputus."
+                : `Server sibuk/terbatas (HTTP ${syncRes.status || 503}).`);
+            persistLocalDraftNow(payload, "failed", reason);
+            if (isMountedRef.current) {
+              setSyncErrorMessage(reason);
+              setSaveStatus("pending_sync");
+            }
+            return false;
+          }
+        }
+
+        // Terkonfirmasi tersimpan di server
+        if (draftKey) {
+          clearLocalDraft(draftKey);
+        }
+        serverFingerprintRef.current = computeNilaiFingerprint(payload);
+        if (isMountedRef.current) {
+          setIsDirty(false);
+          setSyncErrorMessage("");
+          setSaveStatus("saved");
+          setLastSavedTime(formatNowTime());
+          setRecoverableDraft(null);
+        }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Gangguan jaringan saat menyinkronkan ke server.";
+        persistLocalDraftNow(payload, "failed", msg);
+        if (isMountedRef.current) {
+          setSyncErrorMessage(msg);
+          setSaveStatus("pending_sync");
+        }
+        return false;
+      } finally {
+        syncInFlightRef.current = false;
+        if (queuedSyncAfterFlightRef.current && isMountedRef.current) {
+          queuedSyncAfterFlightRef.current = false;
+          void executeSyncToServer({ silent: true });
+        }
+      }
+    },
+    [readOnly, data.length, buildPayload, persistLocalDraftNow, onSave, draftKey]
+  );
+
+  // Perbarui ref terbaru untuk unmount / pindah konteks / beforeunload
+  useEffect(() => {
+    latestStateRef.current = {
+      isDirty,
+      readOnly,
+      draftKey,
+      saveStatus,
+      buildPayload,
+      onSave,
+      madrasahId,
+      tahun,
+      semester,
+      kelas,
+      kodeMapel,
+    };
+  }, [isDirty, readOnly, draftKey, saveStatus, buildPayload, onSave, madrasahId, tahun, semester, kelas, kodeMapel]);
+
+  // Daftarkan flush handler ke parent (GuruDashboard) untuk navigasi langkah / kelas
+  useEffect(() => {
+    if (!onRegisterFlush) return;
+    onRegisterFlush(async () => {
+      const snap = latestStateRef.current;
+      if (!snap || snap.readOnly || (!snap.isDirty && snap.saveStatus !== "pending_sync")) {
+        return true;
+      }
+      return executeSyncToServer({ silent: true });
+    });
+    return () => onRegisterFlush(null);
+  }, [onRegisterFlush, executeSyncToServer]);
+
+  // Flush saat komponen unmount (misal berpindah tab atau keluar menu)
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      if (localDraftTimerRef.current) clearTimeout(localDraftTimerRef.current);
+      const snap = latestStateRef.current;
+      if (snap && snap.isDirty && !snap.readOnly) {
+        try {
+          const finalPayload = snap.buildPayload();
+          if (snap.draftKey) {
+            saveLocalDraft({
+              version: 1,
+              kind: "nilai",
+              contextKey: snap.draftKey,
+              madrasahId: snap.madrasahId,
+              tahun: snap.tahun,
+              semester: snap.semester,
+              kelas: snap.kelas,
+              kodeMapel: snap.kodeMapel,
+              savedAt: new Date().toISOString(),
+              baseFingerprint: serverFingerprintRef.current,
+              syncState: "local_only",
+              items: finalPayload,
+            });
+          }
+          snap.onSave(finalPayload, { silent: true });
+        } catch {
+          // Abaikan error saat unmount
+        }
+      }
+    };
+  }, []);
+
+  // 1. Draf lokal instan (350 ms ke localStorage) — melindungi ketikan walau koneksi putus
+  useEffect(() => {
+    if (!isDirty || readOnly || data.length === 0) return;
+    if (localDraftTimerRef.current) clearTimeout(localDraftTimerRef.current);
+    localDraftTimerRef.current = setTimeout(() => {
+      persistLocalDraftNow(undefined, saveStatus === "pending_sync" ? "failed" : "local_only");
+    }, 350);
+    return () => {
+      if (localDraftTimerRef.current) {
+        clearTimeout(localDraftTimerRef.current);
+        localDraftTimerRef.current = null;
+      }
+    };
+  }, [isDirty, readOnly, data, materi1, materi2, materi3, materi4, materi5, materi6, persistLocalDraftNow, saveStatus]);
+
+  // 2. Auto-save ke server D1 debounced 9 detik (hemat >90% kuota write D1)
   useEffect(() => {
     if (!isDirty || readOnly || isSaving || data.length === 0) return;
 
@@ -610,17 +940,8 @@ export default function NilaiMapelTable({
     }
 
     autoSaveTimerRef.current = setTimeout(() => {
-      setSaveStatus("saving");
-      const payload = buildPayload();
-      const result = onSave(payload, { silent: true });
-      if (result === false) {
-        setSaveStatus("error");
-      } else {
-        setIsDirty(false);
-        setSaveStatus("saved");
-        setLastSavedTime(formatNowTime());
-      }
-    }, 1500);
+      void executeSyncToServer({ silent: true });
+    }, 9000);
 
     return () => {
       if (autoSaveTimerRef.current) {
@@ -628,25 +949,20 @@ export default function NilaiMapelTable({
         autoSaveTimerRef.current = null;
       }
     };
-  }, [isDirty, readOnly, isSaving, data, buildPayload, onSave]);
+  }, [isDirty, readOnly, isSaving, data, materi1, materi2, materi3, materi4, materi5, materi6, executeSyncToServer]);
 
-  // Coba ulang otomatis saat status simpan gagal
+  // 3. Saat koneksi internet kembali online, otomatis coba sinkron ulang 1x dengan aman (idempoten)
   useEffect(() => {
-    if (saveStatus !== "error" || readOnly || isSaving || data.length === 0) return;
-    const retryTimer = setTimeout(() => {
-      setSaveStatus("saving");
-      const payload = buildPayload();
-      const result = onSave(payload, { silent: true });
-      if (result === false) {
-        setSaveStatus("error");
-      } else {
-        setIsDirty(false);
-        setSaveStatus("saved");
-        setLastSavedTime(formatNowTime());
+    if (typeof window === "undefined") return;
+    const handleOnline = () => {
+      const snap = latestStateRef.current;
+      if (snap && !snap.readOnly && (snap.saveStatus === "pending_sync" || snap.isDirty)) {
+        void executeSyncToServer({ silent: true });
       }
-    }, 3000);
-    return () => clearTimeout(retryTimer);
-  }, [saveStatus, readOnly, isSaving, data, buildPayload, onSave]);
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [executeSyncToServer]);
 
   // Statistik ringkas kelas (Terisi X/Y, Rata-rata, Tertinggi, Terendah)
   const summaryStats = useMemo(() => {
@@ -684,7 +1000,7 @@ export default function NilaiMapelTable({
     setRedoStack(prev => [...prev.slice(-29), data]);
     setData(previous);
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
   }, [readOnly, undoStack, data]);
 
   const handleRedo = useCallback(() => {
@@ -694,7 +1010,7 @@ export default function NilaiMapelTable({
     setUndoStack(prev => [...prev.slice(-29), data]);
     setData(next);
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
   }, [readOnly, redoStack, data]);
 
   // Pintasan keyboard Ctrl+Z / Ctrl+Y untuk Undo/Redo tabel
@@ -817,7 +1133,7 @@ export default function NilaiMapelTable({
     nextMateris[idx - 1] = value;
 
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
     setData(prev =>
       prev.map(row => {
         const updatedRow: NilaiMapelItem = {
@@ -845,7 +1161,7 @@ export default function NilaiMapelTable({
     if (readOnly) return;
     pushUndoSnapshot(data);
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
     const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
 
     setData(prev =>
@@ -947,7 +1263,7 @@ export default function NilaiMapelTable({
     if (readOnly) return;
     const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
     setData(prev =>
       prev.map(row => {
         if (row.nis !== nis) return row;
@@ -971,7 +1287,7 @@ export default function NilaiMapelTable({
     const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
 
     setIsDirty(true);
-    setSaveStatus("unsaved");
+    setSaveStatus("local_saved");
     setData(prev =>
       prev.map(row => {
         const desc = generateCapaianKompetensi(row, {
@@ -991,24 +1307,39 @@ export default function NilaiMapelTable({
 
   const handleSaveAll = useCallback((): boolean => {
     if (readOnly) return false;
-    if (autoSaveTimerRef.current) {
-      clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
-
-    const payload = buildPayload();
-    setSaveStatus("saving");
-    const result = onSave(payload, { silent: false });
-    if (result === false) {
-      setSaveStatus("error");
-      return false;
-    }
-
-    setIsDirty(false);
-    setSaveStatus("saved");
-    setLastSavedTime(formatNowTime());
+    void executeSyncToServer({ silent: false });
     return true;
-  }, [readOnly, buildPayload, onSave]);
+  }, [readOnly, executeSyncToServer]);
+
+  const handleRestoreDraftAndSync = useCallback(() => {
+    if (!recoverableDraft || readOnly) return;
+    const restored = recoverableDraft.draft.items;
+    setData(restored);
+    const stripPlaceholder = (v?: string) => {
+      const s = (v || "").trim();
+      return /^materi\s+ph\s*[1-6]$/i.test(s) ? "" : s;
+    };
+    const m1 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_1))?.materi_1);
+    const m2 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_2))?.materi_2);
+    const m3 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_3))?.materi_3);
+    const m4 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_4))?.materi_4);
+    const m5 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_5))?.materi_5);
+    const m6 = stripPlaceholder(restored.find(r => stripPlaceholder(r.materi_6))?.materi_6);
+    if (m1) setMateri1(m1);
+    if (m2) setMateri2(m2);
+    if (m3) setMateri3(m3);
+    if (m4) setMateri4(m4);
+    if (!isLanguageDevProgram && m5) setMateri5(m5);
+    if (!isLanguageDevProgram && m6) setMateri6(m6);
+    setIsDirty(true);
+    setRecoverableDraft(null);
+    void executeSyncToServer({ silent: false, payloadOverride: restored });
+  }, [recoverableDraft, readOnly, isLanguageDevProgram, executeSyncToServer]);
+
+  const handleDiscardRecoverableDraft = useCallback(() => {
+    if (draftKey) clearLocalDraft(draftKey);
+    setRecoverableDraft(null);
+  }, [draftKey]);
 
   const handleSaveKKTP = (newConfig: KKTPConfig) => {
     if (readOnly) return;
@@ -1189,7 +1520,7 @@ export default function NilaiMapelTable({
 
       pushUndoSnapshot(data);
       setIsDirty(true);
-      setSaveStatus("unsaved");
+      setSaveStatus("local_saved");
       const currentMateris = [materi1, materi2, materi3, materi4, materi5, materi6];
 
       setData(prev =>
@@ -1296,6 +1627,111 @@ export default function NilaiMapelTable({
 
   return (
     <div className="space-y-4 pb-28">
+      {/* Banner Pemulihan Draf Lokal (setelah reload / offline / limit D1) */}
+      {recoverableDraft && !readOnly && (
+        <div
+          role="region"
+          aria-label="Pemulihan draf lokal nilai"
+          className="p-3.5 rounded-xl border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] shadow-sm space-y-2.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1 text-xs">
+                <p className="font-bold">
+                  Draf Lokal Ditemukan (Tersimpan di perangkat{" "}
+                  {new Date(recoverableDraft.draft.savedAt).toLocaleTimeString("id-ID", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  ) — Belum Tersinkron ke Server
+                </p>
+                <p className="opacity-90 leading-relaxed">
+                  {recoverableDraft.hasServerChanged
+                    ? "Perhatian: Data di server juga mengalami pembaruan sejak draf ini dibuat. Sebaiknya unduh Ekspor Draf ke Excel terlebih dahulu sebelum memulihkan agar tidak menimpa data server yang lebih baru."
+                    : "Perubahan nilai Anda sebelumnya tersimpan aman di browser ini saat jaringan/server terganggu. Anda dapat memulihkan dan mengirim ulang ke server sekarang."}
+                </p>
+                {recoverableDraft.draft.lastSyncError && (
+                  <p className="text-[11px] opacity-80">
+                    Catatan terakhir: {recoverableDraft.draft.lastSyncError}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleRestoreDraftAndSync}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+            >
+              Pulihkan Draf &amp; Kirim Ulang
+            </Button>
+            {onExportExcel && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onExportExcel(recoverableDraft.draft.items)}
+                leftIcon={<FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />}
+              >
+                Ekspor Draf ke Excel
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleDiscardRecoverableDraft}
+            >
+              Gunakan Data Server (Buang Draf)
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Banner Peringatan Jujur Saat Sinkron Server Gagal / Tertunda */}
+      {saveStatus === "pending_sync" && !readOnly && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] shadow-sm flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 text-xs">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                Menunggu Sinkron ke Server — Draf Aman di Perangkat{lastLocalDraftTime ? ` (${lastLocalDraftTime})` : ""}
+              </p>
+              <p className="opacity-90 leading-relaxed">
+                {syncErrorMessage
+                  ? `Pengiriman ke server belum berhasil (${syncErrorMessage}). `
+                  : "Koneksi atau kuota server sedang sibuk. "}
+                Perubahan Anda tetap aman di draf lokal browser ini. Jangan khawatir kehilangan nilai: klik <strong>Kirim Ulang</strong> saat jaringan/server normal atau unduh <strong>Ekspor Excel Cadangan</strong>.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void executeSyncToServer({ silent: false })}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+            >
+              Kirim Ulang
+            </Button>
+            {onExportExcel && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onExportExcel(buildPayload())}
+                leftIcon={<FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />}
+              >
+                Ekspor Excel Cadangan
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Banner Lock jika ReadOnly */}
       {readOnly && (
         <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-amber-900 shadow-sm">
@@ -1665,36 +2101,45 @@ export default function NilaiMapelTable({
 
         {/* Sisi Kanan: Status Simpan Permanen + Simpan Sekarang + Menu Lainnya */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Indikator Status Simpan Permanen */}
+          {/* Indikator Status Simpan Jujur (Bedakan Draf Lokal vs Tersimpan di Server) */}
           <div className="flex items-center gap-1.5 text-xs tabular-nums" role="status" aria-live="polite">
             {(saveStatus === "saving" || isSaving) && (
               <span className="inline-flex items-center gap-1.5 text-[var(--mcm-text-secondary)] font-medium">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--mcm-primary)]" aria-hidden="true" />
-                <span>Menyimpan...</span>
+                <span>Menyinkronkan ke server...</span>
               </span>
             )}
             {saveStatus === "saved" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-success-text)] font-semibold">
+              <span
+                className="inline-flex items-center gap-1.5 text-[var(--mcm-success-text)] font-semibold"
+                title="Perubahan nilai telah terkonfirmasi masuk ke database server D1"
+              >
                 <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tersimpan otomatis{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
+                <span>Tersimpan di server{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
               </span>
             )}
             {saveStatus === "idle" && !isSaving && (
               <span className="inline-flex items-center gap-1.5 text-[var(--mcm-text-muted)] font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tersimpan otomatis{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
+                <span>Sinkron dengan server{lastSavedTime ? ` ${lastSavedTime}` : ""}</span>
               </span>
             )}
-            {saveStatus === "unsaved" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-warning-text)] font-semibold">
+            {saveStatus === "local_saved" && !isSaving && (
+              <span
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--mcm-info-bg)] text-[var(--mcm-info-text)] border border-[var(--mcm-info-border)] font-semibold"
+                title="Draf aman tersimpan di browser perangkat ini dan akan dikirim otomatis ke server setelah jeda 9 detik atau saat Anda klik Simpan Sekarang"
+              >
                 <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Menyimpan...</span>
+                <span>Draf lokal{lastLocalDraftTime ? ` ${lastLocalDraftTime}` : ""} &bull; Menunggu sinkron</span>
               </span>
             )}
-            {saveStatus === "error" && !isSaving && (
-              <span className="inline-flex items-center gap-1.5 text-[var(--mcm-danger-text)] font-semibold">
-                <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Gagal, mencoba lagi</span>
+            {saveStatus === "pending_sync" && !isSaving && (
+              <span
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] border border-[var(--mcm-warning-border)] font-semibold"
+                title={syncErrorMessage || "Sinkronisasi ke server gagal; nilai aman di draf lokal perangkat ini"}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Menunggu Sinkron ke Server</span>
               </span>
             )}
           </div>
@@ -1770,12 +2215,12 @@ export default function NilaiMapelTable({
                     role="menuitem"
                     onClick={() => {
                       setIsMoreMenuOpen(false);
-                      onExportExcel();
+                      onExportExcel(buildPayload());
                     }}
                     className="w-full min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-left text-xs font-medium text-[var(--mcm-text)] hover:bg-[var(--mcm-surface-muted)] flex items-center gap-2.5"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
-                    <span>Ekspor</span>
+                    <span>Ekspor Excel Cadangan</span>
                   </button>
                 )}
 
@@ -1877,17 +2322,7 @@ export default function NilaiMapelTable({
                       setIsMoreMenuOpen(false);
                       if (readOnly) return;
                       if (isDirty) {
-                        if (autoSaveTimerRef.current) {
-                          clearTimeout(autoSaveTimerRef.current);
-                          autoSaveTimerRef.current = null;
-                        }
-                        const payload = buildPayload();
-                        const savedOk = onSave(payload, { silent: true });
-                        if (savedOk !== false) {
-                          setIsDirty(false);
-                          setSaveStatus("saved");
-                          setLastSavedTime(formatNowTime());
-                        }
+                        void executeSyncToServer({ silent: true });
                       }
                       onOpenBobot();
                     }}
@@ -2943,14 +3378,12 @@ export default function NilaiMapelTable({
                     autoSaveTimerRef.current = null;
                   }
                   const latestPayload = buildPayload();
-                  setIsDirty(false);
-                  setSaveStatus("saved");
-                  setLastSavedTime(formatNowTime());
+                  if (draftKey) clearLocalDraft(draftKey);
                   if (onKirimNilai) {
                     // Teruskan payload terbaru secara langsung agar tidak tertimpa stale closure
                     onKirimNilai(latestPayload);
                   } else {
-                    onSave(latestPayload, { silent: false });
+                    void executeSyncToServer({ silent: false, payloadOverride: latestPayload });
                   }
                 }}
                 className="btn-primary px-4 py-2 text-xs flex items-center gap-1.5"

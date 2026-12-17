@@ -16,7 +16,14 @@ import {
 } from "lucide-react";
 
 export type RaporWaliTableMode = "all" | "absensi" | "catatan";
-export type AutoSaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
+export type AutoSaveStatus =
+  | "idle"
+  | "dirty"
+  | "local_saved"
+  | "saving"
+  | "saved"
+  | "pending_sync"
+  | "error";
 
 export const CATATAN_WALI_TEMPLATES: { label: string; text: string }[] = [
   {
@@ -46,8 +53,11 @@ interface Props {
   mode?: RaporWaliTableMode;
   onChangeData?: (data: RaporWaliItem[]) => void;
   onAutoSave?: (data: RaporWaliItem[]) => void;
+  onRetrySync?: (data: RaporWaliItem[]) => void;
+  onExportBackup?: (data: RaporWaliItem[]) => void;
   autoSaveStatus?: AutoSaveStatus;
   lastSavedAt?: string | null;
+  syncErrorMessage?: string;
   onToast?: (
     tone: "success" | "info" | "warning" | "danger",
     title: string,
@@ -71,14 +81,20 @@ export default function RaporWaliTable({
   mode = "all",
   onChangeData,
   onAutoSave,
+  onRetrySync,
+  onExportBackup,
   autoSaveStatus = "idle",
   lastSavedAt = null,
+  syncErrorMessage = "",
   onToast,
 }: Props) {
   const [data, setData] = useState<RaporWaliItem[]>(initialData);
   const [focusedRowIdx, setFocusedRowIdx] = useState<number>(0);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushRef = useRef<RaporWaliItem[] | null>(null);
+  const onAutoSaveRef = useRef(onAutoSave);
+  onAutoSaveRef.current = onAutoSave;
 
   useEffect(() => {
     // Batalkan auto-save timer basi saat berganti kelas/semester agar tidak menimpa kelas baru
@@ -86,12 +102,20 @@ export default function RaporWaliTable({
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
+    pendingFlushRef.current = null;
     setData(initialData);
   }, [initialData, kelas, semester]);
 
   useEffect(() => {
     return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (pendingFlushRef.current && onAutoSaveRef.current) {
+        onAutoSaveRef.current(pendingFlushRef.current);
+        pendingFlushRef.current = null;
+      }
     };
   }, []);
 
@@ -105,12 +129,14 @@ export default function RaporWaliTable({
   const commitChange = useCallback(
     (next: RaporWaliItem[]) => {
       setData(next);
+      pendingFlushRef.current = next;
       onChangeData?.(next);
       if (onAutoSave) {
         if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = setTimeout(() => {
+          pendingFlushRef.current = null;
           onAutoSave(next);
-        }, 1200);
+        }, 9000);
       }
     },
     [onChangeData, onAutoSave]
@@ -269,7 +295,11 @@ export default function RaporWaliTable({
   };
 
   const handleSaveClick = () => {
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingFlushRef.current = null;
     onSave(data);
   };
 
@@ -308,32 +338,66 @@ export default function RaporWaliTable({
               tone="info"
               icon={<Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}
             >
-              Menyimpan otomatis...
+              Menyinkronkan ke server...
             </Badge>
           ) : autoSaveStatus === "saved" ? (
             <Badge
               tone="success"
               icon={<CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
             >
-              {lastSavedAt ? `Tersimpan (${lastSavedAt})` : "Tersimpan otomatis"}
+              {lastSavedAt ? `Tersimpan di server (${lastSavedAt})` : "Tersimpan di server"}
             </Badge>
-          ) : autoSaveStatus === "dirty" ? (
+          ) : autoSaveStatus === "local_saved" || autoSaveStatus === "dirty" ? (
             <Badge
-              tone="warning"
+              tone="info"
               icon={<Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
             >
-              Perubahan belum disimpan
+              Draf lokal tersimpan &bull; Menunggu sinkron
             </Badge>
-          ) : autoSaveStatus === "error" ? (
+          ) : autoSaveStatus === "pending_sync" || autoSaveStatus === "error" ? (
             <Badge
-              tone="danger"
+              tone="warning"
               icon={<AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
             >
-              Gagal menyimpan
+              Menunggu Sinkron ke Server
             </Badge>
           ) : null}
         </div>
       </div>
+
+      {(autoSaveStatus === "pending_sync" || autoSaveStatus === "error") && (
+        <div
+          role="alert"
+          className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[12px]"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong>Menunggu Sinkron ke Server:</strong>{" "}
+              {syncErrorMessage ? `${syncErrorMessage}. ` : ""}
+              Perubahan tetap aman di draf lokal browser ini.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => (onRetrySync ? onRetrySync(data) : handleSaveClick())}
+            >
+              Kirim Ulang
+            </Button>
+            {onExportBackup && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onExportBackup(data)}
+              >
+                Ekspor Excel Cadangan
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Template Kalimat 1-Klik untuk Catatan Wali */}
       {showCatatan && (

@@ -26,6 +26,15 @@ import {
   type ClassConnectedTeachersReport,
 } from "@/lib/storage";
 import { getTingkatFromKelas, isSameKelas } from "@/lib/grading";
+import {
+  buildWaliDraftKey,
+  computeWaliFingerprint,
+  areWaliBatchesEquivalent,
+  saveLocalDraft,
+  loadLocalDraft,
+  clearLocalDraft,
+  type LocalDraftEnvelope,
+} from "@/lib/localDraft";
 import { downloadExcelWali, parseExcelUpload } from "@/lib/excel/excelHandler";
 import DashboardSidebar, { type SidebarGroup } from "@/components/layout/DashboardSidebar";
 import RaporWaliTable, { type AutoSaveStatus } from "@/components/RaporWaliTable";
@@ -252,6 +261,17 @@ export default function WaliDashboard({
   const [waliAutoSaveStatus, setWaliAutoSaveStatus] =
     useState<AutoSaveStatus>("idle");
   const [waliLastSavedAt, setWaliLastSavedAt] = useState<string | null>(null);
+  const [waliSyncError, setWaliSyncError] = useState<string>("");
+  const [recoverableWaliDraft, setRecoverableWaliDraft] = useState<{
+    draft: LocalDraftEnvelope<RaporWaliItem>;
+    hasServerChanged: boolean;
+  } | null>(null);
+  const waliServerFingerprintRef = useRef<string>("");
+  const waliSyncInFlightRef = useRef<boolean>(false);
+  const waliDraftKey = useMemo(
+    () => (activeKelas ? buildWaliDraftKey(madrasahId, tahun, semester, activeKelas) : ""),
+    [madrasahId, tahun, semester, activeKelas]
+  );
 
   const [dataP5RA, setDataP5RA] = useState<NilaiP5RAItem[]>([]);
   const [p5raAutoSaveStatus, setP5raAutoSaveStatus] =
@@ -354,6 +374,8 @@ export default function WaliDashboard({
 
     const rw = getRaporWaliByKelas(madrasahId, tahun, semester, activeKelas);
     setDataWali(rw);
+    const serverFp = computeWaliFingerprint(rw);
+    waliServerFingerprintRef.current = serverFp;
     const hasAnyWaliData = rw.some(
       (r) =>
         r.sakit > 0 ||
@@ -365,6 +387,24 @@ export default function WaliDashboard({
     setPresensiReviewed(hasAnyWaliData);
     setWaliAutoSaveStatus("idle");
     setWaliLastSavedAt(null);
+    setWaliSyncError("");
+
+    const dKey = buildWaliDraftKey(madrasahId, tahun, semester, activeKelas);
+    const savedDraft = loadLocalDraft<RaporWaliItem>(dKey);
+    if (savedDraft && savedDraft.syncState !== "synced") {
+      if (areWaliBatchesEquivalent(savedDraft.items, rw)) {
+        clearLocalDraft(dKey);
+        setRecoverableWaliDraft(null);
+      } else {
+        setRecoverableWaliDraft({
+          draft: savedDraft,
+          hasServerChanged:
+            Boolean(savedDraft.baseFingerprint) && savedDraft.baseFingerprint !== serverFp,
+        });
+      }
+    } else {
+      setRecoverableWaliDraft(null);
+    }
 
     const p5 = getNilaiP5RA(madrasahId, activeKelas, tahun, semester);
     setDataP5RA(p5);
@@ -439,11 +479,21 @@ export default function WaliDashboard({
     );
   };
 
-  // Item mapel belum selesai untuk tombol 1-klik "Ingatkan"
+  // Item mapel belum terkirim & pemisahan Draf Lengkap (nilai 100%, belum dikunci guru) vs belum lengkap
   const incompleteConnectedItems = useMemo(() => {
     const items = connectedTeachersReport?.items || [];
     return items.filter((item) => !item.is_sent);
   }, [connectedTeachersReport]);
+
+  const drafLengkapItems = useMemo(
+    () => incompleteConnectedItems.filter((item) => item.status === "lengkap"),
+    [incompleteConnectedItems]
+  );
+
+  const trulyIncompleteItems = useMemo(
+    () => incompleteConnectedItems.filter((item) => item.status !== "lengkap"),
+    [incompleteConnectedItems]
+  );
 
   const filteredConnectedItems = useMemo(() => {
     const items = connectedTeachersReport?.items || [];
@@ -453,17 +503,24 @@ export default function WaliDashboard({
     return items;
   }, [connectedTeachersReport, monitoringFilter]);
 
-  // 1-klik "Ingatkan" guru mapel (buka WhatsApp jika ada nomor + salin pesan + Toast)
+  // 1-klik "Ingatkan" / "Minta Finalisasi" guru mapel (buka WhatsApp jika ada nomor + salin pesan + Toast)
   const handleRemindTeacher = async (item: {
     nama_mapel: string;
     kode_mapel: string;
     siswa_ternilai: number;
     total_siswa: number;
+    status?: string;
     teachers: { guru_nama: string; no_wa?: string }[];
   }) => {
     const primaryTeacher = item.teachers[0];
     const teacherName = primaryTeacher?.guru_nama || "Bapak/Ibu Guru Pengampu";
-    const reminderText = `Assalamu'alaikum ${teacherName}, mohon izin mengingatkan pengiriman nilai mata pelajaran ${item.nama_mapel} untuk Kelas ${activeKelas} (${periodDisplay}). Progres saat ini: ${safeNonNegNum(item.siswa_ternilai)}/${safeNonNegNum(item.total_siswa)} siswa. Terima kasih.`;
+    const isDraftComplete =
+      item.status === "lengkap" ||
+      (safeNonNegNum(item.total_siswa) > 0 &&
+        safeNonNegNum(item.siswa_ternilai) >= safeNonNegNum(item.total_siswa));
+    const reminderText = isDraftComplete
+      ? `Assalamu'alaikum ${teacherName}, nilai mata pelajaran ${item.nama_mapel} untuk Kelas ${activeKelas} (${periodDisplay}) sudah terisi 100% (${safeNonNegNum(item.siswa_ternilai)}/${safeNonNegNum(item.total_siswa)} siswa — status Draf Lengkap), namun belum difinalisasi. Mohon berkenan membuka Langkah 5 dan klik "Finalisasi & Kirim ke Wali Kelas" agar nilai terkunci aman sebelum rapor dicetak. Terima kasih.`
+      : `Assalamu'alaikum ${teacherName}, mohon izin mengingatkan pengiriman nilai mata pelajaran ${item.nama_mapel} untuk Kelas ${activeKelas} (${periodDisplay}). Progres saat ini: ${safeNonNegNum(item.siswa_ternilai)}/${safeNonNegNum(item.total_siswa)} siswa. Terima kasih.`;
 
     let copied = false;
     try {
@@ -505,9 +562,34 @@ export default function WaliDashboard({
     }
   };
 
-  // Sanitasi & simpan Presensi/Catatan Wali (dipakai untuk Simpan manual maupun auto-save)
+  // Simpan draf lokal wali secara instan ke localStorage saat ada ketikan
+  const handleWaliDraftChange = useCallback(
+    (next: RaporWaliItem[]) => {
+      setDataWali(next);
+      setWaliAutoSaveStatus("local_saved");
+      if (waliDraftKey && activeKelas) {
+        saveLocalDraft<RaporWaliItem>({
+          version: 1,
+          kind: "wali",
+          contextKey: waliDraftKey,
+          madrasahId,
+          tahun,
+          semester,
+          kelas: activeKelas,
+          savedAt: new Date().toISOString(),
+          baseFingerprint: waliServerFingerprintRef.current,
+          syncState: "local_only",
+          items: next,
+        });
+      }
+    },
+    [waliDraftKey, activeKelas, madrasahId, tahun, semester]
+  );
+
+  // Sanitasi & simpan Presensi/Catatan Wali (dirty-row diff + status sinkronisasi jujur)
   const persistWaliData = useCallback(
-    (source: RaporWaliItem[], silent = false) => {
+    async (source: RaporWaliItem[], silent = false) => {
+      if (waliSyncInFlightRef.current) return;
       const sanitized: RaporWaliItem[] = source.map((row) => ({
         ...row,
         sakit: Math.max(0, Math.floor(Number(row.sakit) || 0)),
@@ -521,36 +603,123 @@ export default function WaliDashboard({
           : "-",
       }));
 
+      if (waliDraftKey && activeKelas) {
+        saveLocalDraft<RaporWaliItem>({
+          version: 1,
+          kind: "wali",
+          contextKey: waliDraftKey,
+          madrasahId,
+          tahun,
+          semester,
+          kelas: activeKelas,
+          savedAt: new Date().toISOString(),
+          baseFingerprint: waliServerFingerprintRef.current,
+          syncState: "syncing",
+          items: sanitized,
+        });
+      }
+
+      waliSyncInFlightRef.current = true;
       if (!silent) setIsSaving(true);
       setWaliAutoSaveStatus("saving");
 
-      const res = simpanRaporWaliBatch(madrasahId, tahun, semester, sanitized);
+      try {
+        const res = simpanRaporWaliBatch(madrasahId, tahun, semester, sanitized);
+        if (!res.success) {
+          setWaliAutoSaveStatus("pending_sync");
+          setWaliSyncError(res.message);
+          if (waliDraftKey && activeKelas) {
+            saveLocalDraft<RaporWaliItem>({
+              version: 1,
+              kind: "wali",
+              contextKey: waliDraftKey,
+              madrasahId,
+              tahun,
+              semester,
+              kelas: activeKelas,
+              savedAt: new Date().toISOString(),
+              baseFingerprint: waliServerFingerprintRef.current,
+              syncState: "failed",
+              lastSyncError: res.message,
+              items: sanitized,
+            });
+          }
+          showToast(
+            "warning",
+            "Menunggu sinkron ke server",
+            `${res.message} Data tetap aman di draf lokal perangkat ini.`
+          );
+          return;
+        }
 
-      if (!silent) setIsSaving(false);
-
-      if (res.success) {
         setDataWali(sanitized);
         setPresensiReviewed(true);
+
+        const syncRes = res.syncPromise ? await res.syncPromise : { ok: true };
+        if (!syncRes.ok) {
+          const errMsg =
+            syncRes.message ||
+            "Koneksi internet terputus atau batas harian server tercapai.";
+          setWaliAutoSaveStatus("pending_sync");
+          setWaliSyncError(errMsg);
+          if (waliDraftKey && activeKelas) {
+            saveLocalDraft<RaporWaliItem>({
+              version: 1,
+              kind: "wali",
+              contextKey: waliDraftKey,
+              madrasahId,
+              tahun,
+              semester,
+              kelas: activeKelas,
+              savedAt: new Date().toISOString(),
+              baseFingerprint: waliServerFingerprintRef.current,
+              syncState: "failed",
+              lastSyncError: errMsg,
+              items: sanitized,
+            });
+          }
+          if (!silent) {
+            showToast(
+              "warning",
+              "Menunggu sinkron ke server",
+              `${errMsg} Draf aman di perangkat — klik Kirim Ulang atau Ekspor Excel Cadangan.`
+            );
+          }
+          return;
+        }
+
+        if (waliDraftKey) clearLocalDraft(waliDraftKey);
+        waliServerFingerprintRef.current = computeWaliFingerprint(sanitized);
+        setWaliSyncError("");
+        setRecoverableWaliDraft(null);
         setWaliAutoSaveStatus("saved");
         setWaliLastSavedAt(formatCurrentTime());
         if (!silent) {
-          showToast("success", "Data wali kelas tersimpan", res.message);
+          showToast("success", "Data wali kelas tersimpan di server", res.message);
         }
-      } else {
-        setWaliAutoSaveStatus("error");
-        showToast(
-          "danger",
-          "Gagal menyimpan data wali kelas",
-          `${res.message} Periksa koneksi atau muat ulang lalu coba simpan kembali.`
-        );
+      } finally {
+        waliSyncInFlightRef.current = false;
+        if (!silent) setIsSaving(false);
       }
     },
-    [madrasahId, tahun, semester, isSemesterGenap, isTingkatAkhir, showToast]
+    [madrasahId, tahun, semester, activeKelas, waliDraftKey, isSemesterGenap, isTingkatAkhir, showToast]
   );
 
-  // Unduh Template Excel Wali
-  const handleDownloadExcelWali = async () => {
-    if (!activeKelas || dataWali.length === 0) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOnline = () => {
+      if (waliAutoSaveStatus === "pending_sync" && dataWali.length > 0 && !waliSyncInFlightRef.current) {
+        void persistWaliData(dataWali, true);
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [waliAutoSaveStatus, dataWali, persistWaliData]);
+
+  // Unduh Template / Cadangan Excel Wali
+  const handleDownloadExcelWali = async (overrideRows?: RaporWaliItem[]) => {
+    const rowsToExport = overrideRows && overrideRows.length > 0 ? overrideRows : dataWali;
+    if (!activeKelas || rowsToExport.length === 0) {
       showToast(
         "warning",
         "Data siswa belum tersedia",
@@ -559,11 +728,11 @@ export default function WaliDashboard({
       return;
     }
     try {
-      await downloadExcelWali(activeKelas, dataWali);
+      await downloadExcelWali(activeKelas, rowsToExport);
       showToast(
         "success",
-        "Template Excel berhasil diunduh",
-        `Isi absensi & catatan pada berkas Kelas ${activeKelas}, lalu unggah kembali.`
+        "Berkas Excel wali berhasil diunduh",
+        `Data absensi & catatan Kelas ${activeKelas} tersimpan sebagai cadangan (.xlsx).`
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1232,18 +1401,26 @@ export default function WaliDashboard({
                         ? item.teachers.map((t) => t.guru_nama).join(", ")
                         : "Belum ada guru terhubung";
 
-                    return (
+                      return (
                       <div
                         key={item.kode_mapel}
                         className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3 py-2.5 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-[var(--mcm-text)] truncate">
-                            {item.nama_mapel}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-[13px] font-semibold text-[var(--mcm-text)] truncate">
+                              {item.nama_mapel}
+                            </p>
+                            {item.status === "lengkap" && (
+                              <Badge tone="info" className="whitespace-nowrap">
+                                Draf Lengkap
+                              </Badge>
+                            )}
+                          </div>
                           <p className="text-[12px] text-[var(--mcm-text-muted)] truncate tabular-nums">
                             {teacherNames} &bull; {safeNonNegNum(item.siswa_ternilai)}/
                             {safeNonNegNum(item.total_siswa)} siswa
+                            {item.status === "lengkap" ? " (menunggu finalisasi guru)" : ""}
                           </p>
                         </div>
                         {item.teachers.length > 0 ? (
@@ -1252,9 +1429,9 @@ export default function WaliDashboard({
                             size="sm"
                             onClick={() => handleRemindTeacher(item)}
                             leftIcon={<BellRing className="w-3.5 h-3.5" />}
-                            className="shrink-0"
+                            className="shrink-0 whitespace-nowrap"
                           >
-                            Ingatkan
+                            {item.status === "lengkap" ? "Minta Finalisasi" : "Ingatkan"}
                           </Button>
                         ) : (
                           <span className="text-[11px] font-medium text-[var(--mcm-text-muted)] shrink-0">
@@ -1323,6 +1500,18 @@ export default function WaliDashboard({
               </div>
             )}
 
+            {/* Penjelasan Singkat Perbedaan Status Draf Lengkap vs Terkirim */}
+            <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] px-3.5 py-2.5 text-[12px] text-[var(--mcm-text-secondary)] space-y-1">
+              <div className="font-semibold text-[var(--mcm-text)] flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-[var(--mcm-primary)] shrink-0" aria-hidden="true" />
+                <span>Perbedaan Status &ldquo;Draf Lengkap&rdquo; vs &ldquo;Terkirim&rdquo;:</span>
+              </div>
+              <p className="leading-relaxed">
+                <strong className="text-[var(--mcm-info-text)]">Draf Lengkap</strong> berarti nilai seluruh siswa sudah 100% terisi dan sudah muncul di pratinjau Cetak Rapor, <strong>tetapi guru belum menekan Finalisasi &amp; Kirim</strong> sehingga nilai masih bisa berubah.{" "}
+                <strong className="text-[var(--mcm-success-text)]">Terkirim</strong> berarti nilai sudah final &amp; <strong>dikunci</strong> guru — <strong>pastikan semua mapel berstatus Terkirim sebelum cetak rapor resmi</strong>.
+              </p>
+            </div>
+
             {filteredConnectedItems.length === 0 ? (
               <EmptyState
                 icon={<BookOpen className="w-5 h-5" />}
@@ -1349,10 +1538,10 @@ export default function WaliDashboard({
                       <th className="py-3 px-3 min-w-[150px] font-semibold">
                         Progres Siswa
                       </th>
-                      <th className="py-3 px-3 text-center w-36 font-semibold">
+                      <th className="py-3 px-3 text-center min-w-[152px] font-semibold">
                         Status
                       </th>
-                      <th className="py-3 px-3 text-center w-32 font-semibold">
+                      <th className="py-3 px-3 text-center min-w-[144px] font-semibold">
                         Aksi
                       </th>
                     </tr>
@@ -1406,15 +1595,21 @@ export default function WaliDashboard({
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           {row.is_sent ? (
-                            <Badge tone="success">Terkirim</Badge>
+                            <Badge tone="success" className="whitespace-nowrap">Terkirim</Badge>
                           ) : row.status === "lengkap" ? (
-                            <span title="Nilai sudah terisi semua, menunggu guru menekan Kirim ke Wali Kelas">
-                              <Badge tone="info">Draf Lengkap</Badge>
-                            </span>
+                            <div
+                              className="inline-flex flex-col items-center gap-0.5"
+                              title="Nilai sudah 100% terisi dan tampil di pratinjau rapor, namun belum dikunci guru. Klik Minta Finalisasi agar guru menekan Kirim ke Wali Kelas."
+                            >
+                              <Badge tone="info" className="whitespace-nowrap">Draf Lengkap</Badge>
+                              <span className="text-[10px] font-medium text-[var(--mcm-text-muted)] whitespace-nowrap">
+                                Belum dikunci guru
+                              </span>
+                            </div>
                           ) : row.status === "sebagian" ? (
-                            <Badge tone="warning">Sebagian</Badge>
+                            <Badge tone="warning" className="whitespace-nowrap">Sebagian</Badge>
                           ) : (
-                            <Badge tone="neutral">Belum Mulai</Badge>
+                            <Badge tone="neutral" className="whitespace-nowrap">Belum Mulai</Badge>
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-center">
@@ -1428,8 +1623,9 @@ export default function WaliDashboard({
                               size="sm"
                               onClick={() => handleRemindTeacher(row)}
                               leftIcon={<BellRing className="w-3.5 h-3.5" />}
+                              className="whitespace-nowrap"
                             >
-                              Ingatkan
+                              {row.status === "lengkap" ? "Minta Finalisasi" : "Ingatkan"}
                             </Button>
                           ) : (
                             <span className="text-[11px] text-[var(--mcm-text-muted)]">
@@ -1464,6 +1660,65 @@ export default function WaliDashboard({
       {/* =================================================================== */}
       {activeStep === 2 && (
         <div className="space-y-4">
+          {/* Banner Pemulihan Draf Lokal Wali Kelas (jika ada draf belum tersinkron) */}
+          {recoverableWaliDraft && (
+            <div
+              role="region"
+              aria-label="Pemulihan draf lokal wali kelas"
+              className="rounded-[var(--mcm-radius-md)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] text-[var(--mcm-warning-text)] p-3.5 space-y-2.5 text-[12px]"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">
+                    Draf Lokal Absensi &amp; Catatan Wali Ditemukan (
+                    {new Date(recoverableWaliDraft.draft.savedAt).toLocaleTimeString("id-ID", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    ) — Belum Tersinkron ke Server
+                  </p>
+                  <p className="opacity-90 leading-relaxed">
+                    {recoverableWaliDraft.hasServerChanged
+                      ? "Data di server juga telah diperbarui. Unduh cadangan Excel dulu sebelum memulihkan agar tidak menimpa data yang lebih baru."
+                      : "Perubahan absensi/catatan Anda sebelumnya tersimpan aman di perangkat ini saat koneksi/server terganggu."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    const restored = recoverableWaliDraft.draft.items;
+                    setDataWali(restored);
+                    setRecoverableWaliDraft(null);
+                    void persistWaliData(restored, false);
+                  }}
+                >
+                  Pulihkan Draf &amp; Kirim Ulang
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleDownloadExcelWali(recoverableWaliDraft.draft.items)}
+                >
+                  Ekspor Draf ke Excel
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (waliDraftKey) clearLocalDraft(waliDraftKey);
+                    setRecoverableWaliDraft(null);
+                  }}
+                >
+                  Gunakan Data Server (Buang Draf)
+                </Button>
+              </div>
+            </div>
+          )}
+
           <Tabs
             ariaLabel="Sub-bagian data pendukung rapor"
             activeId={supportTab}
@@ -1518,7 +1773,7 @@ export default function WaliDashboard({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={handleDownloadExcelWali}
+                      onClick={() => void handleDownloadExcelWali()}
                       leftIcon={<FileSpreadsheet className="w-4 h-4" />}
                     >
                       Unduh Excel
@@ -1545,12 +1800,12 @@ export default function WaliDashboard({
                 isSaving={isSaving}
                 autoSaveStatus={waliAutoSaveStatus}
                 lastSavedAt={waliLastSavedAt}
-                onChangeData={(next) => {
-                  setDataWali(next);
-                  setWaliAutoSaveStatus("dirty");
-                }}
-                onAutoSave={(next) => persistWaliData(next, true)}
-                onSave={(next) => persistWaliData(next, false)}
+                syncErrorMessage={waliSyncError}
+                onChangeData={handleWaliDraftChange}
+                onAutoSave={(next) => void persistWaliData(next, true)}
+                onSave={(next) => void persistWaliData(next, false)}
+                onRetrySync={(next) => void persistWaliData(next, false)}
+                onExportBackup={(rows) => void handleDownloadExcelWali(rows)}
                 onToast={showToast}
               />
             </Card>
@@ -1876,7 +2131,7 @@ export default function WaliDashboard({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={handleDownloadExcelWali}
+                      onClick={() => void handleDownloadExcelWali()}
                       leftIcon={<FileSpreadsheet className="w-4 h-4" />}
                     >
                       Unduh Excel
@@ -1904,12 +2159,12 @@ export default function WaliDashboard({
                 isSaving={isSaving}
                 autoSaveStatus={waliAutoSaveStatus}
                 lastSavedAt={waliLastSavedAt}
-                onChangeData={(next) => {
-                  setDataWali(next);
-                  setWaliAutoSaveStatus("dirty");
-                }}
-                onAutoSave={(next) => persistWaliData(next, true)}
-                onSave={(next) => persistWaliData(next, false)}
+                syncErrorMessage={waliSyncError}
+                onChangeData={handleWaliDraftChange}
+                onAutoSave={(next) => void persistWaliData(next, true)}
+                onSave={(next) => void persistWaliData(next, false)}
+                onRetrySync={(next) => void persistWaliData(next, false)}
+                onExportBackup={(rows) => void handleDownloadExcelWali(rows)}
                 onToast={showToast}
               />
             </Card>
@@ -2350,8 +2605,14 @@ export default function WaliDashboard({
               )}
               <span>
                 {totalBlockers === 0
-                  ? `Seluruh data Kelas ${activeKelas} lengkap dan siap dicetak.`
-                  : `Terdapat ${totalBlockers} catatan kelengkapan yang belum tuntas. Anda tetap dapat mencetak draf atau melengkapinya terlebih dahulu.`}
+                  ? `Seluruh data Kelas ${activeKelas} telah difinalisasi & terkunci — siap dicetak resmi.`
+                  : drafLengkapItems.length > 0 && trulyIncompleteItems.length === 0
+                  ? `${drafLengkapItems.length} mapel masih berstatus Draf Lengkap (nilai sudah tampil di pratinjau, namun belum dikunci guru). Pastikan seluruh guru menekan Kirim ke Wali Kelas sebelum cetak rapor resmi.`
+                  : `Terdapat ${totalBlockers} catatan kelengkapan yang belum tuntas${
+                      drafLengkapItems.length > 0
+                        ? ` (termasuk ${drafLengkapItems.length} mapel Draf Lengkap yang belum dikunci guru)`
+                        : ""
+                    }. Anda tetap dapat melihat pratinjau draf atau melengkapinya terlebih dahulu.`}
               </span>
             </div>
             {totalBlockers > 0 && (

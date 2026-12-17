@@ -464,14 +464,21 @@ export default function HomePage() {
     };
     const handleSyncError = (ev: Event) => {
       const detail = (ev as CustomEvent<{ path?: string; status?: number; message?: string }>).detail;
-      const msg = detail?.message || `Gagal menyimpan ke server D1 (${detail?.path || "API"}).`;
-      setD1SyncAlert(msg);
+      const msg = detail?.message || `Gagal menyinkronkan ke server (${detail?.path || "API"}).`;
+      setD1SyncAlert(
+        `${msg} Perubahan tetap aman di draf lokal perangkat ini — gunakan tombol Kirim Ulang atau Ekspor Excel Cadangan.`
+      );
+    };
+    const handleSyncSuccess = () => {
+      setD1SyncAlert(null);
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     window.addEventListener("rapor-d1-sync-error", handleSyncError);
+    window.addEventListener("rapor-d1-sync-success", handleSyncSuccess);
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("rapor-d1-sync-error", handleSyncError);
+      window.removeEventListener("rapor-d1-sync-success", handleSyncSuccess);
     };
   }, []);
 
@@ -1750,8 +1757,8 @@ export default function HomePage() {
       {d1SyncAlert && (
         <div className="fixed bottom-4 right-4 z-50 max-w-md no-print">
           <Toast
-            tone="danger"
-            title="Sinkronisasi server gagal"
+            tone="warning"
+            title="Menunggu Sinkron ke Server"
             description={d1SyncAlert}
             onClose={() => setD1SyncAlert(null)}
           />

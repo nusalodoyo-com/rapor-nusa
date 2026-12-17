@@ -73,6 +73,13 @@ import {
   type KatrolFormulaExplanation,
   type NilaiCalculationTrace,
 } from "./grading";
+import {
+  isNilaiRowEqual,
+  isNilaiRowMeaningful,
+  hasAnyCustomMateri,
+  isRaporWaliRowEqual,
+  isRaporWaliRowMeaningful,
+} from "./localDraft";
 
 // Re-export pure helpers agar konsumen existing & baru bisa impor dari storage maupun grading
 export {
@@ -202,6 +209,62 @@ function toBool(v: unknown, defaultVal = false): boolean {
   return Boolean(v);
 }
 
+export interface D1SyncResult {
+  ok: boolean;
+  skipped?: boolean;
+  status?: number;
+  message?: string;
+}
+
+const d1ConfirmedNilaiByMadrasah = new Map<MadrasahId, Map<string, NilaiMapelItem>>();
+const d1ConfirmedWaliByMadrasah = new Map<MadrasahId, Map<string, RaporWaliItem>>();
+const d1PendingUnsyncedNilaiByMadrasah = new Map<MadrasahId, Set<string>>();
+const d1PendingUnsyncedWaliByMadrasah = new Map<MadrasahId, Set<string>>();
+
+function getConfirmedNilaiMap(madrasahId: MadrasahId): Map<string, NilaiMapelItem> {
+  let map = d1ConfirmedNilaiByMadrasah.get(madrasahId);
+  if (!map) {
+    map = new Map<string, NilaiMapelItem>();
+    d1ConfirmedNilaiByMadrasah.set(madrasahId, map);
+  }
+  return map;
+}
+
+function getConfirmedWaliMap(madrasahId: MadrasahId): Map<string, RaporWaliItem> {
+  let map = d1ConfirmedWaliByMadrasah.get(madrasahId);
+  if (!map) {
+    map = new Map<string, RaporWaliItem>();
+    d1ConfirmedWaliByMadrasah.set(madrasahId, map);
+  }
+  return map;
+}
+
+function getPendingUnsyncedNilaiSet(madrasahId: MadrasahId): Set<string> {
+  let set = d1PendingUnsyncedNilaiByMadrasah.get(madrasahId);
+  if (!set) {
+    set = new Set<string>();
+    d1PendingUnsyncedNilaiByMadrasah.set(madrasahId, set);
+  }
+  return set;
+}
+
+function getPendingUnsyncedWaliSet(madrasahId: MadrasahId): Set<string> {
+  let set = d1PendingUnsyncedWaliByMadrasah.get(madrasahId);
+  if (!set) {
+    set = new Set<string>();
+    d1PendingUnsyncedWaliByMadrasah.set(madrasahId, set);
+  }
+  return set;
+}
+
+function makeNilaiCompositeKey(tahun: string, semester: string, nis: string, kodeMapel: string): string {
+  return `${tahun}::${semester}::${nis}::${kodeMapel.toLowerCase()}`;
+}
+
+function makeWaliCompositeKey(tahun: string, semester: string, nis: string): string {
+  return `${tahun}::${semester}::${nis}`;
+}
+
 let d1WriteQueue: Promise<void> = Promise.resolve();
 let pendingD1Writes = 0;
 
@@ -209,16 +272,34 @@ export function getPendingD1WriteCount(): number {
   return pendingD1Writes;
 }
 
-function enqueueD1Write(task: () => Promise<void>): void {
-  if (!isD1Configured) return;
+function enqueueD1Write<T>(task: () => Promise<T>): Promise<T> {
+  if (!isD1Configured) {
+    return task();
+  }
   pendingD1Writes++;
+  let resolveOuter!: (value: T) => void;
+  let rejectOuter!: (reason?: unknown) => void;
+  const resultPromise = new Promise<T>((res, rej) => {
+    resolveOuter = res;
+    rejectOuter = rej;
+  });
+
   d1WriteQueue = d1WriteQueue
     .catch(() => {})
-    .then(task)
+    .then(async () => {
+      try {
+        const out = await task();
+        resolveOuter(out);
+      } catch (err) {
+        rejectOuter(err);
+      }
+    })
     .catch(() => {})
     .finally(() => {
       pendingD1Writes = Math.max(0, pendingD1Writes - 1);
     });
+
+  return resultPromise;
 }
 
 export async function flushD1Writes(): Promise<void> {
@@ -233,9 +314,11 @@ function syncD1(
   method: "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown
-): void {
-  if (!isD1Configured) return;
-  enqueueD1Write(async () => {
+): Promise<D1SyncResult> {
+  if (!isD1Configured) {
+    return Promise.resolve({ ok: true, skipped: true });
+  }
+  return enqueueD1Write<D1SyncResult>(async () => {
     const req =
       method === "POST"
         ? d1Client.post(path, body)
@@ -243,16 +326,31 @@ function syncD1(
           ? d1Client.put(path, body)
           : d1Client.del(path, body);
     const res = await req;
-    if (!res.success && res.status && res.status >= 400) {
-      console.warn(`D1 sync [${method} ${path}] failed (${res.status}):`, res.message);
-      if (typeof window !== "undefined") {
+    if (!res.success) {
+      const status = res.status ?? 0;
+      const errMsg =
+        res.message ||
+        (status === 0
+          ? "Koneksi internet terputus atau server tidak dapat dijangkau."
+          : `Server mengembalikan status ${status}.`);
+      console.warn(`D1 sync [${method} ${path}] failed (${status}):`, errMsg);
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
         window.dispatchEvent(
           new CustomEvent("rapor-d1-sync-error", {
-            detail: { method, path, status: res.status, message: res.message },
+            detail: { method, path, status, message: errMsg },
           })
         );
       }
+      return { ok: false, status, message: errMsg };
     }
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(
+        new CustomEvent("rapor-d1-sync-success", {
+          detail: { method, path, status: res.status ?? 200 },
+        })
+      );
+    }
+    return { ok: true, status: res.status ?? 200, message: res.message };
   });
 }
 
@@ -508,55 +606,62 @@ function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<strin
 
   const nilaiRaw = rawPayload.subject_grades || rawPayload.nilai;
   if (Array.isArray(nilaiRaw)) {
-    setStoreData(
-      keys.NILAI,
-      nilaiRaw.map((n: any) => ({
-        ...n,
-        madrasah_id: mid,
-        nilai_harian_1: Number(n.nilai_harian_1) || 0,
-        nilai_harian_2: Number(n.nilai_harian_2) || 0,
-        nilai_harian_3: Number(n.nilai_harian_3) || 0,
-        nilai_harian_4: Number(n.nilai_harian_4) || 0,
-        nilai_harian_5:
-          n.nilai_harian_5 === null || n.nilai_harian_5 === undefined
-            ? null
-            : Number(n.nilai_harian_5),
-        nilai_harian_6:
-          n.nilai_harian_6 === null || n.nilai_harian_6 === undefined
-            ? null
-            : Number(n.nilai_harian_6),
-        nilai_uts: Number(n.nilai_uts) || 0,
-        nilai_uas: Number(n.nilai_uas) || 0,
-        nilai_akhir: Number(n.nilai_akhir) || 0,
-        nilai_akhir_murni:
-          n.nilai_akhir_murni !== undefined && n.nilai_akhir_murni !== null
-            ? Number(n.nilai_akhir_murni)
-            : undefined,
-        nilai_olahan:
-          n.nilai_olahan !== undefined && n.nilai_olahan !== null
-            ? Number(n.nilai_olahan)
-            : undefined,
-        rata_harian_murni:
-          n.rata_harian_murni !== undefined && n.rata_harian_murni !== null
-            ? Number(n.rata_harian_murni)
-            : undefined,
-        rata_harian_olahan:
-          n.rata_harian_olahan !== undefined && n.rata_harian_olahan !== null
-            ? Number(n.rata_harian_olahan)
-            : undefined,
-        nilai_uts_olahan:
-          n.nilai_uts_olahan !== undefined && n.nilai_uts_olahan !== null
-            ? Number(n.nilai_uts_olahan)
-            : undefined,
-        nilai_uas_olahan:
-          n.nilai_uas_olahan !== undefined && n.nilai_uas_olahan !== null
-            ? Number(n.nilai_uas_olahan)
-            : undefined,
-        is_manual_catatan: toBool(n.is_manual_catatan, false),
-        is_manual_na: toBool(n.is_manual_na, false),
-        sub_skills: safeParseJson(n.sub_skills, undefined),
-      }))
-    );
+    const normalizedNilai: NilaiMapelItem[] = nilaiRaw.map((n: any) => ({
+      ...n,
+      madrasah_id: mid,
+      nilai_harian_1: Number(n.nilai_harian_1) || 0,
+      nilai_harian_2: Number(n.nilai_harian_2) || 0,
+      nilai_harian_3: Number(n.nilai_harian_3) || 0,
+      nilai_harian_4: Number(n.nilai_harian_4) || 0,
+      nilai_harian_5:
+        n.nilai_harian_5 === null || n.nilai_harian_5 === undefined
+          ? null
+          : Number(n.nilai_harian_5),
+      nilai_harian_6:
+        n.nilai_harian_6 === null || n.nilai_harian_6 === undefined
+          ? null
+          : Number(n.nilai_harian_6),
+      nilai_uts: Number(n.nilai_uts) || 0,
+      nilai_uas: Number(n.nilai_uas) || 0,
+      nilai_akhir: Number(n.nilai_akhir) || 0,
+      nilai_akhir_murni:
+        n.nilai_akhir_murni !== undefined && n.nilai_akhir_murni !== null
+          ? Number(n.nilai_akhir_murni)
+          : undefined,
+      nilai_olahan:
+        n.nilai_olahan !== undefined && n.nilai_olahan !== null
+          ? Number(n.nilai_olahan)
+          : undefined,
+      rata_harian_murni:
+        n.rata_harian_murni !== undefined && n.rata_harian_murni !== null
+          ? Number(n.rata_harian_murni)
+          : undefined,
+      rata_harian_olahan:
+        n.rata_harian_olahan !== undefined && n.rata_harian_olahan !== null
+          ? Number(n.rata_harian_olahan)
+          : undefined,
+      nilai_uts_olahan:
+        n.nilai_uts_olahan !== undefined && n.nilai_uts_olahan !== null
+          ? Number(n.nilai_uts_olahan)
+          : undefined,
+      nilai_uas_olahan:
+        n.nilai_uas_olahan !== undefined && n.nilai_uas_olahan !== null
+          ? Number(n.nilai_uas_olahan)
+          : undefined,
+      is_manual_catatan: toBool(n.is_manual_catatan, false),
+      is_manual_na: toBool(n.is_manual_na, false),
+      sub_skills: safeParseJson(n.sub_skills, undefined),
+    }));
+    setStoreData(keys.NILAI, normalizedNilai);
+    const confirmedMap = new Map<string, NilaiMapelItem>();
+    for (const row of normalizedNilai) {
+      confirmedMap.set(
+        makeNilaiCompositeKey(row.tahun_ajaran, row.semester, row.nis, row.kode_mapel),
+        { ...row }
+      );
+    }
+    d1ConfirmedNilaiByMadrasah.set(mid, confirmedMap);
+    getPendingUnsyncedNilaiSet(mid).clear();
   }
 
   const eksGradesRaw = rawPayload.extracurricular_grades || rawPayload.nilai_ekskul;
@@ -573,16 +678,20 @@ function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<strin
 
   const raporWaliRaw = rawPayload.homeroom_reports || rawPayload.rapor_wali;
   if (Array.isArray(raporWaliRaw)) {
-    setStoreData(
-      keys.RAPOR_WALI,
-      raporWaliRaw.map((r: any) => ({
-        ...r,
-        madrasah_id: mid,
-        sakit: Number(r.sakit) || 0,
-        izin: Number(r.izin) || 0,
-        tanpa_keterangan: Number(r.tanpa_keterangan) || 0,
-      }))
-    );
+    const normalizedWali: RaporWaliItem[] = raporWaliRaw.map((r: any) => ({
+      ...r,
+      madrasah_id: mid,
+      sakit: Number(r.sakit) || 0,
+      izin: Number(r.izin) || 0,
+      tanpa_keterangan: Number(r.tanpa_keterangan) || 0,
+    }));
+    setStoreData(keys.RAPOR_WALI, normalizedWali);
+    const confirmedWali = new Map<string, RaporWaliItem>();
+    for (const row of normalizedWali) {
+      confirmedWali.set(makeWaliCompositeKey(row.tahun_ajaran, row.semester, row.nis), { ...row });
+    }
+    d1ConfirmedWaliByMadrasah.set(mid, confirmedWali);
+    getPendingUnsyncedWaliSet(mid).clear();
   }
 
   const p5raRaw = rawPayload.p5ra_grades || rawPayload.p5ra;
@@ -3034,7 +3143,13 @@ export function simpanNilaiBatch(
   kodeMapel: string,
   dataNilai: NilaiMapelItem[],
   bobot?: BobotNilai
-): { success: boolean; message: string } {
+): {
+  success: boolean;
+  message: string;
+  changedCount?: number;
+  skippedCount?: number;
+  syncPromise?: Promise<D1SyncResult>;
+} {
   try {
     const keys = getStorageKeys(madrasahId);
     const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []);
@@ -3062,10 +3177,22 @@ export function simpanNilaiBatch(
     const indexByKey = new Map<string, number>();
     for (let i = 0; i < allNilai.length; i++) {
       const n = allNilai[i];
-      indexByKey.set(`${n.tahun_ajaran}::${n.semester}::${n.nis}::${n.kode_mapel.toLowerCase()}`, i);
+      indexByKey.set(makeNilaiCompositeKey(n.tahun_ajaran, n.semester, n.nis, n.kode_mapel), i);
     }
 
-    const enrichedBatch: NilaiMapelItem[] = [];
+    const confirmedMap = getConfirmedNilaiMap(madrasahId);
+    const pendingSet = getPendingUnsyncedNilaiSet(madrasahId);
+    const isHydrated = Boolean(d1HydratedMap.get(madrasahId));
+
+    const enrichedCandidates: {
+      lookupKey: string;
+      enriched: NilaiMapelItem;
+      existingMem?: NilaiMapelItem;
+      existingMemIdx?: number;
+      existingServer?: NilaiMapelItem;
+      meaningful: boolean;
+    }[] = [];
+
     for (const item of dataNilai) {
       const calc = calculateNilaiMapel(item, effectiveBobot, { kkm, useOlahan: true });
 
@@ -3137,32 +3264,127 @@ export function simpanNilaiBatch(
         catatan_mapel: autoCatatan,
       };
 
-      const lookupKey = `${tahun}::${semester}::${item.nis}::${kodeLower}`;
-      const idx = indexByKey.get(lookupKey);
-      if (idx !== undefined) {
-        allNilai[idx] = enriched;
-      } else {
-        indexByKey.set(lookupKey, allNilai.length);
-        allNilai.push(enriched);
-      }
-      enrichedBatch.push(enriched);
+      const lookupKey = makeNilaiCompositeKey(tahun, semester, item.nis, kodeLower);
+      const existingMemIdx = indexByKey.get(lookupKey);
+      const existingMem = existingMemIdx !== undefined ? allNilai[existingMemIdx] : undefined;
+      const existingServer = isHydrated
+        ? confirmedMap.get(lookupKey)
+        : confirmedMap.get(lookupKey) ?? existingMem;
+      const meaningful = isNilaiRowMeaningful(enriched);
+
+      enrichedCandidates.push({
+        lookupKey,
+        enriched,
+        existingMem,
+        existingMemIdx,
+        existingServer,
+        meaningful,
+      });
     }
 
-    setStoreData(keys.NILAI, allNilai);
-    invalidateQueryCache(madrasahId);
-    if (enrichedBatch.length > 0) {
-      syncD1("POST", "/api/nilai", {
+    // Jika guru baru mengisi judul Lingkup Materi (materi_1..6) sementara belum ada satupun siswa bernilai,
+    // cukup simpan pada baris pertama (1 baris) agar judul materi tidak hilang saat reload tanpa menulis 45 baris kosong.
+    const anyMeaningfulOrExisting = enrichedCandidates.some(
+      (c) => c.meaningful || Boolean(c.existingMem) || Boolean(c.existingServer)
+    );
+    const keepFirstRowForMateri =
+      !anyMeaningfulOrExisting &&
+      enrichedCandidates.length > 0 &&
+      hasAnyCustomMateri(enrichedCandidates[0].enriched);
+
+    const changedForD1: NilaiMapelItem[] = [];
+    let skippedCount = 0;
+    let memoryMutated = false;
+
+    enrichedCandidates.forEach((cand, pos) => {
+      const allowRow =
+        cand.meaningful ||
+        Boolean(cand.existingMem) ||
+        Boolean(cand.existingServer) ||
+        pendingSet.has(cand.lookupKey) ||
+        (keepFirstRowForMateri && pos === 0);
+      if (!allowRow) {
+        skippedCount++;
+        return;
+      }
+
+      if (cand.existingMemIdx !== undefined) {
+        if (!cand.existingMem || !isNilaiRowEqual(cand.existingMem, cand.enriched)) {
+          allNilai[cand.existingMemIdx] = cand.enriched;
+          memoryMutated = true;
+        }
+      } else {
+        indexByKey.set(cand.lookupKey, allNilai.length);
+        allNilai.push(cand.enriched);
+        memoryMutated = true;
+      }
+
+      const serverChanged =
+        pendingSet.has(cand.lookupKey) ||
+        !cand.existingServer ||
+        !isNilaiRowEqual(cand.existingServer, cand.enriched);
+      if (serverChanged) {
+        changedForD1.push(cand.enriched);
+      } else {
+        skippedCount++;
+      }
+    });
+
+    if (memoryMutated) {
+      setStoreData(keys.NILAI, allNilai);
+      invalidateQueryCache(madrasahId);
+    }
+
+    let syncPromise: Promise<D1SyncResult> = Promise.resolve({ ok: true, skipped: true });
+    if (changedForD1.length > 0) {
+      const sentSnapshot = changedForD1.map((row) => ({ ...row }));
+      const sentKeys = sentSnapshot.map((row) =>
+        makeNilaiCompositeKey(row.tahun_ajaran, row.semester, row.nis, row.kode_mapel)
+      );
+      if (isD1Configured) {
+        for (const k of sentKeys) pendingSet.add(k);
+      }
+      syncPromise = syncD1("POST", "/api/nilai", {
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester,
         kelas: sampleKelas || undefined,
         kode_mapel: kodeMapel,
-        items: enrichedBatch,
+        items: sentSnapshot,
+      }).then((syncRes) => {
+        if (syncRes.ok) {
+          const targetMap = getConfirmedNilaiMap(madrasahId);
+          for (let i = 0; i < sentSnapshot.length; i++) {
+            targetMap.set(sentKeys[i], sentSnapshot[i]);
+            pendingSet.delete(sentKeys[i]);
+          }
+        }
+        return syncRes;
       });
     }
-    return { success: true, message: `Berhasil menyimpan nilai ${dataNilai.length} siswa!` };
+
+    const msg =
+      changedForD1.length > 0
+        ? `Berhasil menyimpan ${changedForD1.length} perubahan nilai siswa${
+            skippedCount > 0 ? ` (${skippedCount} baris tidak berubah/kosong dilewati)` : ""
+          }.`
+        : "Tidak ada perubahan nilai baru untuk dikirim ke server.";
+
+    return {
+      success: true,
+      message: msg,
+      changedCount: changedForD1.length,
+      skippedCount,
+      syncPromise,
+    };
   } catch (err: any) {
-    return { success: false, message: "Gagal menyimpan: " + err.toString() };
+    return {
+      success: false,
+      message: "Gagal menyimpan: " + err.toString(),
+      changedCount: 0,
+      skippedCount: 0,
+      syncPromise: Promise.resolve({ ok: false, message: String(err) }),
+    };
   }
 }
 
@@ -3335,7 +3557,13 @@ export function simpanRaporWaliBatch(
   tahun: string,
   semester: string,
   dataWali: RaporWaliItem[]
-): { success: boolean; message: string } {
+): {
+  success: boolean;
+  message: string;
+  changedCount?: number;
+  skippedCount?: number;
+  syncPromise?: Promise<D1SyncResult>;
+} {
   try {
     const keys = getStorageKeys(madrasahId);
     const allWali = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
@@ -3343,7 +3571,7 @@ export function simpanRaporWaliBatch(
     const indexByKey = new Map<string, number>();
     for (let i = 0; i < allWali.length; i++) {
       const w = allWali[i];
-      indexByKey.set(`${w.tahun_ajaran}::${w.semester}::${w.nis}`, i);
+      indexByKey.set(makeWaliCompositeKey(w.tahun_ajaran, w.semester, w.nis), i);
     }
 
     const kelasByNis = new Map<string, string>();
@@ -3351,7 +3579,14 @@ export function simpanRaporWaliBatch(
       kelasByNis.set(s.nis, normalizeKelas(s.kelas));
     }
 
-    const syncedItems: Array<RaporWaliItem & { kelas?: string }> = [];
+    const confirmedMap = getConfirmedWaliMap(madrasahId);
+    const pendingSet = getPendingUnsyncedWaliSet(madrasahId);
+    const isHydrated = Boolean(d1HydratedMap.get(madrasahId));
+
+    const changedForD1: Array<RaporWaliItem & { kelas?: string }> = [];
+    let skippedCount = 0;
+    let memoryMutated = false;
+
     for (const item of dataWali) {
       const payload: RaporWaliItem = {
         id: item.id || `rapor-${madrasahId}-${tahun}-${semester}-${item.nis}`,
@@ -3367,29 +3602,92 @@ export function simpanRaporWaliBatch(
         keputusan: item.keputusan || "-",
       };
 
-      const key = `${tahun}::${semester}::${item.nis}`;
-      const idx = indexByKey.get(key);
-      if (idx !== undefined) allWali[idx] = payload;
-      else {
+      const key = makeWaliCompositeKey(tahun, semester, item.nis);
+      const existingMemIdx = indexByKey.get(key);
+      const existingMem = existingMemIdx !== undefined ? allWali[existingMemIdx] : undefined;
+      const existingServer = isHydrated
+        ? confirmedMap.get(key)
+        : confirmedMap.get(key) ?? existingMem;
+      const meaningful = isRaporWaliRowMeaningful(payload);
+
+      if (!meaningful && !existingMem && !existingServer && !pendingSet.has(key)) {
+        skippedCount++;
+        continue;
+      }
+
+      if (existingMemIdx !== undefined) {
+        if (!existingMem || !isRaporWaliRowEqual(existingMem, payload)) {
+          allWali[existingMemIdx] = payload;
+          memoryMutated = true;
+        }
+      } else {
         indexByKey.set(key, allWali.length);
         allWali.push(payload);
+        memoryMutated = true;
       }
-      syncedItems.push({ ...payload, kelas: kelasByNis.get(item.nis) });
+
+      const serverChanged =
+        pendingSet.has(key) || !existingServer || !isRaporWaliRowEqual(existingServer, payload);
+      if (serverChanged) {
+        changedForD1.push({ ...payload, kelas: kelasByNis.get(item.nis) });
+      } else {
+        skippedCount++;
+      }
     }
 
-    setStoreData(keys.RAPOR_WALI, allWali);
-    invalidateQueryCache(madrasahId);
-    if (syncedItems.length > 0) {
-      syncD1("POST", "/api/rapor", {
+    if (memoryMutated) {
+      setStoreData(keys.RAPOR_WALI, allWali);
+      invalidateQueryCache(madrasahId);
+    }
+
+    let syncPromise: Promise<D1SyncResult> = Promise.resolve({ ok: true, skipped: true });
+    if (changedForD1.length > 0) {
+      const sentSnapshot = changedForD1.map((row) => ({ ...row }));
+      const sentKeys = sentSnapshot.map((row) =>
+        makeWaliCompositeKey(row.tahun_ajaran, row.semester, row.nis)
+      );
+      if (isD1Configured) {
+        for (const k of sentKeys) pendingSet.add(k);
+      }
+      syncPromise = syncD1("POST", "/api/rapor", {
         madrasah_id: madrasahId,
         tahun_ajaran: tahun,
         semester,
-        items: syncedItems,
+        items: sentSnapshot,
+      }).then((syncRes) => {
+        if (syncRes.ok) {
+          const targetMap = getConfirmedWaliMap(madrasahId);
+          for (let i = 0; i < sentSnapshot.length; i++) {
+            targetMap.set(sentKeys[i], sentSnapshot[i]);
+            pendingSet.delete(sentKeys[i]);
+          }
+        }
+        return syncRes;
       });
     }
-    return { success: true, message: `Data Rapor Wali Kelas disimpan untuk ${dataWali.length} siswa!` };
+
+    const msg =
+      changedForD1.length > 0
+        ? `Data rapor wali disimpan untuk ${changedForD1.length} siswa yang berubah${
+            skippedCount > 0 ? ` (${skippedCount} baris tidak berubah/kosong dilewati)` : ""
+          }.`
+        : "Tidak ada perubahan data wali kelas baru untuk dikirim ke server.";
+
+    return {
+      success: true,
+      message: msg,
+      changedCount: changedForD1.length,
+      skippedCount,
+      syncPromise,
+    };
   } catch (err: any) {
-    return { success: false, message: "Gagal: " + err.toString() };
+    return {
+      success: false,
+      message: "Gagal: " + err.toString(),
+      changedCount: 0,
+      skippedCount: 0,
+      syncPromise: Promise.resolve({ ok: false, message: String(err) }),
+    };
   }
 }
 
@@ -4859,6 +5157,10 @@ export function importMadrasahBackup(
   if (d.integration) setStoreData(keys.INTEGRATION, d.integration);
 
   invalidateQueryCache(madrasahId);
+  d1ConfirmedNilaiByMadrasah.delete(madrasahId);
+  d1ConfirmedWaliByMadrasah.delete(madrasahId);
+  d1PendingUnsyncedNilaiByMadrasah.delete(madrasahId);
+  d1PendingUnsyncedWaliByMadrasah.delete(madrasahId);
   syncD1("POST", "/api/bootstrap", {
     madrasah_id: madrasahId,
     mode: "replace",

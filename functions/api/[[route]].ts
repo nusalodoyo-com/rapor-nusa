@@ -1134,7 +1134,42 @@ function buildUpsertNilaiStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
          is_manual_na = excluded.is_manual_na,
          sub_skills = excluded.sub_skills,
          updated_by = excluded.updated_by,
-         updated_at = datetime('now')`
+         updated_at = datetime('now')
+       WHERE
+         COALESCE(excluded.nisn, subject_grades.nisn) IS NOT subject_grades.nisn
+         OR subject_grades.nama_siswa IS NOT excluded.nama_siswa
+         OR subject_grades.materi_1 IS NOT excluded.materi_1
+         OR subject_grades.nilai_harian_1 IS NOT excluded.nilai_harian_1
+         OR subject_grades.self_report_1 IS NOT excluded.self_report_1
+         OR subject_grades.materi_2 IS NOT excluded.materi_2
+         OR subject_grades.nilai_harian_2 IS NOT excluded.nilai_harian_2
+         OR subject_grades.self_report_2 IS NOT excluded.self_report_2
+         OR subject_grades.materi_3 IS NOT excluded.materi_3
+         OR subject_grades.nilai_harian_3 IS NOT excluded.nilai_harian_3
+         OR subject_grades.self_report_3 IS NOT excluded.self_report_3
+         OR subject_grades.materi_4 IS NOT excluded.materi_4
+         OR subject_grades.nilai_harian_4 IS NOT excluded.nilai_harian_4
+         OR subject_grades.self_report_4 IS NOT excluded.self_report_4
+         OR subject_grades.materi_5 IS NOT excluded.materi_5
+         OR subject_grades.nilai_harian_5 IS NOT excluded.nilai_harian_5
+         OR subject_grades.self_report_5 IS NOT excluded.self_report_5
+         OR subject_grades.materi_6 IS NOT excluded.materi_6
+         OR subject_grades.nilai_harian_6 IS NOT excluded.nilai_harian_6
+         OR subject_grades.self_report_6 IS NOT excluded.self_report_6
+         OR subject_grades.rata_harian_murni IS NOT excluded.rata_harian_murni
+         OR subject_grades.rata_harian_olahan IS NOT excluded.rata_harian_olahan
+         OR subject_grades.nilai_uts IS NOT excluded.nilai_uts
+         OR subject_grades.nilai_uts_olahan IS NOT excluded.nilai_uts_olahan
+         OR subject_grades.nilai_uas IS NOT excluded.nilai_uas
+         OR subject_grades.nilai_uas_olahan IS NOT excluded.nilai_uas_olahan
+         OR subject_grades.nilai_akhir_murni IS NOT excluded.nilai_akhir_murni
+         OR subject_grades.nilai_akhir IS NOT excluded.nilai_akhir
+         OR subject_grades.nilai_olahan IS NOT excluded.nilai_olahan
+         OR subject_grades.predikat IS NOT excluded.predikat
+         OR subject_grades.catatan_mapel IS NOT excluded.catatan_mapel
+         OR subject_grades.is_manual_catatan IS NOT excluded.is_manual_catatan
+         OR subject_grades.is_manual_na IS NOT excluded.is_manual_na
+         OR subject_grades.sub_skills IS NOT excluded.sub_skills`
     )
     .bind(
       id,
@@ -1254,7 +1289,15 @@ function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
          tanpa_keterangan = excluded.tanpa_keterangan,
          catatan_wali = excluded.catatan_wali,
          keputusan = excluded.keputusan,
-         updated_at = datetime('now')`
+         updated_at = datetime('now')
+       WHERE
+         homeroom_reports.nama_siswa IS NOT excluded.nama_siswa
+         OR homeroom_reports.kelas IS NOT excluded.kelas
+         OR homeroom_reports.sakit IS NOT excluded.sakit
+         OR homeroom_reports.izin IS NOT excluded.izin
+         OR homeroom_reports.tanpa_keterangan IS NOT excluded.tanpa_keterangan
+         OR homeroom_reports.catatan_wali IS NOT excluded.catatan_wali
+         OR homeroom_reports.keputusan IS NOT excluded.keputusan`
     )
     .bind(
       id,
