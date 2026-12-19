@@ -99,6 +99,8 @@ import {
   Layers,
   ArrowRight,
   AlertTriangle,
+  MessageCircleQuestion,
+  X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import {
@@ -110,7 +112,12 @@ import {
   EmptyState,
   HelpTooltip,
   ProgressBar,
+  Toast,
 } from "@/components/ui";
+import {
+  PAGE_HELP_FAQS,
+  type GuruFaqCategory,
+} from "@/components/ui/PageHelpButton";
 
 const ProfilGuruModal = dynamic(() => import("./ProfilGuruModal"), {
   ssr: false,
@@ -230,8 +237,22 @@ export default function GuruDashboard({
   const tahun = propTahun || "2026/2027";
   const semester = propSemester || "1";
 
-  // Mode Penilaian: Mapel (Intrakurikuler) atau Ekskul (Ekstrakurikuler)
-  const [tipePenilaian, setTipePenilaian] = useState<"mapel" | "ekskul">("mapel");
+  // Mode Penilaian: Mapel (Intrakurikuler), Ekskul (Ekstrakurikuler), atau FAQ Bantuan Guru
+  const [tipePenilaian, setTipePenilaian] = useState<"mapel" | "ekskul" | "faq">("mapel");
+
+  // Progres pengisian nilai real-time dari NilaiMapelTable (selalu sinkron saat mengetik)
+  const [liveClassProgress, setLiveClassProgress] = useState<{
+    filled: number;
+    total: number;
+  } | null>(null);
+
+  // Filter status di Langkah 4 (Capaian Kompetensi)
+  const [capaianFilter, setCapaianFilter] = useState<"all" | "auto" | "manual" | "empty">("all");
+
+  // State halaman FAQ Guru di Sidebar
+  const [faqSearch, setFaqSearch] = useState("");
+  const [faqCategory, setFaqCategory] = useState<"Semua" | GuruFaqCategory>("Semua");
+  const [expandedFaqIds, setExpandedFaqIds] = useState<Record<number, boolean>>({ 0: true, 1: true });
 
   // Rombel List yang diurutkan rapi VII -> VIII -> IX atau X-A -> X-D
   const sortedKelas = useMemo(() => sortRombelList(allKelas), [allKelas]);
@@ -648,10 +669,65 @@ export default function GuruDashboard({
   const [dataNilai, setDataNilai] = useState<NilaiMapelItem[]>([]);
   const [dataNilaiEkskul, setDataNilaiEkskul] = useState<NilaiEkskulItem[]>([]);
   const [isSaving, setIsSaving] = useState(false);
-  const [notification, setNotification] = useState<{
+  const [notificationState, setNotificationState] = useState<{
+    id: number;
     type: "success" | "error";
+    title?: string;
     message: string;
   } | null>(null);
+
+  const setNotification = useCallback(
+    (
+      next:
+        | {
+            type: "success" | "error";
+            title?: string;
+            message: string;
+          }
+        | null
+    ) => {
+      if (!next) {
+        setNotificationState(null);
+        return;
+      }
+      setNotificationState({
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        type: next.type,
+        title: next.title,
+        message: next.message,
+      });
+    },
+    []
+  );
+
+  // Auto-dismiss notifikasi floating (6.5 detik sukses, 10 detik galat agar sempat dibaca)
+  useEffect(() => {
+    if (!notificationState) return;
+    const ms = notificationState.type === "error" ? 10000 : 6500;
+    const timer = window.setTimeout(() => {
+      setNotificationState((prev) => (prev && prev.id === notificationState.id ? null : prev));
+    }, ms);
+    return () => window.clearTimeout(timer);
+  }, [notificationState]);
+
+  // Reset progres live saat berganti kelas / mapel / periode
+  useEffect(() => {
+    setLiveClassProgress(null);
+  }, [madrasahId, tahun, semester, selectedKelas, selectedKodeMapel]);
+
+  const handleLiveProgressChange = useCallback((filled: number, total: number) => {
+    setLiveClassProgress((prev) => {
+      if (prev && prev.filled === filled && prev.total === total) return prev;
+      return { filled, total };
+    });
+  }, []);
+
+  const handleTableSyncFeedback = useCallback(
+    (status: "success" | "error", title: string, message: string) => {
+      setNotification({ type: status, title, message });
+    },
+    [setNotification]
+  );
 
   // Dropdown Menu Impor & Ekspor Excel
   const [isExcelDropdownOpen, setIsExcelDropdownOpen] = useState(false);
@@ -1160,6 +1236,7 @@ export default function GuruDashboard({
                 setIsTableDirty(false);
                 setNotification({
                   type: "success",
+                  title: "Nilai Tersimpan di Server",
                   message:
                     res.changedCount && res.changedCount > 0
                       ? `${res.changedCount} perubahan nilai siswa berhasil tersinkron ke server.`
@@ -1168,7 +1245,8 @@ export default function GuruDashboard({
               } else {
                 setNotification({
                   type: "error",
-                  message: `Menunggu sinkron ke server (${syncRes.message || "gangguan jaringan/kuota"}). Nilai tetap aman di draf lokal perangkat ini — gunakan tombol Kirim Ulang atau Ekspor Excel Cadangan.`,
+                  title: "Sinkronisasi ke Server Tertunda",
+                  message: `Gagal menghubungi server (${syncRes.message || "gangguan jaringan/kuota"}). Nilai tetap aman di draf lokal perangkat ini — gunakan tombol Kirim Ulang atau Ekspor Excel Cadangan.`,
                 });
               }
             });
@@ -1176,17 +1254,22 @@ export default function GuruDashboard({
             setIsTableDirty(false);
             setNotification({
               type: "success",
+              title: "Nilai Tersimpan",
               message: res.message,
             });
           }
         }
         return res;
       } else {
-        setNotification({ type: "error", message: res.message });
+        setNotification({
+          type: "error",
+          title: "Gagal Menyimpan Nilai",
+          message: res.message,
+        });
         return false as const;
       }
     },
-    [selectedKelas, selectedKodeMapel, isEffectiveLocked, madrasahId, tahun, semester, bobot]
+    [selectedKelas, selectedKodeMapel, isEffectiveLocked, madrasahId, tahun, semester, bobot, setNotification]
   );
 
   // Simpan Nilai Ekskul (pertahankan seluruh roster kelas di UI & hapus siswa unchecked di storage)
@@ -1285,11 +1368,44 @@ export default function GuruDashboard({
       setStatusKirim(freshStatus);
       setIsBobotOpen(false);
       setProgressVersion((v) => v + 1);
-      setNotification({
-        type: "success",
-        message: `Nilai ${activeMapelObj.nama} (Kelas ${selectedKelas}) berhasil dikirim ke Wali Kelas!`,
-      });
       setActiveStep(5);
+
+      const targetMapelName = activeMapelObj.nama;
+      const targetKelasName = selectedKelas;
+      const pendingPromises = [saveRes.syncPromise, res.syncPromise].filter(
+        (p): p is NonNullable<typeof p> => Boolean(p)
+      );
+
+      if (pendingPromises.length > 0) {
+        void Promise.all(pendingPromises).then((results) => {
+          const failed = results.find((r) => !r.ok);
+          if (failed) {
+            setNotification({
+              type: "error",
+              title: "Pengiriman Nilai ke Server Gagal / Tertunda",
+              message: `Nilai ${targetMapelName} (Kelas ${targetKelasName}) tersimpan di perangkat ini, namun sinkronisasi ke server gagal (${failed.message || "gangguan jaringan/kuota"}). Silakan ekspor Excel cadangan atau kirim ulang saat koneksi pulih.`,
+            });
+          } else {
+            setNotification({
+              type: "success",
+              title: "Nilai Berhasil Dikirim ke Wali Kelas",
+              message: `Nilai ${targetMapelName} (Kelas ${targetKelasName}) telah terkunci dan tersinkron ke server untuk Wali Kelas.`,
+            });
+          }
+        });
+      } else {
+        setNotification({
+          type: "success",
+          title: "Nilai Berhasil Dikirim ke Wali Kelas",
+          message: `Nilai ${targetMapelName} (Kelas ${targetKelasName}) telah terkunci untuk Wali Kelas.`,
+        });
+      }
+    } else {
+      setNotification({
+        type: "error",
+        title: "Gagal Mengirim Nilai",
+        message: res.message || "Terjadi kendala saat mengirim nilai ke Wali Kelas.",
+      });
     }
   };
 
@@ -1322,10 +1438,30 @@ export default function GuruDashboard({
           );
           setStatusKirim(freshStatus);
           setProgressVersion((v) => v + 1);
-          setNotification({
-            type: "success",
-            message: `Kunci nilai dibuka. Anda bebas mengedit kembali nilai siswa kelas ${selectedKelas}.`,
-          });
+          const targetKelasName = selectedKelas;
+          if (res.syncPromise) {
+            void res.syncPromise.then((syncRes) => {
+              if (syncRes.ok) {
+                setNotification({
+                  type: "success",
+                  title: "Kunci Nilai Dibuka",
+                  message: `Pengeditan nilai kelas ${targetKelasName} kembali dibuka dan tersinkron ke server.`,
+                });
+              } else {
+                setNotification({
+                  type: "error",
+                  title: "Buka Kunci Belum Tersinkron",
+                  message: `Kunci dibuka secara lokal, tetapi gagal menyinkronkan ke server (${syncRes.message || "gangguan jaringan"}).`,
+                });
+              }
+            });
+          } else {
+            setNotification({
+              type: "success",
+              title: "Kunci Nilai Dibuka",
+              message: `Kunci nilai dibuka. Anda bebas mengedit kembali nilai siswa kelas ${targetKelasName}.`,
+            });
+          }
         }
       },
     });
@@ -1638,14 +1774,52 @@ export default function GuruDashboard({
 
   const filteredCapaianRows = useMemo(() => {
     const q = capaianSearchQuery.trim().toLowerCase();
-    if (!q) return capaianDraft;
-    return capaianDraft.filter(
-      (r) =>
+    return capaianDraft.filter((r) => {
+      const hasText = Boolean(r.catatan_mapel?.trim());
+      const isManual = Boolean(r.is_manual_catatan && hasText);
+      if (capaianFilter === "auto" && (!hasText || isManual)) return false;
+      if (capaianFilter === "manual" && !isManual) return false;
+      if (capaianFilter === "empty" && hasText) return false;
+      if (!q) return true;
+      return (
         r.nama_siswa.toLowerCase().includes(q) ||
         r.nis.toLowerCase().includes(q) ||
         (r.catatan_mapel || "").toLowerCase().includes(q)
-    );
-  }, [capaianDraft, capaianSearchQuery]);
+      );
+    });
+  }, [capaianDraft, capaianSearchQuery, capaianFilter]);
+
+  const guruFaqCategories: Array<"Semua" | GuruFaqCategory> = [
+    "Semua",
+    "Input Nilai & Materi",
+    "KKM, KKTP & Bobot",
+    "Simpan & Server",
+    "Excel & RDM",
+    "Finalisasi & Ekskul",
+  ];
+
+  const filteredGuruFaqs = useMemo(() => {
+    const q = faqSearch.trim().toLowerCase();
+    return PAGE_HELP_FAQS.guru
+      .map((item, idx) => ({ ...item, idx }))
+      .filter((item) => {
+        if (faqCategory !== "Semua" && item.category !== faqCategory) return false;
+        if (!q) return true;
+        return (
+          item.question.toLowerCase().includes(q) ||
+          item.answer.toLowerCase().includes(q) ||
+          (item.category || "").toLowerCase().includes(q)
+        );
+      });
+  }, [faqSearch, faqCategory]);
+
+  // Progres pengisian nilai kelas aktif untuk indikator terkunci di Top Bar
+  const activeClassProgress = useMemo(() => {
+    const filled = liveClassProgress ? liveClassProgress.filled : classStats.graded;
+    const total = liveClassProgress ? liveClassProgress.total : classStats.total;
+    const percent = total > 0 ? Math.min(100, Math.round((filled / total) * 100)) : 0;
+    return { filled, total, percent };
+  }, [liveClassProgress, classStats.graded, classStats.total]);
 
   const filteredKelasCards = useMemo(() => {
     const baseList = assignedKelasForSelectedMapel;
@@ -1905,6 +2079,41 @@ export default function GuruDashboard({
           },
         ],
       },
+      {
+        title: "Bantuan & FAQ",
+        items: [
+          {
+            id: "guru_faq",
+            label: "Tanya Jawab (FAQ)",
+            icon: MessageCircleQuestion,
+            badge: `${PAGE_HELP_FAQS.guru.length}`,
+            badgeColor: "bg-sky-100 text-sky-800",
+            isActive:
+              !isSessionModalOpen &&
+              !isKKTPModalOpen &&
+              !isImportModalOpen &&
+              !isHistoryModalOpen &&
+              tipePenilaian === "faq",
+            onClick: () => {
+              if (tipePenilaian !== "faq") {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("faq");
+                  if (typeof window !== "undefined") {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                });
+              }
+            },
+          },
+          {
+            id: "guru_tour",
+            label: "Tur Panduan Interaktif",
+            icon: HelpCircle,
+            isActive: effectiveWelcomeOpen,
+            onClick: () => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true)),
+          },
+        ],
+      },
     ],
     [
       selectedKelas,
@@ -1931,6 +2140,9 @@ export default function GuruDashboard({
       isKKTPModalOpen,
       isImportModalOpen,
       isHistoryModalOpen,
+      effectiveWelcomeOpen,
+      onOpenWelcome,
+      setNotification,
     ]
   );
 
@@ -1984,99 +2196,252 @@ export default function GuruDashboard({
         activePeriodLabel={activePeriodLabel}
       />
 
-      {/* WORKSPACE AREA GURU */}
-      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-24 md:pb-6 space-y-4 overflow-x-hidden">
-        {/* 1. BREADCRUMB & CONTEXTUAL PAGE HEADER (Ringkas, tanpa duplikasi Topbar) */}
-        <header className="space-y-1.5 pb-1">
-          <Breadcrumb
-            items={[
-              {
-                label: "Ruang Guru",
-                onClick: () => {
-                  setTipePenilaian("mapel");
-                  handleSetStep(1);
-                },
-              },
-              {
-                label:
-                  tipePenilaian === "mapel"
-                    ? activeMapelObj?.nama || selectedKodeMapel || "Mata Pelajaran"
-                    : selectedNamaEkskul || "Ekstrakurikuler",
-                onClick:
-                  tipePenilaian === "mapel" && activeStep !== 1
-                    ? () => handleSetStep(1)
-                    : undefined,
-              },
-              ...(selectedKelas ? [{ label: `Kelas ${selectedKelas}` }] : []),
-            ]}
-          />
+      {/* WORKSPACE AREA GURU (overflow-x-clip agar sticky top bar bekerja sempurna) */}
+      <div className="flex-1 min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 pb-24 md:pb-6 space-y-4 overflow-x-clip">
+        {/* 1. TOP BAR KONTEKS GURU TERKUNCI (Sticky tepat di bawah Navbar — anti salah kelas, KKTP, & bobot) */}
+        <header
+          data-tour="guru-locked-topbar"
+          aria-label="Indikator Kelas, Mapel, KKTP, Bobot & Progres Aktif"
+          className="sticky top-16 z-30 -mx-3 sm:-mx-6 px-3 sm:px-6 py-2.5 bg-[var(--mcm-surface)]/95 backdrop-blur-md border-b border-[var(--mcm-border)] shadow-sm transition-colors"
+        >
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <Breadcrumb
+                  items={[
+                    {
+                      label: "Ruang Guru",
+                      onClick: () => {
+                        runIfCleanOrConfirm(() => {
+                          setTipePenilaian("mapel");
+                          handleSetStep(1);
+                        });
+                      },
+                    },
+                    {
+                      label:
+                        tipePenilaian === "mapel"
+                          ? activeMapelObj?.nama || selectedKodeMapel || "Mata Pelajaran"
+                          : tipePenilaian === "ekskul"
+                            ? selectedNamaEkskul || "Ekstrakurikuler"
+                            : "Tanya Jawab (FAQ)",
+                      onClick:
+                        tipePenilaian === "mapel" && activeStep !== 1
+                          ? () => handleSetStep(1)
+                          : tipePenilaian !== "mapel"
+                            ? () => runIfCleanOrConfirm(() => setTipePenilaian("mapel"))
+                            : undefined,
+                    },
+                    ...(tipePenilaian !== "faq" && selectedKelas
+                      ? [{ label: `Kelas ${selectedKelas}` }]
+                      : []),
+                  ]}
+                />
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-bold text-[var(--mcm-text)] tracking-tight truncate">
-                  {tipePenilaian === "mapel"
-                    ? activeMapelObj?.nama || selectedKodeMapel || "Penilaian Mata Pelajaran"
-                    : `Ekstrakurikuler: ${selectedNamaEkskul || "Bakat & Minat"}`}
-                </h1>
-                {selectedKelas && (
-                  <Badge tone="success" icon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}>
-                    Kelas {selectedKelas}
-                  </Badge>
-                )}
-                {tipePenilaian === "mapel" && (
-                  <>
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                  <h1 className="text-base sm:text-lg font-extrabold text-[var(--mcm-text)] tracking-tight truncate max-w-[240px] sm:max-w-[340px]">
+                    {tipePenilaian === "mapel"
+                      ? activeMapelObj?.nama || selectedKodeMapel || "Penilaian Mata Pelajaran"
+                      : tipePenilaian === "ekskul"
+                        ? `Ekskul: ${selectedNamaEkskul || "Bakat & Minat"}`
+                        : "Tanya Jawab (FAQ) Guru"}
+                  </h1>
+
+                  {tipePenilaian !== "faq" && selectedKelas && (
                     <span
-                      title="Acuan standar madrasah untuk RDM dan katrol nilai"
-                      className="inline-flex cursor-help"
+                      title="Kelas yang sedang aktif diedit — pastikan selalu sesuai sebelum mengisi nilai"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-emerald-700 text-white shadow-xs"
                     >
-                      <Badge kind="count" tone="neutral">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Kelas {selectedKelas}</span>
+                    </span>
+                  )}
+
+                  {tipePenilaian === "mapel" && (
+                    <>
+                      <span
+                        title="Acuan standar madrasah untuk RDM dan katrol nilai"
+                        className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border border-[var(--mcm-border)] tabular-nums cursor-help"
+                      >
                         KKM Standar {activeKkm}
-                      </Badge>
-                    </span>
-                    <span
-                      title="Ambang ketuntasan internal kelas yang Anda atur di menu KKTP & TP"
-                      className="inline-flex cursor-help"
-                    >
-                      <Badge kind="count" tone="info">
-                        KKTP Guru &ge; {kktpThreshold}
-                      </Badge>
-                    </span>
-                  </>
-                )}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenKKTPModal}
+                        title="Klik untuk cek atau ubah batas ketuntasan kelas (KKTP Guru)"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200 border border-sky-300 dark:border-sky-700 hover:bg-sky-200 dark:hover:bg-sky-900/70 tabular-nums transition-colors cursor-pointer"
+                      >
+                        <Target className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>KKTP Guru &ge; {kktpThreshold}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isEffectiveLocked && !isAdminViewer}
+                        onClick={() => {
+                          if (!isEffectiveLocked || isAdminViewer) setIsBobotOpen(true);
+                        }}
+                        title={
+                          Math.abs(bobotTotal - 100) > 0.05
+                            ? `PERINGATAN: Total bobot saat ini ${formatWeightPct(bobotTotal)}% (harus 100%). Klik untuk memperbaiki!`
+                            : isEffectiveLocked
+                              ? "Bobot penilaian aktif (nilai sedang terkunci/terkirim)"
+                              : "Klik untuk cek atau ubah bobot Formatif / STS / SAS"
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border tabular-nums transition-colors ${
+                          Math.abs(bobotTotal - 100) > 0.05
+                            ? "bg-red-100 text-red-900 dark:bg-red-950/70 dark:text-red-200 border-red-300 dark:border-red-700 hover:bg-red-200 cursor-pointer"
+                            : "bg-amber-100/90 text-amber-950 dark:bg-amber-950/60 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-200/80 dark:hover:bg-amber-900/70 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>
+                          Bobot {formatWeightPct(bobot.bobot_formatif)}/
+                          {formatWeightPct(bobot.bobot_sts)}/
+                          {formatWeightPct(bobot.bobot_sas)}%
+                        </span>
+                      </button>
+
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          statusKirim.is_sent
+                            ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700"
+                            : activeClassProgress.total > 0 &&
+                                activeClassProgress.filled >= activeClassProgress.total
+                              ? "bg-sky-50 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200 border-sky-200 dark:border-sky-800"
+                              : "bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)]"
+                        }`}
+                      >
+                        {statusKirim.is_sent ? (
+                          <>
+                            <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Terkirim</span>
+                          </>
+                        ) : activeClassProgress.total > 0 &&
+                          activeClassProgress.filled >= activeClassProgress.total ? (
+                          <span>Draf Lengkap</span>
+                        ) : (
+                          <span>Draft</span>
+                        )}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
-              <p className="text-xs text-[var(--mcm-text-muted)] mt-1 flex items-center gap-2 flex-wrap">
-                <span className="tabular-nums">
-                  {hasOfficialAssignments
-                    ? `${exactAssignedPairs.length} tugas (${assignedMapels.length} mapel, ${availableMapelKelas.length} rombel)`
-                    : `${availableMapelKelas.length} rombel tersedia`}
-                </span>
-                {currentUser.role !== "admin" && !currentUser.is_super_admin && (
-                  <>
-                    <span className="text-[var(--mcm-border-strong)]">&bull;</span>
+
+              {/* Aksi Kanan Top Bar Terkunci */}
+              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                {currentUser.role !== "admin" && !currentUser.is_super_admin && tipePenilaian !== "faq" && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSessionModalOpen(true)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--mcm-primary)] bg-[var(--mcm-primary-soft)] hover:opacity-90 border border-[var(--mcm-border)] inline-flex items-center gap-1.5 transition-opacity cursor-pointer"
+                    title="Atur daftar mata pelajaran dan rombongan belajar yang Anda ampu"
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:inline">Atur Tugas</span>
+                    <span className="text-[11px] tabular-nums opacity-80">
+                      ({hasOfficialAssignments ? exactAssignedPairs.length : availableMapelKelas.length})
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tipePenilaian === "faq") {
+                      setTipePenilaian("mapel");
+                    } else {
+                      runIfCleanOrConfirm(() => {
+                        setTipePenilaian("faq");
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      });
+                    }
+                  }}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    tipePenilaian === "faq"
+                      ? "bg-sky-700 text-white border-sky-700"
+                      : "bg-[var(--mcm-surface)] hover:bg-[var(--mcm-surface-muted)] text-[var(--mcm-text)] border-[var(--mcm-border)]"
+                  }`}
+                  title="Buka daftar tanya jawab (FAQ) guru"
+                >
+                  <MessageCircleQuestion className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{tipePenilaian === "faq" ? "Kembali ke Nilai" : "FAQ"}</span>
+                </button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
+                  leftIcon={<HelpCircle className="w-4 h-4 text-[var(--mcm-text-muted)]" aria-hidden="true" />}
+                  title="Tur Panduan Interaktif"
+                >
+                  <span className="hidden sm:inline">Panduan</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* Bar Progres Pengisian Nilai Real-Time Kelas Aktif (selalu terlihat saat scroll) */}
+            {tipePenilaian === "mapel" && selectedKelas && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1.5 border-t border-[var(--mcm-border)]/70">
+                <div className="flex items-center gap-2 text-[11px] font-semibold text-[var(--mcm-text-secondary)] shrink-0">
+                  <span>Progres Nilai {selectedKelas}:</span>
+                  <span
+                    className={`tabular-nums font-extrabold ${
+                      activeClassProgress.percent >= 100
+                        ? "text-emerald-700 dark:text-emerald-400"
+                        : activeClassProgress.filled > 0
+                          ? "text-amber-700 dark:text-amber-400"
+                          : "text-[var(--mcm-text-muted)]"
+                    }`}
+                  >
+                    {activeClassProgress.filled}/{activeClassProgress.total} siswa (
+                    {activeClassProgress.percent}%)
+                  </span>
+                </div>
+
+                <div
+                  role="progressbar"
+                  aria-label={`Progres pengisian nilai kelas ${selectedKelas}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={activeClassProgress.percent}
+                  className="flex-1 min-w-[120px] h-2 rounded-full bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]/60 overflow-hidden"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      statusKirim.is_sent || activeClassProgress.percent >= 100
+                        ? "bg-emerald-600 dark:bg-emerald-500"
+                        : activeClassProgress.filled > 0
+                          ? "bg-amber-500"
+                          : "bg-slate-400/50"
+                    }`}
+                    style={{
+                      width: `${
+                        activeClassProgress.percent > 0
+                          ? Math.max(4, activeClassProgress.percent)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+
+                {!statusKirim.is_sent &&
+                  activeClassProgress.total > 0 &&
+                  activeClassProgress.filled >= activeClassProgress.total &&
+                  activeStep !== 5 && (
                     <button
                       type="button"
-                      onClick={() => setIsSessionModalOpen(true)}
-                      className="text-[var(--mcm-primary)] hover:underline font-semibold cursor-pointer py-0.5"
+                      onClick={() => handleSetStep(5)}
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                     >
-                      Atur tugas mengajar
+                      <Send className="w-3 h-3" aria-hidden="true" />
+                      <span>Kirim ke Wali</span>
                     </button>
-                  </>
-                )}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
-                leftIcon={<HelpCircle className="w-4 h-4 text-[var(--mcm-text-muted)]" aria-hidden="true" />}
-                title="Panduan Penggunaan"
-              >
-                Panduan
-              </Button>
-            </div>
+                  )}
+              </div>
+            )}
           </div>
         </header>
 
@@ -2175,8 +2540,8 @@ export default function GuruDashboard({
               </div>
             </div>
 
-            {/* 4. REFINED 5-STEP WORKFLOW STEPPER (Compact & Anti-Clip tepat di bawah Navbar h-16) */}
-            <div data-tour="guru-stepper" className="ui-card px-3 py-2 sticky top-16 z-20 bg-[var(--mcm-surface)]/95 backdrop-blur-xs">
+            {/* 4. REFINED 5-STEP WORKFLOW STEPPER (mengalir rapi di bawah Top Bar Konteks Terkunci) */}
+            <div data-tour="guru-stepper" className="ui-card px-3 py-2 bg-[var(--mcm-surface)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex-1 min-w-0 overflow-x-auto scrollbar-thin">
                   <ol className="flex items-center gap-1 min-w-max py-0.5">
@@ -2471,33 +2836,7 @@ export default function GuruDashboard({
               </div>
             </div>
 
-            {/* Toast Notification */}
-            {notification && (
-              <div
-                className={`p-3.5 rounded-xl border text-xs font-semibold shadow-sm flex items-center justify-between ${
-                  notification.type === "success"
-                    ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-                    : "bg-red-50 text-red-900 border-red-200"
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {notification.type === "success" ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                  )}
-                  <span>{notification.message}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNotification(null)}
-                  aria-label="Tutup notifikasi"
-                  className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-black/5 font-bold ml-2 shrink-0"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
+            {/* Notifikasi dipindahkan ke Floating Viewport Toast di kanan bawah agar selalu terlihat saat scroll */}
 
             {/* Info Ringkas Peran Ganda (Non-modal, dapat ditutup; pindah peran tetap tunggal via Topbar) */}
             {onSwitchToWali && !waliHintDismissed && currentUser.kelas_diampu && currentUser.kelas_diampu !== "-" && (
@@ -3244,6 +3583,8 @@ export default function GuruDashboard({
                   onDownloadTemplate={() => handleDownloadTerintegrasi(true)}
                   onExportExcel={(overrideRows) => handleDownloadExcel(true, overrideRows)}
                   onOpenHistory={() => setIsHistoryModalOpen(true)}
+                  onLiveProgressChange={handleLiveProgressChange}
+                  onSyncFeedback={handleTableSyncFeedback}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
@@ -3271,16 +3612,16 @@ export default function GuruDashboard({
             {/* LANGKAH 4: TINJAU CAPAIAN KOMPETENSI OTOMATIS                     */}
             {/* ================================================================= */}
             {activeStep === 4 && (
-              <div className="card-retro p-5 bg-white border border-slate-200 rounded-xl shadow-sm space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="ui-card p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--mcm-border)] pb-3">
                   <div>
-                    <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-emerald-600" />
+                    <h3 className="text-sm sm:text-base font-black text-[var(--mcm-text)] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                       <span>Langkah 4: Tinjau Capaian Kompetensi Otomatis</span>
                     </h3>
                     <p className="text-xs text-[var(--mcm-text-muted)] mt-0.5">
-                      Deskripsi rapor disusun otomatis dari nilai PH1–PH6, STS, &amp; SAS terhadap
-                      KKM Standar <strong>{activeKkm}</strong>. Anda dapat mengedit langsung tiap
+                      Deskripsi rapor disusun otomatis dari judul Lingkup Materi (PH1–PH6) dan nilai siswa terhadap
+                      KKM Standar <strong className="text-[var(--mcm-text)]">{activeKkm}</strong>. Anda dapat mengedit langsung tiap
                       siswa atau membuat ulang otomatis.
                     </p>
                   </div>
@@ -3289,10 +3630,10 @@ export default function GuruDashboard({
                       type="button"
                       disabled={isEffectiveLocked || isSaving}
                       onClick={handleRegenerateAllCapaian}
-                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
+                      className="btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Generate Ulang Semua Deskripsi</span>
+                      <span>Generate Ulang Semua</span>
                     </button>
                     <button
                       type="button"
@@ -3306,31 +3647,95 @@ export default function GuruDashboard({
                   </div>
                 </div>
 
-                {/* Ringkasan Statistik Deskripsi + Pencarian */}
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                    <span className="px-2.5 py-1 rounded-full bg-white text-slate-700 border border-slate-200">
-                      Total: {classStats.total} Siswa
+                {/* Ringkasan Judul Lingkup Materi Aktif yang Menjadi Sumber Narasi */}
+                <div className="rounded-xl border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)]/70 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--mcm-text)] flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-[var(--mcm-primary)]" aria-hidden="true" />
+                      <span>Judul Lingkup Materi Aktif ({classMateris.filter((m) => m.trim()).length}/6 terisi):</span>
                     </span>
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <button
+                      type="button"
+                      onClick={() => handleSetStep(3)}
+                      className="text-xs font-semibold text-[var(--mcm-primary)] hover:underline cursor-pointer"
+                    >
+                      Ubah Judul Materi di Langkah 3 &rarr;
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {classMateris.map((m, i) => (
+                      <span
+                        key={i}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] border ${
+                          m.trim()
+                            ? "bg-[var(--mcm-surface)] border-emerald-300 dark:border-emerald-700 text-[var(--mcm-text)] font-medium"
+                            : "bg-[var(--mcm-surface)]/50 border-dashed border-[var(--mcm-border)] text-[var(--mcm-text-muted)]"
+                        }`}
+                      >
+                        <strong className="text-[var(--mcm-primary)] font-mono">PH{i + 1}</strong>
+                        <span className="max-w-[200px] truncate">{m.trim() || "Belum diisi"}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Filter Status Deskripsi + Pencarian */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--mcm-surface-muted)] p-3 rounded-xl border border-[var(--mcm-border)]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setCapaianFilter("all")}
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                        capaianFilter === "all"
+                          ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
+                          : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)] hover:border-[var(--mcm-primary)]"
+                      }`}
+                    >
+                      Semua: {classStats.total}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCapaianFilter("auto")}
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                        capaianFilter === "auto"
+                          ? "bg-emerald-700 text-white border-emerald-700"
+                          : "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800"
+                      }`}
+                    >
                       Otomatis: {classStats.capaianAuto}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                      Disunting Manual: {classStats.capaianManual}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full bg-slate-200/70 text-slate-600">
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCapaianFilter("manual")}
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                        capaianFilter === "manual"
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800"
+                      }`}
+                    >
+                      Manual: {classStats.capaianManual}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCapaianFilter("empty")}
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                        capaianFilter === "empty"
+                          ? "bg-slate-700 text-white border-slate-700"
+                          : "bg-[var(--mcm-surface)] text-[var(--mcm-text-muted)] border-[var(--mcm-border)]"
+                      }`}
+                    >
                       Kosong: {Math.max(0, classStats.total - classStats.capaianFilled)}
-                    </span>
+                    </button>
                   </div>
 
                   <div className="relative w-full sm:w-64">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <Search className="w-3.5 h-3.5 text-[var(--mcm-text-muted)] absolute left-3 top-2.5" />
                     <input
                       type="text"
                       value={capaianSearchQuery}
                       onChange={(e) => setCapaianSearchQuery(e.target.value)}
                       placeholder="Cari nama siswa / NIS..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-emerald-500"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:border-[var(--mcm-primary)]"
                     />
                   </div>
                 </div>
@@ -3748,6 +4153,203 @@ export default function GuruDashboard({
           )
         )}
 
+        {/* ================= SECTION 3: PUSAT BANTUAN & TANYA JAWAB (FAQ) GURU ================= */}
+        {tipePenilaian === "faq" && (
+          <section aria-label="Tanya Jawab Guru" className="space-y-4">
+            <div className="ui-card p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--mcm-border)] pb-4">
+                <div className="space-y-1">
+                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--mcm-text)] flex items-center gap-2">
+                    <MessageCircleQuestion
+                      className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Tanya Jawab (FAQ) &amp; Solusi Masalah Guru</span>
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--mcm-text-muted)] max-w-2xl">
+                    Kumpulan jawaban praktis atas kendala yang sering dialami guru saat mengisi nilai,
+                    mengatur KKTP &amp; bobot, menggunakan template Excel/RDM, hingga mengirim nilai ke Wali Kelas.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
+                    leftIcon={<HelpCircle className="w-4 h-4" aria-hidden="true" />}
+                  >
+                    Mulai Tur Interaktif
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setTipePenilaian("mapel")}
+                    leftIcon={<ChevronLeft className="w-4 h-4" aria-hidden="true" />}
+                  >
+                    Kembali ke Input Nilai
+                  </Button>
+                </div>
+              </div>
+
+              {/* Pencarian & Filter Kategori FAQ */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search
+                      className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-2.5"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={faqSearch}
+                      onChange={(e) => setFaqSearch(e.target.value)}
+                      placeholder="Cari kendala (mis. KKTP, bobot, katrol, gagal kirim, RDM)..."
+                      className="w-full pl-9 pr-9 py-2 text-xs sm:text-sm rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--mcm-primary)]/20 focus:border-[var(--mcm-primary)]"
+                    />
+                    {faqSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setFaqSearch("")}
+                        aria-label="Hapus kata pencarian FAQ"
+                        className="absolute right-2.5 top-2 p-1 rounded text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[var(--mcm-text-muted)] tabular-nums">
+                      Menampilkan <strong>{filteredGuruFaqs.length}</strong> dari{" "}
+                      {PAGE_HELP_FAQS.guru.length} topik
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allExpanded =
+                          filteredGuruFaqs.length > 0 &&
+                          filteredGuruFaqs.every((f) => Boolean(expandedFaqIds[f.idx]));
+                        if (allExpanded) {
+                          setExpandedFaqIds({});
+                        } else {
+                          const next: Record<number, boolean> = {};
+                          for (const f of filteredGuruFaqs) next[f.idx] = true;
+                          setExpandedFaqIds(next);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] hover:bg-[var(--mcm-surface)] text-[var(--mcm-text)] font-semibold transition-colors cursor-pointer"
+                    >
+                      {filteredGuruFaqs.length > 0 &&
+                      filteredGuruFaqs.every((f) => Boolean(expandedFaqIds[f.idx]))
+                        ? "Tutup Semua"
+                        : "Buka Semua"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filter Kategori */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {guruFaqCategories.map((cat) => {
+                    const active = faqCategory === cat;
+                    const count =
+                      cat === "Semua"
+                        ? PAGE_HELP_FAQS.guru.length
+                        : PAGE_HELP_FAQS.guru.filter((f) => f.category === cat).length;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setFaqCategory(cat)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
+                            : "bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)] hover:border-[var(--mcm-primary)]"
+                        }`}
+                      >
+                        {cat} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Daftar Accordion Pertanyaan & Jawaban */}
+              {filteredGuruFaqs.length === 0 ? (
+                <EmptyState
+                  icon={<Search className="w-5 h-5 text-[var(--mcm-text-muted)]" />}
+                  title="Topik FAQ Tidak Ditemukan"
+                  description={`Tidak ada pertanyaan yang cocok dengan "${faqSearch}". Coba kata kunci lebih singkat seperti "KKTP", "bobot", "RDM", atau "kirim".`}
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setFaqSearch("");
+                        setFaqCategory("Semua");
+                      }}
+                    >
+                      Tampilkan Semua FAQ
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredGuruFaqs.map((item) => {
+                    const isOpen = Boolean(expandedFaqIds[item.idx]);
+                    return (
+                      <div
+                        key={item.idx}
+                        className={`rounded-xl border transition-colors ${
+                          isOpen
+                            ? "border-[var(--mcm-primary)]/50 bg-[var(--mcm-surface)] shadow-xs"
+                            : "border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)]/40 hover:bg-[var(--mcm-surface)]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedFaqIds((prev) => ({
+                              ...prev,
+                              [item.idx]: !prev[item.idx],
+                            }))
+                          }
+                          aria-expanded={isOpen}
+                          className="w-full px-4 py-3.5 text-left flex items-start justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            {item.category && (
+                              <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-sky-100 dark:bg-sky-950/70 text-sky-900 dark:text-sky-200 border border-sky-200 dark:border-sky-800">
+                                {item.category}
+                              </span>
+                            )}
+                            <p className="text-sm font-bold text-[var(--mcm-text)] leading-snug">
+                              {item.question}
+                            </p>
+                          </div>
+                          <ChevronDown
+                            className={`w-4 h-4 text-[var(--mcm-text-muted)] shrink-0 mt-1 transition-transform ${
+                              isOpen ? "rotate-180 text-[var(--mcm-primary)]" : ""
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {isOpen && (
+                          <div className="px-4 pb-4 pt-1 border-t border-[var(--mcm-border)]/70">
+                            <p className="text-xs sm:text-[13px] text-[var(--mcm-text-secondary)] leading-relaxed whitespace-pre-line">
+                              {item.answer}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* MODAL PENGATURAN PROFIL & UBAH PASSWORD GURU (jangan render untuk Super Admin virtual) */}
         {!onOpenProfile && !currentUser.is_super_admin && (
           <ProfilGuruModal
@@ -3924,14 +4526,46 @@ export default function GuruDashboard({
 
           <button
             type="button"
-            onClick={() => (onOpenWelcome ? onOpenWelcome() : setIsWelcomeOpen(true))}
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)] transition-colors"
+            onClick={() => {
+              if (tipePenilaian === "faq") {
+                setTipePenilaian("mapel");
+              } else {
+                runIfCleanOrConfirm(() => {
+                  setTipePenilaian("faq");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                });
+              }
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-semibold transition-colors ${
+              tipePenilaian === "faq"
+                ? "text-[var(--mcm-primary)]"
+                : "text-[var(--mcm-text-muted)] hover:text-[var(--mcm-text)]"
+            }`}
           >
-            <HelpCircle className="w-5 h-5" aria-hidden="true" />
-            <span>Bantuan</span>
+            <MessageCircleQuestion className="w-5 h-5" aria-hidden="true" />
+            <span>FAQ</span>
           </button>
         </div>
       </nav>
+
+      {/* FLOATING VIEWPORT TOAST NOTIFIKASI (Selalu terlihat di posisi mana pun saat scroll) */}
+      {notificationState && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-16 md:bottom-5 right-4 sm:right-6 z-[70] w-[min(26rem,calc(100vw-2rem))] no-print"
+        >
+          <Toast
+            tone={notificationState.type === "success" ? "success" : "danger"}
+            title={
+              notificationState.title ||
+              (notificationState.type === "success" ? "Berhasil" : "Perhatian / Gagal")
+            }
+            description={notificationState.message}
+            onClose={() => setNotificationState(null)}
+            className="shadow-xl ring-1 ring-black/10 dark:ring-white/10"
+          />
+        </div>
+      )}
     </div>
   );
 }

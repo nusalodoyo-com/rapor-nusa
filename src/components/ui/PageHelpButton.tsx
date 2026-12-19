@@ -4,9 +4,17 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { HelpCircle, BookOpen, ChevronDown, MessageCircleQuestion, ListChecks, X } from "lucide-react";
 import type { OnboardingRoleKey } from "./RoleOnboardingModal";
 
-interface FaqItem {
+export type GuruFaqCategory =
+  | "Input Nilai & Materi"
+  | "Simpan & Server"
+  | "KKM, KKTP & Bobot"
+  | "Excel & RDM"
+  | "Finalisasi & Ekskul";
+
+export interface FaqItem {
   question: string;
   answer: string;
+  category?: GuruFaqCategory;
 }
 
 const PAGE_HELP_TIPS: Record<OnboardingRoleKey, { title: string; items: string[] }> = {
@@ -46,64 +54,88 @@ const PAGE_HELP_TIPS: Record<OnboardingRoleKey, { title: string; items: string[]
   },
 };
 
-const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
+export const PAGE_HELP_FAQS: Record<OnboardingRoleKey, FaqItem[]> = {
   guru: [
     {
+      category: "Input Nilai & Materi",
+      question: "Bagaimana cara memastikan saya tidak salah kelas, salah KKTP, atau salah bobot saat mengisi nilai?",
+      answer:
+        "Lihat bilah indikator yang selalu terkunci di bagian atas halaman (tepat di bawah topbar). Di sana selalu tampil Mata Pelajaran aktif, badge Kelas aktif, KKM Standar, KKTP Guru, Bobot aktif, dan progres pengisian kelas. Anda bisa klik langsung tombol Kelas, KKTP, atau Bobot di bilah atas tersebut kapan saja jika perlu menyesuaikannya sebelum mengetik nilai.",
+    },
+    {
+      category: "Input Nilai & Materi",
+      question: "Bagaimana cara mudah mengisi Lingkup Materi (PH1–PH6) agar otomatis muncul di kolom tabel dan deskripsi rapor?",
+      answer:
+        "Isi judul singkat pokok bahasan pada panel Lingkup Materi (PH1–PH6) di atas tabel (misalnya: 'Hukum Bacaan Mad'). Judul yang Anda isi akan langsung tampil di bawah header kolom PH1–PH6 agar Anda tidak tertukar saat mengetik nilai, sekaligus otomatis digunakan saat sistem menyusun narasi Capaian Kompetensi di Langkah 4. Panel materi juga bisa dilipat agar ruang tabel nilai lebih lega.",
+    },
+    {
+      category: "Simpan & Server",
       question: "Bagaimana cara kerja auto-save, draf lokal, dan sinkronisasi ke server?",
       answer:
         "Setiap kali Anda mengetik nilai, aplikasi langsung menyimpan salinan aman di browser perangkat Anda (Draf Lokal) dalam sekejap. Setelah Anda berhenti mengetik selama 9 detik, menekan tombol Simpan Sekarang, atau berpindah halaman/kelas, barulah perubahan dikirim ke server pusat (database D1). Dengan cara ini, aplikasi lebih ringan, hemat kuota server, dan ketikan Anda tidak mudah hilang.",
     },
     {
+      category: "Simpan & Server",
       question: "Apa bedanya status 'Draf Lokal', 'Tersimpan di Server', dan 'Menunggu Sinkron ke Server'?",
       answer:
         "• Draf Lokal (biru): nilai baru saja diamankan di browser perangkat ini dan sedang menunggu jeda 9 detik untuk dikirim ke server.\n• Tersimpan di Server (hijau): data sudah benar-benar masuk dan dikonfirmasi oleh server pusat.\n• Menunggu Sinkron ke Server (kuning): pengiriman ke server tertunda karena internet putus atau server sedang sibuk/limit, namun nilai Anda tetap aman di perangkat ini.",
     },
     {
+      category: "Simpan & Server",
       question: "Mengapa hanya nilai siswa yang berubah yang dikirim ke server?",
       answer:
         "Agar proses simpan cepat dan server kuat dipakai puluhan guru secara bersamaan, sistem otomatis membandingkan data baru dengan data terakhir di server. Jika Anda hanya mengubah nilai 1–2 siswa dari 45 siswa, hanya 1–2 baris itu yang dikirim—baris yang tidak berubah atau masih kosong dilewati dengan aman.",
     },
     {
+      category: "Simpan & Server",
       question: "Apa yang terjadi jika internet putus atau server sibuk saat saya input nilai?",
       answer:
         "Ketikan Anda tidak hilang karena langsung disimpan ke Draf Lokal di browser perangkat ini dan indikator berubah menjadi kuning 'Menunggu Sinkron ke Server'. Anda bisa langsung klik 'Ekspor Excel Cadangan' untuk menyimpan file backup di laptop/HP, lalu klik 'Kirim Ulang' saat internet atau server sudah normal kembali.",
     },
     {
+      category: "Simpan & Server",
       question: "Bagaimana cara memulihkan draf jika halaman tidak sengaja tertutup atau di-reload?",
       answer:
         "Saat Anda membuka kembali kelas dan mata pelajaran yang sama di perangkat tersebut, akan muncul kotak peringatan 'Draf Lokal Ditemukan'. Klik 'Pulihkan Draf & Kirim Ulang' untuk mengembalikan nilai dan mengirimkannya ke server, klik 'Ekspor Draf ke Excel' jika ingin menyimpannya dulu sebagai cadangan, atau klik 'Gunakan Data Server' jika ingin memakai data terbaru dari server.",
     },
     {
+      category: "Finalisasi & Ekskul",
       question: "Apa bedanya status 'Draf Lengkap' dan 'Terkirim' ke Wali Kelas?",
       answer:
         "Draf Lengkap artinya seluruh nilai siswa (100%) sudah terisi dan sudah bisa dilihat Wali Kelas di pratinjau rapor, tetapi tabel nilai masih terbuka (belum dikunci) sehingga rawan berubah. Status Terkirim artinya Anda sudah menyelesaikan Langkah 5 (Finalisasi & Kirim): nilai dikunci aman sehingga Wali Kelas dapat mencetak rapor resmi tanpa khawatir angka berubah. Alur yang benar: Isi/Impor Nilai → Cek Capaian → Klik Finalisasi & Kirim di Langkah 5.",
     },
     {
+      category: "KKM, KKTP & Bobot",
       question: "Kenapa setelah saya ubah KKTP jadi 70, KKM Standar tetap 80? Apakah nilai siswa berubah?",
       answer:
         "KKM Standar (75 untuk Matematika, IPA, B. Indonesia, B. Inggris; 80 untuk mapel lainnya) adalah acuan resmi madrasah untuk rapor dan katrol RDM, sehingga tetap tidak berubah. KKTP yang Anda ubah hanya mengatur batas Tuntas atau Remedial di kelas Anda, tanpa mengubah angka nilai murni siswa.",
     },
     {
+      category: "KKM, KKTP & Bobot",
       question: "Apa bedanya Nilai Murni dan Nilai Olahan?",
       answer:
         "Nilai Murni adalah hasil hitung langsung dari PH, STS, dan SAS sesuai bobot apa adanya. Nilai Olahan adalah nilai yang disesuaikan agar memenuhi KKM Standar saat seluruh komponen berbobot sudah terisi—dipakai untuk kebutuhan rapor/RDM sementara nilai asli siswa tetap tercatat di Nilai Murni.",
     },
     {
+      category: "Input Nilai & Materi",
       question: "Kenapa deskripsi capaian kompetensi tidak berubah otomatis saat nilai diedit?",
       answer:
         "Jika deskripsi siswa sudah pernah Anda sunting secara manual, sistem sengaja menjaganya agar kalimat Anda tidak tertimpa saat angka nilai diubah. Untuk menyusun ulang deskripsi sesuai nilai terbaru, buka langkah Capaian lalu klik tombol Generate Ulang pada siswa terkait atau Generate Ulang Semua Deskripsi.",
     },
     {
+      category: "Excel & RDM",
       question: "Bagaimana cara kerja Unduh Template RDM (Katrol KKM)?",
       answer:
         "Saat Anda mengunduh template RDM dengan Katrol KKM, nilai kelas yang masih di bawah KKM Standar akan dinaikkan secara proporsional ke rentang KKM Standar hingga 98 langsung di dalam berkas Excel RDM. Nilai murni di aplikasi tetap aman dan tidak berubah.",
     },
     {
+      category: "Excel & RDM",
       question: "Di Excel Impor, apa bedanya sel kosong, angka 0, dan kata HAPUS?",
       answer:
         "Sel kosong artinya dilewati sehingga nilai lama yang sudah tersimpan tetap aman. Angka 0 dianggap sebagai nilai nol sungguhan dan ikut dihitung ke rata-rata. Kata HAPUS (atau [KOSONGKAN]) dipakai jika Anda memang ingin mengosongkan nilai yang terlanjur tersimpan.",
     },
     {
+      category: "Finalisasi & Ekskul",
       question: "Kenapa tab Ekstrakurikuler tidak muncul atau tidak bisa saya isi?",
       answer:
         "Pengisian ekstrakurikuler hanya terbuka bagi guru yang sudah ditunjuk sebagai Pembina Ekskul oleh Admin MTs/MA di menu Mapel & Ekskul. Jika Anda pembina namun tab atau nama ekskulnya belum muncul, minta Admin menambahkan penugasan ekskul ke akun Anda.",

@@ -36,6 +36,7 @@ import {
   LayoutGrid,
   Table2,
   ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { getKKTPConfig, saveKKTPConfig, evaluateStudentKKTP, getDefaultKKTPConfig, type D1SyncResult } from "@/lib/storage";
 import { calculateNilaiMapel, calculatePredikat, isLanguageDevMapel, getStandardKKM, generateCapaianKompetensi } from "@/lib/grading";
@@ -307,6 +308,8 @@ interface Props {
   onBatalKirim?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onRegisterFlush?: (flushFn: (() => Promise<boolean>) | null) => void;
+  onLiveProgressChange?: (filled: number, total: number) => void;
+  onSyncFeedback?: (status: "success" | "error", title: string, message: string) => void;
   isSaving: boolean;
   bobot?: BobotNilai;
   readOnly?: boolean;
@@ -332,6 +335,8 @@ export default function NilaiMapelTable({
   onBatalKirim,
   onDirtyChange,
   onRegisterFlush,
+  onLiveProgressChange,
+  onSyncFeedback,
   isSaving,
   bobot,
   readOnly = false,
@@ -364,6 +369,7 @@ export default function NilaiMapelTable({
   const [studentSearch, setStudentSearch] = useState("");
   const [filterUnfilled, setFilterUnfilled] = useState(false);
   const [mobileCardView, setMobileCardView] = useState(false);
+  const [isMateriExpanded, setIsMateriExpanded] = useState(true);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -815,6 +821,11 @@ export default function NilaiMapelTable({
               setSyncErrorMessage(reason);
               setSaveStatus("pending_sync");
             }
+            onSyncFeedback?.(
+              "error",
+              "Gagal Sinkron ke Server",
+              `${reason} Nilai tetap aman di draf lokal perangkat ini — klik Kirim Ulang atau Ekspor Excel Cadangan.`
+            );
             return false;
           }
         }
@@ -824,12 +835,23 @@ export default function NilaiMapelTable({
           clearLocalDraft(draftKey);
         }
         serverFingerprintRef.current = computeNilaiFingerprint(payload);
+        const changedCount =
+          result && typeof result === "object" && "changedCount" in result
+            ? Number(result.changedCount ?? 0)
+            : 0;
         if (isMountedRef.current) {
           setIsDirty(false);
           setSyncErrorMessage("");
           setSaveStatus("saved");
           setLastSavedTime(formatNowTime());
           setRecoverableDraft(null);
+        }
+        if ((options?.silent ?? true) && changedCount > 0) {
+          onSyncFeedback?.(
+            "success",
+            "Nilai Tersimpan di Server",
+            `${changedCount} perubahan nilai siswa Kelas ${kelas} berhasil tersinkron otomatis ke server.`
+          );
         }
         return true;
       } catch (err) {
@@ -839,6 +861,11 @@ export default function NilaiMapelTable({
           setSyncErrorMessage(msg);
           setSaveStatus("pending_sync");
         }
+        onSyncFeedback?.(
+          "error",
+          "Gagal Sinkron ke Server",
+          `${msg} Nilai tetap aman di draf lokal perangkat ini.`
+        );
         return false;
       } finally {
         syncInFlightRef.current = false;
@@ -848,7 +875,7 @@ export default function NilaiMapelTable({
         }
       }
     },
-    [readOnly, data.length, buildPayload, persistLocalDraftNow, onSave, draftKey]
+    [readOnly, data.length, buildPayload, persistLocalDraftNow, onSave, draftKey, onSyncFeedback, kelas]
   );
 
   // Perbarui ref terbaru untuk unmount / pindah konteks / beforeunload
@@ -987,6 +1014,31 @@ export default function NilaiMapelTable({
       terendah: Math.min(...scores),
     };
   }, [data, bobot, activeKkm]);
+
+  // Laporkan progres pengisian nilai secara real-time ke Sticky Top Context Bar
+  useEffect(() => {
+    onLiveProgressChange?.(summaryStats.terisi, summaryStats.total);
+  }, [summaryStats.terisi, summaryStats.total, onLiveProgressChange]);
+
+  const materiListMeta = useMemo(() => {
+    const items = isLanguageDevProgram
+      ? [
+          { num: 1 as const, code: "Sub 1", label: isEDP ? "Reading" : "Reading (Qira'ah)", value: materi1, placeholder: "Reading Comprehension...", tip: "Aspek Membaca" },
+          { num: 2 as const, code: "Sub 2", label: isEDP ? "Speaking" : "Speaking (Kalam)", value: materi2, placeholder: "Speaking & Dialogue...", tip: "Aspek Berbicara" },
+          { num: 3 as const, code: "Sub 3", label: isEDP ? "Listening" : "Listening (Istima')", value: materi3, placeholder: "Listening Comprehension...", tip: "Aspek Menyimak" },
+          { num: 4 as const, code: "Sub 4", label: isEDP ? "Writing" : "Writing (Kitabah)", value: materi4, placeholder: "Writing & Grammar...", tip: "Aspek Menulis" },
+        ]
+      : [
+          { num: 1 as const, code: "PH1", label: "Materi 1", value: materi1, placeholder: "Contoh: Hukum Bacaan Mad...", tip: "Lingkup Materi 1 (PH1)" },
+          { num: 2 as const, code: "PH2", label: "Materi 2", value: materi2, placeholder: "Contoh: Meneladani Akhlak...", tip: "Lingkup Materi 2 (PH2)" },
+          { num: 3 as const, code: "PH3", label: "Materi 3", value: materi3, placeholder: "Contoh: Memahami Kaidah...", tip: "Lingkup Materi 3 (PH3)" },
+          { num: 4 as const, code: "PH4", label: "Materi 4", value: materi4, placeholder: "Contoh: Menelaah Sumber...", tip: "Lingkup Materi 4 (PH4)" },
+          { num: 5 as const, code: "PH5", label: "Materi 5", value: materi5, placeholder: "Opsional: Penerapan Konsep...", tip: "Lingkup Materi 5 (PH5)" },
+          { num: 6 as const, code: "PH6", label: "Materi 6", value: materi6, placeholder: "Opsional: Analisis Lanjutan...", tip: "Lingkup Materi 6 (PH6)" },
+        ];
+    const filledCount = items.filter((m) => m.value.trim().length > 0).length;
+    return { items, filledCount, totalCount: items.length };
+  }, [isLanguageDevProgram, isEDP, materi1, materi2, materi3, materi4, materi5, materi6]);
 
   const pushUndoSnapshot = useCallback((snapshot: NilaiMapelItem[]) => {
     setUndoStack(prev => [...prev.slice(-29), snapshot]);
@@ -1784,7 +1836,7 @@ export default function NilaiMapelTable({
         </div>
       )}
 
-      {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP */}
+      {/* Header Lingkup Materi Pembelajaran & Pengaturan KKTP (Collapsible, Kontras Tinggi, Sinkron dengan Kolom PH1-PH6) */}
       <div id="section-kktp-materi" className="p-4 sm:p-5 bg-[var(--mcm-surface)] border border-[var(--mcm-border)] rounded-[var(--mcm-radius-md)] space-y-3.5 shadow-[var(--mcm-shadow-xs)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mcm-border)] pb-3">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1792,19 +1844,45 @@ export default function NilaiMapelTable({
               <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
               {isLanguageDevProgram
                 ? "4 Sub-Penilaian Keterampilan Berbahasa"
-                : "Lingkup Materi Pembelajaran (Formatif)"}
+                : "Lingkup Materi / Deskripsi Pokok Bahasan (PH1–PH6)"}
             </span>
+            <Badge
+              kind="count"
+              tone={materiListMeta.filledCount > 0 ? "success" : "neutral"}
+            >
+              {materiListMeta.filledCount}/{materiListMeta.totalCount} Terisi
+            </Badge>
             <span className="text-[11px] bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] px-2.5 py-0.5 rounded-full font-medium">
               Bobot: Formatif {formatBobot(bobot?.bobot_formatif, 50)}% | STS {formatBobot(bobot?.bobot_sts, 25)}% | SAS {formatBobot(bobot?.bobot_sas, 25)}%
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsMateriExpanded(prev => !prev)}
+              aria-expanded={isMateriExpanded}
+              className="btn-secondary px-2.5 py-1.5 text-xs flex items-center gap-1.5 font-semibold"
+              title={isMateriExpanded ? "Lipat form materi agar tabel nilai lebih lega" : "Buka form materi untuk mengisi judul pokok bahasan PH1–PH6"}
+            >
+              {isMateriExpanded ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Lipat Materi</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Isi / Ubah Materi</span>
+                </>
+              )}
+            </button>
+
             {/* Tombol Buka KKTP Kurikulum Merdeka (Mode baca saja saat terkunci) */}
             <button
               type="button"
               onClick={() => setIsKKTPModalOpen(true)}
-              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium border-slate-200 hover:border-emerald-300"
+              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium border-[var(--mcm-border)] hover:border-emerald-400"
               title={
                 readOnly
                   ? "Lihat pengaturan KKTP (mode baca saja karena nilai terkunci)"
@@ -1814,7 +1892,7 @@ export default function NilaiMapelTable({
               {readOnly ? (
                 <Lock className="w-3.5 h-3.5 text-amber-600" />
               ) : (
-                <Target className="w-3.5 h-3.5 text-emerald-700" />
+                <Target className="w-3.5 h-3.5 text-emerald-600" />
               )}
               <span>
                 {readOnly ? "Lihat KKTP" : "KKTP"}: {getPendekatanLabel(kktpConfig.pendekatan)} (≥{kktpConfig.nilai_tuntas_minimal ?? 75})
@@ -1825,144 +1903,120 @@ export default function NilaiMapelTable({
               <button
                 type="button"
                 onClick={handleAutoGenerateDeskripsi}
-                className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-medium text-amber-900 bg-amber-50/60 hover:bg-amber-100 border-amber-200"
+                className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 font-semibold !text-amber-900 dark:!text-amber-200 !bg-amber-50 hover:!bg-amber-100 dark:!bg-amber-950/60 dark:hover:!bg-amber-900/60 !border-amber-300 dark:!border-amber-700"
                 title="Generate ulang seluruh deskripsi capaian kompetensi otomatis dari nilai PH 1-6 dan KKTP"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Generate Ulang Deskripsi</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Form Input 6 Materi (atau 4 Sub-Skills untuk EDP/ADP) */}
-        <div className={`grid grid-cols-1 sm:grid-cols-2 ${isLanguageDevProgram ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                {isLanguageDevProgram ? (isEDP ? "Sub 1: Reading" : "Sub 1: Reading (Qira'ah)") : "Materi 1 (Harian 1):"}
-              </label>
-              <HelpTooltip
-                title={isLanguageDevProgram ? "Aspek Membaca" : "Lingkup Materi 1"}
-                content="Judul pokok bahasan atau tujuan pembelajaran pertama yang dinilai pada asesmen formatif 1."
-              />
-            </div>
-            <input
-              type="text"
-              disabled={readOnly}
-              value={materi1}
-              onChange={e => handleMateriChange(1, e.target.value)}
-              placeholder={isLanguageDevProgram ? "Reading Comprehension..." : "Contoh: Menelusuri Tradisi..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-            />
+        {/* Ringkasan Chip Materi saat Dilipat */}
+        {!isMateriExpanded && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {materiListMeta.filledCount > 0 ? (
+              materiListMeta.items
+                .filter((m) => m.value.trim().length > 0)
+                .map((m) => (
+                  <span
+                    key={m.num}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--mcm-primary-soft)] text-[var(--mcm-success-text)] border border-[var(--mcm-primary-border)] font-medium max-w-[260px]"
+                    title={`${m.code}: ${m.value}`}
+                  >
+                    <strong className="shrink-0">{m.code}:</strong>
+                    <span className="truncate">{m.value}</span>
+                  </span>
+                ))
+            ) : (
+              <span className="text-[var(--mcm-text-muted)] italic">
+                Belum ada judul lingkup materi yang diisi. Klik <strong>Isi / Ubah Materi</strong> untuk menambahkan judul PH1–PH6.
+              </span>
+            )}
           </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                {isLanguageDevProgram ? (isEDP ? "Sub 2: Speaking" : "Sub 2: Speaking (Kalam)") : "Materi 2 (Harian 2):"}
-              </label>
-              <HelpTooltip
-                title={isLanguageDevProgram ? "Aspek Berbicara" : "Lingkup Materi 2"}
-                content="Judul pokok bahasan atau tujuan pembelajaran kedua yang dinilai pada asesmen formatif 2."
-              />
+        )}
+
+        {/* Form Input 6 Materi (atau 4 Sub-Skills untuk EDP/ADP) — Kontras Tinggi & Panduan Jelas */}
+        {isMateriExpanded && (
+          <div className="space-y-3">
+            <p className="text-[12px] text-[var(--mcm-text-secondary)] flex items-start gap-1.5 leading-relaxed">
+              <Info className="w-3.5 h-3.5 text-[var(--mcm-primary)] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Tulis judul singkat materi/bab yang dinilai. Judul ini langsung muncul di bawah header kolom <strong>PH1–PH6</strong> pada tabel nilai di bawah dan otomatis dirangkai menjadi narasi rapor.
+              </span>
+            </p>
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${isLanguageDevProgram ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
+              {materiListMeta.items.map((m) => {
+                const isFilled = m.value.trim().length > 0;
+                return (
+                  <div
+                    key={m.num}
+                    className={`p-2.5 rounded-lg border transition-colors ${
+                      isFilled
+                        ? "border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/40 dark:bg-emerald-950/25"
+                        : "border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)]/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                      <label
+                        htmlFor={`materi-input-${m.num}`}
+                        className="text-[11px] font-bold text-[var(--mcm-text)] flex items-center gap-1.5"
+                      >
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide ${
+                            isFilled
+                              ? "bg-emerald-600 text-white"
+                              : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border border-[var(--mcm-border-strong)]"
+                          }`}
+                        >
+                          {m.code}
+                        </span>
+                        <span>{m.label}</span>
+                        {isFilled && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                        )}
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {isFilled && !readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleMateriChange(m.num, "")}
+                            className="p-0.5 rounded text-[var(--mcm-text-muted)] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                            title={`Kosongkan ${m.label}`}
+                            aria-label={`Kosongkan ${m.label}`}
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        <HelpTooltip
+                          title={m.tip}
+                          content={`Judul pokok bahasan atau tujuan pembelajaran untuk kolom ${m.code}.`}
+                        />
+                      </div>
+                    </div>
+                    <input
+                      id={`materi-input-${m.num}`}
+                      type="text"
+                      disabled={readOnly}
+                      value={m.value}
+                      onChange={e => handleMateriChange(m.num, e.target.value)}
+                      placeholder={m.placeholder}
+                      className="w-full text-[13px] px-3 py-2 rounded-lg border border-[var(--mcm-border-strong)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)]/80 font-medium shadow-2xs transition focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
+                    />
+                  </div>
+                );
+              })}
             </div>
-            <input
-              type="text"
-              disabled={readOnly}
-              value={materi2}
-              onChange={e => handleMateriChange(2, e.target.value)}
-              placeholder={isLanguageDevProgram ? "Speaking & Dialogue..." : "Contoh: Memahami Kaidah..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-            />
           </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                {isLanguageDevProgram ? (isEDP ? "Sub 3: Listening" : "Sub 3: Listening (Istima')") : "Materi 3 (Harian 3):"}
-              </label>
-              <HelpTooltip
-                title={isLanguageDevProgram ? "Aspek Menyimak" : "Lingkup Materi 3"}
-                content="Judul pokok bahasan atau tujuan pembelajaran ketiga yang dinilai pada asesmen formatif 3."
-              />
-            </div>
-            <input
-              type="text"
-              disabled={readOnly}
-              value={materi3}
-              onChange={e => handleMateriChange(3, e.target.value)}
-              placeholder={isLanguageDevProgram ? "Listening Comprehension..." : "Contoh: Menelaah Sumber..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-            />
-          </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                {isLanguageDevProgram ? (isEDP ? "Sub 4: Writing" : "Sub 4: Writing (Kitabah)") : "Materi 4 (Harian 4):"}
-              </label>
-              <HelpTooltip
-                title={isLanguageDevProgram ? "Aspek Menulis" : "Lingkup Materi 4"}
-                content="Judul pokok bahasan atau tujuan pembelajaran keempat yang dinilai pada asesmen formatif 4."
-              />
-            </div>
-            <input
-              type="text"
-              disabled={readOnly}
-              value={materi4}
-              onChange={e => handleMateriChange(4, e.target.value)}
-              placeholder={isLanguageDevProgram ? "Writing & Grammar..." : "Contoh: Evaluasi Proyek..."}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-            />
-          </div>
-          {!isLanguageDevProgram && (
-            <>
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                    Materi 5 (Harian 5):
-                  </label>
-                  <HelpTooltip
-                    title="Lingkup Materi 5"
-                    content="Judul pokok bahasan atau tujuan pembelajaran kelima yang dinilai pada asesmen formatif 5."
-                  />
-                </div>
-                <input
-                  type="text"
-                  disabled={readOnly}
-                  value={materi5}
-                  onChange={e => handleMateriChange(5, e.target.value)}
-                  placeholder="Contoh: Penerapan Konsep..."
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-semibold text-[var(--mcm-text-secondary)] uppercase">
-                    Materi 6 (Harian 6):
-                  </label>
-                  <HelpTooltip
-                    title="Lingkup Materi 6"
-                    content="Judul pokok bahasan atau tujuan pembelajaran keenam yang dinilai pada asesmen formatif 6."
-                  />
-                </div>
-                <input
-                  type="text"
-                  disabled={readOnly}
-                  value={materi6}
-                  onChange={e => handleMateriChange(6, e.target.value)}
-                  placeholder="Contoh: Analisis Lanjutan..."
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] placeholder:text-[var(--mcm-text-muted)] font-medium shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 disabled:bg-[var(--mcm-surface-muted)] disabled:text-[var(--mcm-text-muted)]"
-                />
-              </div>
-            </>
-          )}
-        </div>
+        )}
 
         {/* Ringkasan Tujuan Pembelajaran KKTP */}
-        <div className="flex flex-wrap items-center justify-between text-xs pt-1 text-slate-600 gap-2 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between text-xs pt-2 text-[var(--mcm-text-secondary)] gap-2 border-t border-[var(--mcm-border)]">
           <div className="flex items-center gap-1.5 truncate max-w-xl">
-            <Target className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            <Target className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">
-              <strong>Tujuan Pembelajaran:</strong> &quot;{kktpConfig.tujuan_pembelajaran || "Belum ditentukan"}&quot;
+              <strong className="text-[var(--mcm-text)]">Tujuan Pembelajaran:</strong> &quot;{kktpConfig.tujuan_pembelajaran || "Belum ditentukan"}&quot;
             </span>
           </div>
           <span className="text-[11px] font-medium text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
@@ -2373,68 +2427,100 @@ export default function NilaiMapelTable({
         </div>
       </div>
 
-      {/* Summary Strip: Terisi X/Y, Rata-rata, Tertinggi, Terendah (tabular-nums) + Tips Excel/Keyboard */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] text-xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[var(--mcm-text-muted)]">Terisi</span>
-            <strong className="text-[var(--mcm-text)]">
-              {summaryStats.terisi}/{summaryStats.total}
-            </strong>
+      {/* Summary Strip + Live Progress Bar Pengisian Nilai Kelas */}
+      <div className="px-3.5 py-2.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] space-y-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--mcm-text-muted)]">Terisi</span>
+              <strong className="text-[var(--mcm-text)]">
+                {summaryStats.terisi}/{summaryStats.total}
+              </strong>
+              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                ({summaryStats.total > 0 ? Math.round((summaryStats.terisi / summaryStats.total) * 100) : 0}%)
+              </span>
+            </div>
+            <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--mcm-text-muted)]">Rata-rata</span>
+              <strong className="text-[var(--mcm-text)]">
+                {summaryStats.rataRata !== null ? summaryStats.rataRata : "—"}
+              </strong>
+            </div>
+            <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--mcm-text-muted)]">Tertinggi</span>
+              <strong className="text-[var(--mcm-success-text)]">
+                {summaryStats.tertinggi !== null ? summaryStats.tertinggi : "—"}
+              </strong>
+            </div>
+            <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--mcm-text-muted)]">Terendah</span>
+              <strong
+                className={
+                  summaryStats.terendah !== null && summaryStats.terendah < activeKkm
+                    ? "text-[var(--mcm-warning-text)]"
+                    : "text-[var(--mcm-text)]"
+                }
+              >
+                {summaryStats.terendah !== null ? summaryStats.terendah : "—"}
+              </strong>
+            </div>
+            {progressStats.filled < progressStats.total && progressStats.firstUnfilledNis && (
+              <button
+                type="button"
+                onClick={handleJumpToUnfilled}
+                className="text-xs font-semibold text-[var(--mcm-primary)] hover:underline inline-flex items-center gap-1 ml-1"
+              >
+                <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Lompat ke belum diisi</span>
+              </button>
+            )}
           </div>
-          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[var(--mcm-text-muted)]">Rata-rata</span>
-            <strong className="text-[var(--mcm-text)]">
-              {summaryStats.rataRata !== null ? summaryStats.rataRata : "—"}
-            </strong>
-          </div>
-          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[var(--mcm-text-muted)]">Tertinggi</span>
-            <strong className="text-[var(--mcm-success-text)]">
-              {summaryStats.tertinggi !== null ? summaryStats.tertinggi : "—"}
-            </strong>
-          </div>
-          <span className="text-[var(--mcm-border-strong)]" aria-hidden="true">&bull;</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[var(--mcm-text-muted)]">Terendah</span>
-            <strong
-              className={
-                summaryStats.terendah !== null && summaryStats.terendah < activeKkm
-                  ? "text-[var(--mcm-warning-text)]"
-                  : "text-[var(--mcm-text)]"
-              }
-            >
-              {summaryStats.terendah !== null ? summaryStats.terendah : "—"}
-            </strong>
-          </div>
-          {progressStats.filled < progressStats.total && progressStats.firstUnfilledNis && (
-            <button
-              type="button"
-              onClick={handleJumpToUnfilled}
-              className="text-xs font-semibold text-[var(--mcm-primary)] hover:underline inline-flex items-center gap-1 ml-1"
-            >
-              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Lompat ke belum diisi</span>
-            </button>
-          )}
+
+          <span className="text-[11px] text-[var(--mcm-text-muted)] shrink-0">
+            Navigasi:{" "}
+            <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+              Enter
+            </kbd>{" "}
+            /{" "}
+            <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+              &larr;&uarr;&darr;&rarr;
+            </kbd>{" "}
+            &bull; Tempel Excel{" "}
+            <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
+              Ctrl+V
+            </kbd>
+          </span>
         </div>
 
-        <span className="text-[11px] text-[var(--mcm-text-muted)] shrink-0">
-          Navigasi:{" "}
-          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
-            Enter
-          </kbd>{" "}
-          /{" "}
-          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
-            &larr;&uarr;&darr;&rarr;
-          </kbd>{" "}
-          &bull; Tempel Excel{" "}
-          <kbd className="px-1 py-0.5 rounded bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)] text-[10px] font-semibold text-[var(--mcm-text)]">
-            Ctrl+V
-          </kbd>
-        </span>
+        {/* Visual Progress Bar Pengisian Nilai Kelas */}
+        <div
+          className="w-full h-2 rounded-full bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]/70 overflow-hidden"
+          role="progressbar"
+          aria-label="Progres pengisian nilai kelas"
+          aria-valuenow={summaryStats.total > 0 ? Math.round((summaryStats.terisi / summaryStats.total) * 100) : 0}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              summaryStats.total > 0 && summaryStats.terisi >= summaryStats.total
+                ? "bg-emerald-600"
+                : summaryStats.terisi > 0
+                  ? "bg-amber-500"
+                  : "bg-slate-300 dark:bg-slate-600"
+            }`}
+            style={{
+              width: `${
+                summaryStats.total > 0
+                  ? Math.max(summaryStats.terisi > 0 ? 3 : 0, Math.round((summaryStats.terisi / summaryStats.total) * 100))
+                  : 0
+              }%`,
+            }}
+          />
+        </div>
       </div>
 
       {/* TAMPILAN KARTU PER SISWA KHUSUS MOBILE (< md saat mobileCardView aktif) */}
@@ -2645,70 +2731,112 @@ export default function NilaiMapelTable({
               {viewMode === "lengkap" && (
                 <>
                   {/* PH1 / Reading */}
-                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                    <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Reading" : "PH1"}</span>
-                      <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 1: Reading" : "PH 1 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif lingkup materi 1 (skor 0-100)."
-                      />
+                  <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi1 ? `PH1: ${materi1}` : undefined}>
+                    <div className="flex flex-col items-center justify-center gap-0.5">
+                      <div className="flex items-center justify-center gap-1">
+                        <span>{isLanguageDevProgram ? "Reading" : "PH1"}</span>
+                        <HelpTooltip
+                          title={isLanguageDevProgram ? "Sub 1: Reading" : "PH 1 (Asesmen Formatif)"}
+                          content={materi1 ? `Materi 1: ${materi1} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 1 (skor 0-100)."}
+                        />
+                      </div>
+                      {materi1.trim() && (
+                        <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                          {materi1.trim()}
+                        </span>
+                      )}
                     </div>
                   </th>
 
                   {/* PH2 / Speaking */}
-                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                    <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Speaking" : "PH2"}</span>
-                      <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 2: Speaking" : "PH 2 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif lingkup materi 2 (skor 0-100)."
-                      />
+                  <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi2 ? `PH2: ${materi2}` : undefined}>
+                    <div className="flex flex-col items-center justify-center gap-0.5">
+                      <div className="flex items-center justify-center gap-1">
+                        <span>{isLanguageDevProgram ? "Speaking" : "PH2"}</span>
+                        <HelpTooltip
+                          title={isLanguageDevProgram ? "Sub 2: Speaking" : "PH 2 (Asesmen Formatif)"}
+                          content={materi2 ? `Materi 2: ${materi2} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 2 (skor 0-100)."}
+                        />
+                      </div>
+                      {materi2.trim() && (
+                        <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                          {materi2.trim()}
+                        </span>
+                      )}
                     </div>
                   </th>
 
                   {/* PH3 / Listening */}
-                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                    <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Listening" : "PH3"}</span>
-                      <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 3: Listening" : "PH 3 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif lingkup materi 3 (skor 0-100)."
-                      />
+                  <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi3 ? `PH3: ${materi3}` : undefined}>
+                    <div className="flex flex-col items-center justify-center gap-0.5">
+                      <div className="flex items-center justify-center gap-1">
+                        <span>{isLanguageDevProgram ? "Listening" : "PH3"}</span>
+                        <HelpTooltip
+                          title={isLanguageDevProgram ? "Sub 3: Listening" : "PH 3 (Asesmen Formatif)"}
+                          content={materi3 ? `Materi 3: ${materi3} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 3 (skor 0-100)."}
+                        />
+                      </div>
+                      {materi3.trim() && (
+                        <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                          {materi3.trim()}
+                        </span>
+                      )}
                     </div>
                   </th>
 
                   {/* PH4 / Writing */}
-                  <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                    <div className="flex items-center justify-center gap-1">
-                      <span>{isLanguageDevProgram ? "Writing" : "PH4"}</span>
-                      <HelpTooltip
-                        title={isLanguageDevProgram ? "Sub 4: Writing" : "PH 4 (Asesmen Formatif)"}
-                        content="Nilai asesmen formatif lingkup materi 4 (skor 0-100)."
-                      />
+                  <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi4 ? `PH4: ${materi4}` : undefined}>
+                    <div className="flex flex-col items-center justify-center gap-0.5">
+                      <div className="flex items-center justify-center gap-1">
+                        <span>{isLanguageDevProgram ? "Writing" : "PH4"}</span>
+                        <HelpTooltip
+                          title={isLanguageDevProgram ? "Sub 4: Writing" : "PH 4 (Asesmen Formatif)"}
+                          content={materi4 ? `Materi 4: ${materi4} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 4 (skor 0-100)."}
+                        />
+                      </div>
+                      {materi4.trim() && (
+                        <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                          {materi4.trim()}
+                        </span>
+                      )}
                     </div>
                   </th>
 
                   {!isLanguageDevProgram && (
                     <>
                       {/* PH5 */}
-                      <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                        <div className="flex items-center justify-center gap-1">
-                          <span>PH5</span>
-                          <HelpTooltip
-                            title="PH 5 (Asesmen Formatif)"
-                            content="Nilai asesmen formatif lingkup materi 5 (skor 0-100)."
-                          />
+                      <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi5 ? `PH5: ${materi5}` : undefined}>
+                        <div className="flex flex-col items-center justify-center gap-0.5">
+                          <div className="flex items-center justify-center gap-1">
+                            <span>PH5</span>
+                            <HelpTooltip
+                              title="PH 5 (Asesmen Formatif)"
+                              content={materi5 ? `Materi 5: ${materi5} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 5 (skor 0-100)."}
+                            />
+                          </div>
+                          {materi5.trim() && (
+                            <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                              {materi5.trim()}
+                            </span>
+                          )}
                         </div>
                       </th>
 
                       {/* PH6 */}
-                      <th scope="col" className="py-3 px-2 text-center w-16 bg-emerald-50/60 text-emerald-950 border-b border-slate-200">
-                        <div className="flex items-center justify-center gap-1">
-                          <span>PH6</span>
-                          <HelpTooltip
-                            title="PH 6 (Asesmen Formatif)"
-                            content="Nilai asesmen formatif lingkup materi 6 (skor 0-100)."
-                          />
+                      <th scope="col" className="py-2.5 px-2 text-center w-20 min-w-[78px] bg-emerald-50/60 text-emerald-950 border-b border-slate-200" title={materi6 ? `PH6: ${materi6}` : undefined}>
+                        <div className="flex flex-col items-center justify-center gap-0.5">
+                          <div className="flex items-center justify-center gap-1">
+                            <span>PH6</span>
+                            <HelpTooltip
+                              title="PH 6 (Asesmen Formatif)"
+                              content={materi6 ? `Materi 6: ${materi6} (skor 0-100).` : "Nilai asesmen formatif lingkup materi 6 (skor 0-100)."}
+                            />
+                          </div>
+                          {materi6.trim() && (
+                            <span className="max-w-[74px] truncate text-[9px] font-medium normal-case tracking-normal text-emerald-800/85">
+                              {materi6.trim()}
+                            </span>
+                          )}
                         </div>
                       </th>
                     </>

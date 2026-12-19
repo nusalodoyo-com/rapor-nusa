@@ -2547,7 +2547,7 @@ export function kirimNilaiKeWali(
   guruNama: string,
   tahun?: string,
   semester?: string
-): { success: boolean; message: string } {
+): { success: boolean; message: string; syncPromise?: Promise<D1SyncResult> } {
   const active = getActivePeriod(madrasahId);
   const targetTahun = tahun || active.tahun;
   const targetSem = semester || active.semester;
@@ -2580,8 +2580,12 @@ export function kirimNilaiKeWali(
 
   setStoreData(keys.STATUS_KIRIM, allStatus);
   invalidateQueryCache(madrasahId);
-  syncD1("POST", "/api/status-kirim", payload);
-  return { success: true, message: `Nilai ${kodeMapel} kelas ${normKelas} berhasil DIKIRIM ke Wali Kelas!` };
+  const syncPromise = syncD1("POST", "/api/status-kirim", payload);
+  return {
+    success: true,
+    message: `Nilai ${kodeMapel} kelas ${normKelas} berhasil DIKIRIM ke Wali Kelas!`,
+    syncPromise,
+  };
 }
 
 export function batalKirimNilai(
@@ -2590,7 +2594,7 @@ export function batalKirimNilai(
   kelas: string,
   tahun?: string,
   semester?: string
-): { success: boolean; message: string } {
+): { success: boolean; message: string; syncPromise?: Promise<D1SyncResult> } {
   const active = getActivePeriod(madrasahId);
   const targetTahun = tahun || active.tahun;
   const targetSem = semester || active.semester;
@@ -2629,10 +2633,14 @@ export function batalKirimNilai(
     setStoreData(keys.STATUS_KIRIM, allStatus);
   }
   invalidateQueryCache(madrasahId);
-  if (updatedPayload) {
-    syncD1("PUT", "/api/status-kirim", updatedPayload);
-  }
-  return { success: true, message: `Pengiriman nilai ${kodeMapel} kelas ${normKelas} berhasil DIBATALKAN untuk diedit kembali.` };
+  const syncPromise = updatedPayload
+    ? syncD1("PUT", "/api/status-kirim", updatedPayload)
+    : undefined;
+  return {
+    success: true,
+    message: `Pengiriman nilai ${kodeMapel} kelas ${normKelas} berhasil DIBATALKAN untuk diedit kembali.`,
+    syncPromise,
+  };
 }
 
 export function getRekapKirimNilaiKelas(
