@@ -188,6 +188,7 @@ export interface RaporWaliItem {
   izin: number;
   tanpa_keterangan: number;
   catatan_wali: string;
+  prestasi?: string;
   keputusan: '-' | 'Naik Kelas' | 'Tinggal Kelas' | 'Lulus' | 'Tidak Lulus';
 }
 
@@ -235,6 +236,7 @@ export interface SiswaLegger {
   izin: number;
   alpha: number;
   catatan: string;
+  prestasi?: string;
   keputusan: string;
 }
 

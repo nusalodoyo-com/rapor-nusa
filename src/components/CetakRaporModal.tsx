@@ -306,7 +306,7 @@ export default function CetakRaporModal({
   };
 
   const renderCoverSheet = (siswa: SiswaLegger) => (
-    <div className="rapor-print-container bg-white shadow-xl border border-slate-300 p-10 w-full max-w-[210mm] min-h-[270mm] flex flex-col justify-between text-center text-slate-900 leading-normal mx-auto">
+    <div className="rapor-print-container bg-white shadow-xl border border-slate-300 p-8 sm:px-[14mm] sm:py-[14mm] w-full max-w-[215mm] min-h-[302mm] flex flex-col justify-between text-center text-slate-900 leading-normal mx-auto">
       <div>
         <h2 className="text-xl font-black uppercase tracking-widest text-slate-800">
           {raporMode === "sts" ? "RAPOR TENGAH SEMESTER" : "LAPORAN HASIL BELAJAR"}
@@ -398,7 +398,7 @@ export default function CetakRaporModal({
     const p5 = p5ByNis.get(siswa.nis);
 
     return (
-      <div className="rapor-print-container bg-white shadow-xl border border-slate-300 p-6 sm:p-8 w-full max-w-[210mm] min-h-[270mm] text-slate-900 leading-normal flex flex-col justify-between mx-auto">
+      <div className="rapor-print-container bg-white shadow-xl border border-slate-300 p-6 sm:px-[14mm] sm:py-[12mm] w-full max-w-[215mm] min-h-[302mm] text-slate-900 leading-normal flex flex-col justify-between mx-auto">
         <div>
           <KopMadrasah config={config} compact />
 
@@ -662,7 +662,10 @@ export default function CetakRaporModal({
               <span>
                 Data rapor ditarik otomatis dari{" "}
                 <strong>nilai mapel tersimpan/terkirim guru</strong> +{" "}
-                <strong>presensi &amp; catatan wali kelas</strong> ({semLabel} {tahun}).
+                <strong>presensi, catatan &amp; prestasi wali kelas</strong> ({semLabel} {tahun}).{" "}
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-white/80 border border-emerald-300 font-semibold text-emerald-900">
+                  Kertas: Folio / F4 (215 &times; 330 mm)
+                </span>
               </span>
             </div>
             <span

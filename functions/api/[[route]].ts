@@ -698,6 +698,7 @@ function mapRaporRow(row: AnyRecord) {
     izin: asNum(row.izin, 0),
     tanpa_keterangan: asNum(row.tanpa_keterangan, 0),
     catatan_wali: asStr(row.catatan_wali),
+    prestasi: asStr(row.prestasi),
     keputusan: asStr(row.keputusan, "-"),
   };
 }
@@ -1267,6 +1268,22 @@ function buildUpsertNilaiEkskulStmt(db: D1Database, madrasahId: MadrasahId, item
     );
 }
 
+let homeroomPrestasiEnsured = false;
+
+async function ensureHomeroomPrestasiColumn(db: D1Database): Promise<void> {
+  if (homeroomPrestasiEnsured) return;
+  try {
+    await db.prepare("ALTER TABLE homeroom_reports ADD COLUMN prestasi TEXT").run();
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/duplicate column/i.test(msg)) {
+      console.warn("ensureHomeroomPrestasiColumn warning:", msg);
+      return;
+    }
+  }
+  homeroomPrestasiEnsured = true;
+}
+
 function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyRecord): D1PreparedStatement {
   const tahun = asStr(item.tahun_ajaran ?? item.tahun, "2026/2027");
   const semester = asStr(item.semester, "1") === "2" ? "2" : "1";
@@ -1279,8 +1296,8 @@ function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
     .prepare(
       `INSERT INTO homeroom_reports (
          id, madrasah_id, tahun_ajaran, semester, nis, nama_siswa, kelas,
-         sakit, izin, tanpa_keterangan, catatan_wali, keputusan, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         sakit, izin, tanpa_keterangan, catatan_wali, prestasi, keputusan, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(madrasah_id, tahun_ajaran, semester, nis) DO UPDATE SET
          nama_siswa = excluded.nama_siswa,
          kelas = excluded.kelas,
@@ -1288,6 +1305,7 @@ function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
          izin = excluded.izin,
          tanpa_keterangan = excluded.tanpa_keterangan,
          catatan_wali = excluded.catatan_wali,
+         prestasi = excluded.prestasi,
          keputusan = excluded.keputusan,
          updated_at = datetime('now')
        WHERE
@@ -1297,6 +1315,7 @@ function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
          OR homeroom_reports.izin IS NOT excluded.izin
          OR homeroom_reports.tanpa_keterangan IS NOT excluded.tanpa_keterangan
          OR homeroom_reports.catatan_wali IS NOT excluded.catatan_wali
+         OR homeroom_reports.prestasi IS NOT excluded.prestasi
          OR homeroom_reports.keputusan IS NOT excluded.keputusan`
     )
     .bind(
@@ -1311,6 +1330,7 @@ function buildUpsertRaporStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
       asNum(item.izin, 0),
       asNum(item.tanpa_keterangan, 0),
       asStr(item.catatan_wali),
+      asStr(item.prestasi),
       keputusan
     );
 }
@@ -1912,6 +1932,7 @@ async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2428,6 +2449,7 @@ async function handleBobot(request: Request, db: D1Database, url: URL, session: 
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     const admin = isAdminSession(session);
@@ -2506,6 +2528,7 @@ async function handleStatusKirim(request: Request, db: D1Database, url: URL): Pr
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2569,6 +2592,7 @@ async function handleUploadLocks(request: Request, db: D1Database, url: URL): Pr
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2623,6 +2647,7 @@ async function handleKktp(request: Request, db: D1Database, url: URL, session: A
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     const admin = isAdminSession(session);
@@ -2701,6 +2726,7 @@ async function handleNilai(request: Request, db: D1Database, url: URL, session: 
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const admin = isAdminSession(session);
     if (!admin && items.length > 0) {
@@ -2769,6 +2795,7 @@ async function handleEkskul(request: Request, db: D1Database, url: URL): Promise
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2957,6 +2984,7 @@ async function handleRapor(request: Request, db: D1Database, url: URL): Promise<
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -3020,6 +3048,7 @@ async function handleP5ra(request: Request, db: D1Database, url: URL): Promise<R
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
+    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -3225,6 +3254,7 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
       izin: rw?.izin ?? 0,
       alpha: rw?.tanpa_keterangan ?? 0,
       catatan: rw?.catatan_wali ?? "",
+      prestasi: rw?.prestasi ?? "",
       keputusan: rw?.keputusan ?? "-",
       _mapelCount: mapelCount,
       _exactAvg: exactAvg,

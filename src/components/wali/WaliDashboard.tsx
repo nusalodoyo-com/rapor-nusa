@@ -27,6 +27,12 @@ import {
 } from "@/lib/storage";
 import { getTingkatFromKelas, isSameKelas } from "@/lib/grading";
 import {
+  JENIS_PRESTASI_OPTIONS,
+  parsePrestasiList,
+  serializePrestasiList,
+  type PrestasiEntry,
+} from "@/lib/prestasi";
+import {
   buildWaliDraftKey,
   computeWaliFingerprint,
   areWaliBatchesEquivalent,
@@ -81,6 +87,9 @@ import {
   Sparkles,
   Check,
   Loader2,
+  Plus,
+  Trash2,
+  Search,
 } from "lucide-react";
 
 interface Props {
@@ -281,6 +290,11 @@ export default function WaliDashboard({
 
   const [selectedEkskul, setSelectedEkskul] = useState(allEkskul[0] || "");
   const [dataEkskul, setDataEkskul] = useState<NilaiEkskulItem[]>([]);
+
+  // Filter Sub-Tab Prestasi Santri (input khusus Wali Kelas -> tercetak di Rapor F4)
+  const [prestasiSearch, setPrestasiSearch] = useState("");
+  const [prestasiOnlyFilled, setPrestasiOnlyFilled] = useState(false);
+  const prestasiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Step 3 & 4: Pratinjau & Cetak 1 Siswa
   const [previewStudentIndex, setPreviewStudentIndex] = useState(0);
@@ -932,7 +946,7 @@ export default function WaliDashboard({
     }
   };
 
-  // Tambahkan apresiasi prestasi ke Catatan Wali (tanpa ubah skema DB)
+  // Tambahkan apresiasi prestasi ke Catatan Wali + kolom resmi Prestasi Santri di rapor
   const handleAppendPrestasiToCatatan = (
     nis: string,
     nama: string,
@@ -940,21 +954,153 @@ export default function WaliDashboard({
     avgScore: number
   ) => {
     const snippet = `Selamat atas capaian Peringkat ${rankLabel} kelas dengan rata-rata ${avgScore.toFixed(1)}. Pertahankan prestasi terbaikmu.`;
+    const prestKet = `Peringkat ${rankLabel} Kelas ${activeKelas} (Rata-rata ${avgScore.toFixed(1)})`;
     const next = dataWali.map((r) => {
       if (r.nis !== nis) return r;
-      const existing = (r.catatan_wali || "").trim();
-      if (existing.includes(`Peringkat ${rankLabel}`)) return r;
+      const existingList = parsePrestasiList(r.prestasi);
+      const alreadyInPrestasi = existingList.some((p) =>
+        p.keterangan.toLowerCase().includes(`peringkat ${rankLabel}`.toLowerCase())
+      );
+      const updatedPrestasi = alreadyInPrestasi
+        ? r.prestasi || ""
+        : serializePrestasiList([
+            ...existingList,
+            { jenis: "Akademik", keterangan: prestKet },
+          ]);
+      const existingNote = (r.catatan_wali || "").trim();
+      const updatedNote = existingNote.includes(`Peringkat ${rankLabel}`)
+        ? existingNote
+        : existingNote
+        ? `${existingNote} ${snippet}`
+        : snippet;
       return {
         ...r,
-        catatan_wali: existing ? `${existing} ${snippet}` : snippet,
+        prestasi: updatedPrestasi,
+        catatan_wali: updatedNote,
       };
     });
-    persistWaliData(next, false);
+    void persistWaliData(next, false);
     showToast(
       "success",
-      `Apresiasi prestasi ditambahkan untuk ${nama}`,
-      "Kalimat apresiasi otomatis tersimpan di Catatan Wali dan akan tampil di rapor."
+      `Prestasi Peringkat ${rankLabel} dicatat untuk ${nama}`,
+      "Tersimpan di kolom Prestasi Santri dan Catatan Wali untuk cetakan rapor."
     );
+  };
+
+  // Kelola Prestasi Santri per siswa (auto-save ke draft lokal + D1)
+  const schedulePrestasiSave = useCallback(
+    (next: RaporWaliItem[]) => {
+      setDataWali(next);
+      setWaliAutoSaveStatus("dirty");
+      if (waliDraftKey && activeKelas) {
+        saveLocalDraft<RaporWaliItem>({
+          version: 1,
+          kind: "wali",
+          contextKey: waliDraftKey,
+          madrasahId,
+          tahun,
+          semester,
+          kelas: activeKelas,
+          savedAt: new Date().toISOString(),
+          baseFingerprint: waliServerFingerprintRef.current,
+          syncState: "local_only",
+          items: next,
+        });
+      }
+      if (prestasiTimerRef.current) clearTimeout(prestasiTimerRef.current);
+      prestasiTimerRef.current = setTimeout(() => {
+        void persistWaliData(next, true);
+      }, 9000);
+    },
+    [waliDraftKey, activeKelas, madrasahId, tahun, semester, persistWaliData]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (prestasiTimerRef.current) clearTimeout(prestasiTimerRef.current);
+    };
+  }, []);
+
+  const handleUpdateStudentPrestasi = (nis: string, entries: PrestasiEntry[]) => {
+    const serialized = serializePrestasiList(entries);
+    const next = dataWali.map((r) =>
+      r.nis === nis ? { ...r, prestasi: serialized } : r
+    );
+    schedulePrestasiSave(next);
+  };
+
+  const handleAddStudentPrestasi = (nis: string) => {
+    const row = dataWali.find((r) => r.nis === nis);
+    if (!row) return;
+    const current = parsePrestasiList(row.prestasi);
+    const nextEntries: PrestasiEntry[] = [
+      ...current,
+      { jenis: "Akademik", keterangan: "" },
+    ];
+    const next = dataWali.map((r) =>
+      r.nis === nis ? { ...r, prestasi: JSON.stringify(nextEntries) } : r
+    );
+    setDataWali(next);
+  };
+
+  const handleRemoveStudentPrestasi = (nis: string, idxToRemove: number) => {
+    const row = dataWali.find((r) => r.nis === nis);
+    if (!row) return;
+    const current = parsePrestasiList(row.prestasi);
+    const remaining = current.filter((_, i) => i !== idxToRemove);
+    handleUpdateStudentPrestasi(nis, remaining);
+  };
+
+  const handleRawPrestasiFieldChange = (
+    nis: string,
+    idx: number,
+    field: keyof PrestasiEntry,
+    value: string
+  ) => {
+    const row = dataWali.find((r) => r.nis === nis);
+    if (!row) return;
+    let current: PrestasiEntry[] = [];
+    if (row.prestasi && row.prestasi.trim().startsWith("[")) {
+      try {
+        const parsed = JSON.parse(row.prestasi);
+        if (Array.isArray(parsed)) {
+          current = parsed.map((item) => ({
+            jenis: typeof item?.jenis === "string" ? item.jenis : "Akademik",
+            keterangan: typeof item?.keterangan === "string" ? item.keterangan : "",
+          }));
+        }
+      } catch {
+        current = parsePrestasiList(row.prestasi);
+      }
+    } else {
+      current = parsePrestasiList(row.prestasi);
+    }
+    while (current.length <= idx) {
+      current.push({ jenis: "Akademik", keterangan: "" });
+    }
+    current[idx] = { ...current[idx], [field]: value };
+    const next = dataWali.map((r) =>
+      r.nis === nis ? { ...r, prestasi: JSON.stringify(current) } : r
+    );
+    schedulePrestasiSave(next);
+  };
+
+  const getEditablePrestasiRows = (raw?: string): PrestasiEntry[] => {
+    if (!raw || !raw.trim()) return [];
+    if (raw.trim().startsWith("[")) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => ({
+            jenis: typeof item?.jenis === "string" ? item.jenis : "Akademik",
+            keterangan: typeof item?.keterangan === "string" ? item.keterangan : "",
+          }));
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    return parsePrestasiList(raw);
   };
 
   // Statistik kesiapan & penghambat per langkah
@@ -968,6 +1114,9 @@ export default function WaliDashboard({
     Boolean(d.catatan_wali?.trim())
   ).length;
   const catatanEmptyCount = Math.max(0, dataWali.length - catatanFilledCount);
+  const prestasiFilledCount = dataWali.filter(
+    (d) => parsePrestasiList(d.prestasi).length > 0
+  ).length;
   const keputusanEmptyCount = isSemesterGenap
     ? dataWali.filter((d) => !d.keputusan || d.keputusan === "-").length
     : 0;
@@ -1184,8 +1333,10 @@ export default function WaliDashboard({
           },
           {
             id: "wali_sub_prestasi",
-            label: "Prestasi Siswa",
+            label: "Prestasi Santri",
             icon: Trophy,
+            badge: `${prestasiFilledCount}/${dataWali.length}`,
+            badgeTone: prestasiFilledCount > 0 ? "success" : "neutral",
             isActive: activeStep === 2 && supportTab === "prestasi",
             onClick: () => {
               setActiveStep(2);
@@ -1207,6 +1358,7 @@ export default function WaliDashboard({
       previewStudentList.length,
       totalBlockers,
       catatanFilledCount,
+      prestasiFilledCount,
       dataWali.length,
     ]
   );
@@ -1754,10 +1906,10 @@ export default function WaliDashboard({
               },
               {
                 id: "prestasi",
-                label: "Prestasi",
+                label: "Prestasi Santri",
                 icon: <Trophy className="w-4 h-4" />,
-                badge: Math.min(10, classRankingPreview.length),
-                badgeTone: "info",
+                badge: `${prestasiFilledCount}/${dataWali.length}`,
+                badgeTone: prestasiFilledCount > 0 ? "success" : "neutral",
               },
             ]}
           />
@@ -2170,123 +2322,377 @@ export default function WaliDashboard({
             </Card>
           )}
 
-          {/* SUB-TAB 5: PRESTASI (PERINGKAT 1–10 + APRESIASI KE CATATAN) */}
-          {supportTab === "prestasi" && (
-            <Card className="space-y-4">
-              <CardHeader
-                title={`Ringkasan Prestasi & Peringkat Kelas ${activeKelas || "-"}`}
-                description='Urutan nilai rata-rata siswa di kelas dan tombol cepat untuk menambahkan kalimat apresiasi ke Catatan Wali.'
-              />
+          {/* SUB-TAB 5: PRESTASI SANTRI (INPUT WALI KELAS -> CETAK RAPOR F4 + PERINGKAT 1–10) */}
+          {supportTab === "prestasi" && (() => {
+            const q = prestasiSearch.trim().toLowerCase();
+            const filteredPrestasiRows = dataWali.filter((row) => {
+              const hasFilled = parsePrestasiList(row.prestasi).length > 0;
+              if (prestasiOnlyFilled && !hasFilled) return false;
+              if (!q) return true;
+              return (
+                row.nama_siswa.toLowerCase().includes(q) ||
+                row.nis.toLowerCase().includes(q) ||
+                (row.prestasi || "").toLowerCase().includes(q)
+              );
+            });
 
-              <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
-                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  <strong>Aturan Peringkat Cetakan Rapor:</strong> Sesuai kebijakan madrasah, hanya <strong>Peringkat 1–10</strong> yang ditampilkan pada Leger dan cetakan rapor. Siswa di luar 10 besar tetap dihitung rata-ratanya dan tampil tanda <strong>&ldquo;-&rdquo;</strong> pada kolom peringkat.
-                </span>
-              </div>
+            const handleSavePrestasiNow = () => {
+              if (prestasiTimerRef.current) {
+                clearTimeout(prestasiTimerRef.current);
+                prestasiTimerRef.current = null;
+              }
+              const cleaned = dataWali.map((r) => ({
+                ...r,
+                prestasi: serializePrestasiList(getEditablePrestasiRows(r.prestasi)),
+              }));
+              void persistWaliData(cleaned, false);
+            };
 
-              {classRankingPreview.length === 0 ? (
-                <EmptyState
-                  icon={<Trophy className="w-5 h-5" />}
-                  title="Belum ada nilai untuk menghitung prestasi kelas"
-                  description="Peringkat 1–10 akan otomatis dihitung setelah guru mata pelajaran memasukkan nilai siswa."
-                />
-              ) : (
-                <div
-                  role="region"
-                  aria-label={`Tabel prestasi siswa Kelas ${activeKelas}`}
-                  tabIndex={0}
-                  className="w-full overflow-x-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
-                >
-                  <table className="w-full text-[13px] text-left border-collapse">
-                    <thead>
-                      <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
-                        <th className="py-3 px-3 w-24 text-center font-semibold">
-                          Peringkat
-                        </th>
-                        <th className="py-3 px-3 w-24 text-center font-semibold">
-                          NIS
-                        </th>
-                        <th className="py-3 px-3 min-w-[180px] font-semibold">
-                          Nama Siswa
-                        </th>
-                        <th className="py-3 px-3 w-28 text-center font-semibold">
-                          Jumlah Nilai
-                        </th>
-                        <th className="py-3 px-3 w-28 text-center font-semibold">
-                          Rata-Rata
-                        </th>
-                        <th className="py-3 px-3 w-48 text-center font-semibold">
-                          Apresiasi Rapor
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--mcm-border)] tabular-nums">
-                      {classRankingPreview.slice(0, 12).map((s) => {
-                        const rankLabel = formatTopTenRank(s.ranking);
-                        const isTop10 = rankLabel !== "-";
-                        const totalScore = safeNonNegNum(s.totalScore);
-                        const avgScore = safeNonNegNum(s.averageScore);
-                        return (
-                          <tr
-                            key={s.nis}
-                            className="hover:bg-[var(--mcm-cream)]/50 transition-colors"
-                          >
-                            <td className="py-2.5 px-3 text-center">
-                              {isTop10 ? (
-                                <Badge kind="count" tone="warning">
-                                  {rankLabel}
-                                </Badge>
-                              ) : (
-                                <span className="text-[var(--mcm-text-muted)] font-semibold">
-                                  -
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-mono text-[12px] text-[var(--mcm-text-muted)]">
-                              {s.nis}
-                            </td>
-                            <td className="py-2.5 px-3 font-semibold text-[var(--mcm-text)]">
-                              {s.nama}
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-[var(--mcm-text-secondary)]">
-                              {totalScore > 0 ? totalScore : "-"}
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-bold text-[var(--mcm-primary)]">
-                              {avgScore > 0 ? avgScore.toFixed(1) : "-"}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              {isTop10 ? (
-                                <Button
-                                  variant="cream"
-                                  size="sm"
-                                  onClick={() =>
-                                    handleAppendPrestasiToCatatan(
-                                      s.nis,
-                                      s.nama,
-                                      rankLabel,
-                                      avgScore
-                                    )
-                                  }
-                                  leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-                                >
-                                  Catat Prestasi
-                                </Button>
-                              ) : (
-                                <span className="text-[12px] text-[var(--mcm-text-muted)]">
-                                  -
-                                </span>
-                              )}
-                            </td>
+            return (
+              <div className="space-y-4">
+                <Card className="space-y-4">
+                  <CardHeader
+                    title={`Input Prestasi Santri — Kelas ${activeKelas || "-"}`}
+                    description="Isi prestasi akademik maupun non-akademik santri. Data ini otomatis tercetak pada bagian Prestasi Santri di output rapor Folio/F4."
+                    action={
+                      <div className="flex flex-wrap items-center gap-2">
+                        {waliAutoSaveStatus === "saving" && (
+                          <Badge tone="info" icon={<Loader2 className="w-3.5 h-3.5 animate-spin" />}>
+                            Menyimpan...
+                          </Badge>
+                        )}
+                        {waliAutoSaveStatus === "dirty" && (
+                          <Badge tone="warning" icon={<Clock className="w-3.5 h-3.5" />}>
+                            Belum Disimpan
+                          </Badge>
+                        )}
+                        {waliAutoSaveStatus === "pending_sync" && (
+                          <Badge tone="warning" icon={<AlertTriangle className="w-3.5 h-3.5" />}>
+                            Menunggu Sinkron
+                          </Badge>
+                        )}
+                        {waliAutoSaveStatus === "saved" && (
+                          <Badge tone="success" icon={<CheckCircle2 className="w-3.5 h-3.5" />}>
+                            Tersimpan{waliLastSavedAt ? ` ${waliLastSavedAt}` : ""}
+                          </Badge>
+                        )}
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={isSaving}
+                          onClick={handleSavePrestasiNow}
+                          leftIcon={<Save className="w-4 h-4" />}
+                        >
+                          Simpan Prestasi
+                        </Button>
+                      </div>
+                    }
+                  />
+
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Klik <strong>+ Tambah</strong> pada baris siswa untuk mencatat satu atau lebih prestasi (misalnya Juara 1 MTQ, Tahfidz Juz 30, atau Juara Futsal). Jika kosong, kolom rapor akan tampil tanda <strong>&ldquo;-&rdquo;</strong>.
+                    </span>
+                  </div>
+
+                  {/* Pencarian & Filter */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="relative flex-1 min-w-[200px] max-w-sm">
+                      <Search
+                        className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-2.5"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={prestasiSearch}
+                        onChange={(e) => setPrestasiSearch(e.target.value)}
+                        placeholder="Cari nama siswa / NIS / prestasi..."
+                        className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-[13px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <button
+                        type="button"
+                        onClick={() => setPrestasiOnlyFilled(false)}
+                        className={`px-3 py-1.5 rounded-full border font-semibold transition-colors cursor-pointer ${
+                          !prestasiOnlyFilled
+                            ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
+                            : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)]"
+                        }`}
+                      >
+                        Semua Siswa ({dataWali.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPrestasiOnlyFilled(true)}
+                        className={`px-3 py-1.5 rounded-full border font-semibold transition-colors cursor-pointer ${
+                          prestasiOnlyFilled
+                            ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
+                            : "bg-[var(--mcm-surface)] text-[var(--mcm-text-secondary)] border-[var(--mcm-border)]"
+                        }`}
+                      >
+                        Ada Prestasi ({prestasiFilledCount})
+                      </button>
+                    </div>
+                  </div>
+
+                  {filteredPrestasiRows.length === 0 ? (
+                    <EmptyState
+                      icon={<Trophy className="w-5 h-5" />}
+                      title={
+                        dataWali.length === 0
+                          ? "Belum ada data siswa di kelas ini"
+                          : prestasiOnlyFilled
+                          ? "Belum ada santri yang memiliki catatan prestasi"
+                          : "Siswa tidak ditemukan"
+                      }
+                      description={
+                        prestasiOnlyFilled
+                          ? "Matikan filter 'Ada Prestasi' lalu klik '+ Tambah' pada baris siswa untuk mencatat prestasi."
+                          : "Coba ubah kata kunci pencarian."
+                      }
+                    />
+                  ) : (
+                    <div
+                      role="region"
+                      aria-label={`Tabel input prestasi santri Kelas ${activeKelas}`}
+                      tabIndex={0}
+                      className="w-full overflow-x-auto max-h-[60vh] overflow-y-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
+                    >
+                      <table className="w-full text-[13px] text-left border-collapse">
+                        <thead>
+                          <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
+                            <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 w-12 text-center font-semibold">
+                              No
+                            </th>
+                            <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[180px] font-semibold">
+                              Nama Santri / NIS
+                            </th>
+                            <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 min-w-[380px] font-semibold">
+                              Daftar Prestasi (Jenis &amp; Keterangan)
+                            </th>
+                            <th className="sticky top-0 z-10 bg-[var(--mcm-surface-muted)] py-3 px-3 w-32 text-center font-semibold">
+                              Aksi
+                            </th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Card>
-          )}
+                        </thead>
+                        <tbody className="divide-y divide-[var(--mcm-border)]">
+                          {filteredPrestasiRows.map((row, idx) => {
+                            const entries = getEditablePrestasiRows(row.prestasi);
+                            return (
+                              <tr key={row.nis} className="align-top hover:bg-[var(--mcm-cream)]/40 transition-colors">
+                                <td className="py-3 px-3 text-center font-mono text-[var(--mcm-text-muted)] tabular-nums">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-3 px-3">
+                                  <div className="font-semibold text-[var(--mcm-text)]">
+                                    {row.nama_siswa}
+                                  </div>
+                                  <div className="text-[12px] font-mono text-[var(--mcm-text-muted)]">
+                                    NIS: {row.nis}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 space-y-2">
+                                  {entries.length === 0 ? (
+                                    <span className="text-[12px] text-[var(--mcm-text-muted)] italic">
+                                      Belum ada prestasi tercatat (tampil &ldquo;-&rdquo; di rapor)
+                                    </span>
+                                  ) : (
+                                    entries.map((entry, eIdx) => (
+                                      <div
+                                        key={`${row.nis}-p-${eIdx}`}
+                                        className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+                                      >
+                                        <select
+                                          aria-label={`Jenis prestasi ${eIdx + 1} untuk ${row.nama_siswa}`}
+                                          value={entry.jenis}
+                                          onChange={(e) =>
+                                            handleRawPrestasiFieldChange(
+                                              row.nis,
+                                              eIdx,
+                                              "jenis",
+                                              e.target.value
+                                            )
+                                          }
+                                          className="w-full sm:w-44 min-h-[38px] px-2.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] text-[12px] font-semibold text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                                        >
+                                          {!JENIS_PRESTASI_OPTIONS.includes(
+                                            entry.jenis as (typeof JENIS_PRESTASI_OPTIONS)[number]
+                                          ) && (
+                                            <option value={entry.jenis}>{entry.jenis}</option>
+                                          )}
+                                          {JENIS_PRESTASI_OPTIONS.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                              {opt}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <input
+                                          type="text"
+                                          aria-label={`Keterangan prestasi ${eIdx + 1} untuk ${row.nama_siswa}`}
+                                          value={entry.keterangan}
+                                          onChange={(e) =>
+                                            handleRawPrestasiFieldChange(
+                                              row.nis,
+                                              eIdx,
+                                              "keterangan",
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="Contoh: Juara 1 MTQ Tingkat Kabupaten Blitar"
+                                          className="flex-1 min-w-[200px] min-h-[38px] px-3 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] text-[13px] text-[var(--mcm-text)] focus:outline-none focus:border-[var(--mcm-primary)]"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveStudentPrestasi(row.nis, eIdx)}
+                                          aria-label={`Hapus prestasi ${eIdx + 1} milik ${row.nama_siswa}`}
+                                          className="min-w-[38px] min-h-[38px] rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-danger-border)] bg-[var(--mcm-danger-bg)]/50 text-[var(--mcm-danger-text)] hover:bg-[var(--mcm-danger-bg)] inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                                          title="Hapus baris prestasi ini"
+                                        >
+                                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                        </button>
+                                      </div>
+                                    ))
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => handleAddStudentPrestasi(row.nis)}
+                                    leftIcon={<Plus className="w-3.5 h-3.5" />}
+                                  >
+                                    Tambah
+                                  </Button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Card>
+
+                {/* Ringkasan Peringkat 1–10 untuk pintasan 1-klik ke Prestasi Santri & Catatan */}
+                <Card className="space-y-4">
+                  <CardHeader
+                    title={`Referensi Peringkat 1–10 Kelas ${activeKelas || "-"}`}
+                    description='Gunakan tombol "Catat Prestasi" untuk menyalin capaian peringkat kelas langsung ke kolom Prestasi Santri dan Catatan Wali.'
+                  />
+
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-info-border)] bg-[var(--mcm-info-bg)] px-3.5 py-2.5 flex items-start gap-2.5 text-[13px] text-[var(--mcm-info-text)]">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      <strong>Aturan Peringkat Cetakan Rapor:</strong> Sesuai kebijakan madrasah, hanya <strong>Peringkat 1–10</strong> yang ditampilkan pada Leger dan cetakan rapor. Siswa di luar 10 besar tetap dihitung rata-ratanya dan tampil tanda <strong>&ldquo;-&rdquo;</strong> pada kolom peringkat.
+                    </span>
+                  </div>
+
+                  {classRankingPreview.length === 0 ? (
+                    <EmptyState
+                      icon={<Trophy className="w-5 h-5" />}
+                      title="Belum ada nilai untuk menghitung peringkat kelas"
+                      description="Peringkat 1–10 akan otomatis dihitung setelah guru mata pelajaran memasukkan nilai siswa."
+                    />
+                  ) : (
+                    <div
+                      role="region"
+                      aria-label={`Tabel peringkat siswa Kelas ${activeKelas}`}
+                      tabIndex={0}
+                      className="w-full overflow-x-auto rounded-[var(--mcm-radius-md)] border border-[var(--mcm-border)] custom-scrollbar"
+                    >
+                      <table className="w-full text-[13px] text-left border-collapse">
+                        <thead>
+                          <tr className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)]">
+                            <th className="py-3 px-3 w-24 text-center font-semibold">
+                              Peringkat
+                            </th>
+                            <th className="py-3 px-3 w-24 text-center font-semibold">
+                              NIS
+                            </th>
+                            <th className="py-3 px-3 min-w-[180px] font-semibold">
+                              Nama Siswa
+                            </th>
+                            <th className="py-3 px-3 w-28 text-center font-semibold">
+                              Jumlah Nilai
+                            </th>
+                            <th className="py-3 px-3 w-28 text-center font-semibold">
+                              Rata-Rata
+                            </th>
+                            <th className="py-3 px-3 w-48 text-center font-semibold">
+                              Salin ke Rapor
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--mcm-border)] tabular-nums">
+                          {classRankingPreview.slice(0, 12).map((s) => {
+                            const rankLabel = formatTopTenRank(s.ranking);
+                            const isTop10 = rankLabel !== "-";
+                            const totalScore = safeNonNegNum(s.totalScore);
+                            const avgScore = safeNonNegNum(s.averageScore);
+                            return (
+                              <tr
+                                key={s.nis}
+                                className="hover:bg-[var(--mcm-cream)]/50 transition-colors"
+                              >
+                                <td className="py-2.5 px-3 text-center">
+                                  {isTop10 ? (
+                                    <Badge kind="count" tone="warning">
+                                      {rankLabel}
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-[var(--mcm-text-muted)] font-semibold">
+                                      -
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono text-[12px] text-[var(--mcm-text-muted)]">
+                                  {s.nis}
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-[var(--mcm-text)]">
+                                  {s.nama}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-semibold text-[var(--mcm-text-secondary)]">
+                                  {totalScore > 0 ? totalScore : "-"}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-bold text-[var(--mcm-primary)]">
+                                  {avgScore > 0 ? avgScore.toFixed(1) : "-"}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  {isTop10 ? (
+                                    <Button
+                                      variant="cream"
+                                      size="sm"
+                                      onClick={() =>
+                                        handleAppendPrestasiToCatatan(
+                                          s.nis,
+                                          s.nama,
+                                          rankLabel,
+                                          avgScore
+                                        )
+                                      }
+                                      leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+                                    >
+                                      Catat Prestasi
+                                    </Button>
+                                  ) : (
+                                    <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                                      -
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Card>
+              </div>
+            );
+          })()}
 
           {/* Footer Navigasi Step 2 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2542,7 +2948,7 @@ export default function WaliDashboard({
                 {/* Aksi Primer: Buka Pratinjau Cetak Rapor (CetakRaporModal) */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <span className="text-[12px] text-[var(--mcm-text-muted)]">
-                    Format cetak resmi A4 sesuai KMA 1503/2025.
+                    Format cetak resmi Folio/F4 (215 &times; 330 mm) sesuai KMA 1503/2025.
                   </span>
                   <Button
                     variant="primary"
@@ -2684,7 +3090,7 @@ export default function WaliDashboard({
                 <p className="text-[13px] text-[var(--mcm-text-muted)] leading-relaxed tabular-nums">
                   Cetak rapor sekaligus untuk seluruh{" "}
                   <strong>{dataWali.length} siswa</strong> di Kelas {activeKelas || "-"}{" "}
-                  dalam format resmi A4 KMA 1503/2025.
+                  dalam format resmi Folio/F4 KMA 1503/2025.
                 </p>
               </div>
 

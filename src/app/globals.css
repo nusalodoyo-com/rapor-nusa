@@ -324,11 +324,22 @@
 }
 
 /* =====================================================================
-   PRINT & PAGED MEDIA CSS (MULTI-HALAMAN A4 PORTRAIT & LANDSCAPE LEGGER)
+   PRINT & PAGED MEDIA CSS (FOLIO / F4 PORTRAIT, A4 PORTRAIT & LANDSCAPE)
+   Ukuran standar Folio/F4 Indonesia: 215mm x 330mm
    ===================================================================== */
 @page {
+  size: 215mm 330mm;
+  margin: 12mm 14mm 12mm 14mm;
+}
+
+@page folio {
+  size: 215mm 330mm;
+  margin: 12mm 14mm 12mm 14mm;
+}
+
+@page a4 {
   size: A4 portrait;
-  margin: 10mm 12mm;
+  margin: 12mm 14mm;
 }
 
 @page landscape {
@@ -391,10 +402,11 @@
     overflow: visible !important;
   }
 
-  /* Multi-page document styling for Teacher Accounts PDF */
+  /* Multi-page document styling for Teacher Accounts PDF (A4 Portrait) */
   .guru-print-page {
+    page: a4;
     width: 100% !important;
-    max-width: 186mm !important;
+    max-width: 182mm !important;
     margin: 0 auto !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -406,15 +418,17 @@
     break-inside: avoid !important;
   }
 
-  /* Rapor Layout: Aliran natural multi-halaman (tidak memotong rapor MA 24 mapel) */
+  /* Rapor Layout: Kertas Folio / F4 (215mm x 330mm) dengan margin lega & aman */
   .rapor-page,
   .rapor-single-page {
+    page: folio;
     width: 100% !important;
-    max-width: 186mm !important;
+    max-width: 182mm !important;
     height: auto !important;
+    min-height: 0 !important;
     max-height: none !important;
     margin: 0 auto !important;
-    padding: 0 !important;
+    padding: 2mm 2mm !important;
     box-sizing: border-box !important;
     overflow: visible !important;
     display: block !important;
@@ -453,14 +467,15 @@
     break-inside: avoid !important;
   }
 
-  /* Cover & P5RA Container: Muat rapi dalam 1 halaman A4 tanpa overflow halaman kosong */
+  /* Cover & P5RA Container: Muat rapi dalam 1 halaman Folio / F4 tanpa overflow halaman kosong */
   .rapor-print-container {
+    page: folio;
     width: 100% !important;
-    max-width: 186mm !important;
-    min-height: 268mm !important;
+    max-width: 182mm !important;
+    min-height: 294mm !important;
     max-height: none !important;
     margin: 0 auto !important;
-    padding: 4mm 0 !important;
+    padding: 4mm 2mm !important;
     box-sizing: border-box !important;
     overflow: visible !important;
     box-shadow: none !important;

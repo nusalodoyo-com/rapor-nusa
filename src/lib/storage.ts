@@ -3555,6 +3555,7 @@ export function getRaporWaliByKelas(
       izin: Math.max(0, Number(rec?.izin) || 0),
       tanpa_keterangan: Math.max(0, Number(rec?.tanpa_keterangan) || 0),
       catatan_wali: rec?.catatan_wali || "",
+      prestasi: rec?.prestasi || "",
       keputusan: rec?.keputusan || "-",
     };
   });
@@ -3607,6 +3608,7 @@ export function simpanRaporWaliBatch(
         izin: Math.max(0, Number(item.izin) || 0),
         tanpa_keterangan: Math.max(0, Number(item.tanpa_keterangan) || 0),
         catatan_wali: item.catatan_wali || "",
+        prestasi: item.prestasi || "",
         keputusan: item.keputusan || "-",
       };
 
@@ -3969,6 +3971,7 @@ export function getLeggerDataByKelas(
         izin: rw?.izin || 0,
         alpha: rw?.tanpa_keterangan || 0,
         catatan: rw?.catatan_wali || "",
+        prestasi: rw?.prestasi || "",
         keputusan: rw?.keputusan || "-",
         _mapelCount: mapelCount,
         _exactAvg: exactAvg,

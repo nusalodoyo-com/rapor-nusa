@@ -152,6 +152,7 @@ export function isRaporWaliRowMeaningful(item: RaporWaliItem): boolean {
   if (Math.max(0, Math.floor(normNum(item.izin))) > 0) return true;
   if (Math.max(0, Math.floor(normNum(item.tanpa_keterangan))) > 0) return true;
   if (normStr(item.catatan_wali) !== "") return true;
+  if (normStr(item.prestasi) !== "") return true;
   const kep = normStr(item.keputusan);
   if (kep !== "" && kep !== "-") return true;
   return false;
@@ -169,6 +170,7 @@ export function isRaporWaliRowEqual(a: RaporWaliItem, b: RaporWaliItem): boolean
     Math.max(0, Math.floor(normNum(a.tanpa_keterangan))) ===
       Math.max(0, Math.floor(normNum(b.tanpa_keterangan))) &&
     normStr(a.catatan_wali) === normStr(b.catatan_wali) &&
+    normStr(a.prestasi) === normStr(b.prestasi) &&
     (normStr(a.keputusan) || "-") === (normStr(b.keputusan) || "-")
   );
 }
@@ -211,6 +213,7 @@ function serializeWaliRowCanonical(item: RaporWaliItem): string {
     Math.max(0, Math.floor(normNum(item.izin))),
     Math.max(0, Math.floor(normNum(item.tanpa_keterangan))),
     normStr(item.catatan_wali),
+    normStr(item.prestasi),
     normStr(item.keputusan) || "-",
   ].join("\u241f");
 }

@@ -3,6 +3,7 @@
 import React from "react";
 import { SiswaLegger, SchoolConfig, Mapel, MapelDetail } from "@/types";
 import { getFaseFromKelas, getStandardKKM, getTingkatFromKelas } from "@/lib/grading";
+import { parsePrestasiList } from "@/lib/prestasi";
 import KopMadrasah from "@/components/KopMadrasah";
 
 interface Props {
@@ -193,6 +194,7 @@ export default function RaporMtsTemplate({
   const sakitVal = safePositiveScore(siswa.sakit);
   const izinVal = safePositiveScore(siswa.izin);
   const alphaVal = safePositiveScore(siswa.alpha);
+  const prestasiList = parsePrestasiList(siswa.prestasi);
 
   const renderScoreCells = (m: Mapel) => {
     const det = siswa.mapelDetails?.[m.kode_mapel];
@@ -272,7 +274,7 @@ export default function RaporMtsTemplate({
   };
 
   return (
-    <div className="rapor-page rapor-single-page bg-white text-slate-900 mx-auto select-text font-sans p-4 sm:p-5 print:p-0 leading-tight w-full max-w-[210mm] shadow-lg border border-slate-300 print:shadow-none print:border-none">
+    <div className="rapor-page rapor-single-page bg-white text-slate-900 mx-auto select-text font-sans p-6 sm:px-[14mm] sm:py-[12mm] print:p-[2mm] leading-tight w-full max-w-[215mm] min-h-[330mm] print:min-h-0 shadow-lg border border-slate-300 print:shadow-none print:border-none">
       {/* ================= 1. KOP DINAMIS MADRASAH ================= */}
       <KopMadrasah config={config} compact />
 
@@ -633,11 +635,54 @@ export default function RaporMtsTemplate({
         </div>
       </div>
 
-      {/* ================= 6. E. KEPUTUSAN KENAIKAN / KELULUSAN (KHUSUS SEMESTER GENAP SAS) ================= */}
+      {/* ================= 6. E. PRESTASI SANTRI (DIISI OLEH WALI KELAS) ================= */}
+      <div className="my-2 break-inside-avoid">
+        <h5 className="text-[8.5pt] font-black text-slate-900 uppercase tracking-wide leading-none mb-1">
+          E. PRESTASI SANTRI
+        </h5>
+        <table className="w-full text-[8pt] border border-slate-900 border-collapse table-fixed leading-snug">
+          <thead>
+            <tr className="bg-slate-100 text-slate-900 font-bold text-center">
+              <th className="border border-slate-900 py-0.5 w-7">No</th>
+              <th className="border border-slate-900 py-0.5 px-2 text-left w-40">
+                Jenis Prestasi
+              </th>
+              <th className="border border-slate-900 py-0.5 px-2 text-left">
+                Keterangan
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {prestasiList.length > 0 ? (
+              prestasiList.map((p, idx) => (
+                <tr key={`${p.jenis}-${idx}`}>
+                  <td className="border border-slate-900 py-0.5 text-center font-mono">
+                    {idx + 1}
+                  </td>
+                  <td className="border border-slate-900 py-0.5 px-2 font-medium text-slate-900">
+                    {p.jenis}
+                  </td>
+                  <td className="border border-slate-900 py-0.5 px-2 text-[7.5pt] text-slate-800 break-words">
+                    {p.keterangan}
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr className="h-5">
+                <td className="border border-slate-900 py-0.5 text-center font-mono">1</td>
+                <td className="border border-slate-900 py-0.5 px-2 text-slate-400 italic">-</td>
+                <td className="border border-slate-900 py-0.5 px-2 text-slate-400">-</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* ================= 7. F. KEPUTUSAN KENAIKAN / KELULUSAN (KHUSUS SEMESTER GENAP SAS) ================= */}
       {isGenap && mode !== "sts" && (
         <div className="my-2 break-inside-avoid">
           <h5 className="text-[8.5pt] font-black text-slate-900 uppercase tracking-wide leading-none mb-1">
-            E. {isTingkatAkhir ? "KEPUTUSAN KELULUSAN" : "KEPUTUSAN KENAIKAN KELAS"}
+            F. {isTingkatAkhir ? "KEPUTUSAN KELULUSAN" : "KEPUTUSAN KENAIKAN KELAS"}
           </h5>
           <div className="border border-slate-900 p-2 text-[8pt] bg-slate-50/50 rounded-xs">
             <p className="text-slate-700">
@@ -651,7 +696,7 @@ export default function RaporMtsTemplate({
         </div>
       )}
 
-      {/* ================= 7. TANDA TANGAN RESMI TIGA PIHAK ================= */}
+      {/* ================= 8. TANDA TANGAN RESMI TIGA PIHAK ================= */}
       <div className="border-t border-slate-900 pt-2 mt-2 signature-block break-inside-avoid">
         <div className="grid grid-cols-3 text-center text-[8.5pt] text-slate-900 leading-normal">
           {/* 1. Orang Tua */}
