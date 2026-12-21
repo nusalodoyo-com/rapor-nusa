@@ -513,6 +513,7 @@ function mapSiswaRow(row: AnyRecord) {
     tanggal_lahir: row.tanggal_lahir ? asStr(row.tanggal_lahir) : undefined,
     nama_ortu: row.nama_ortu ? asStr(row.nama_ortu) : undefined,
     alamat: row.alamat ? asStr(row.alamat) : undefined,
+    rdm_id: row.rdm_id ? asStr(row.rdm_id) : undefined,
   };
 }
 
@@ -1932,7 +1933,6 @@ async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2449,7 +2449,6 @@ async function handleBobot(request: Request, db: D1Database, url: URL, session: 
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     const admin = isAdminSession(session);
@@ -2528,7 +2527,6 @@ async function handleStatusKirim(request: Request, db: D1Database, url: URL): Pr
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2592,7 +2590,6 @@ async function handleUploadLocks(request: Request, db: D1Database, url: URL): Pr
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2647,7 +2644,6 @@ async function handleKktp(request: Request, db: D1Database, url: URL, session: A
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     const admin = isAdminSession(session);
@@ -2726,7 +2722,6 @@ async function handleNilai(request: Request, db: D1Database, url: URL, session: 
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const admin = isAdminSession(session);
     if (!admin && items.length > 0) {
@@ -2795,7 +2790,6 @@ async function handleEkskul(request: Request, db: D1Database, url: URL): Promise
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -2944,6 +2938,116 @@ async function handleNilaiEkskul(request: Request, db: D1Database, url: URL): Pr
   return fail("Method tidak didukung pada /api/nilai-ekskul", 405);
 }
 
+let studentsRdmIdEnsured = false;
+
+async function ensureStudentsRdmIdColumn(db: D1Database): Promise<void> {
+  if (studentsRdmIdEnsured) return;
+  try {
+    await db.prepare("ALTER TABLE students ADD COLUMN rdm_id TEXT").run();
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/duplicate column/i.test(msg)) {
+      console.warn("ensureStudentsRdmIdColumn warning:", msg);
+      return;
+    }
+  }
+  studentsRdmIdEnsured = true;
+}
+
+async function handleRdmIds(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  await ensureStudentsRdmIdColumn(db);
+  if (request.method === "GET") {
+    const mid = requireMadrasahId(url);
+    if (!mid) return fail("madrasah_id wajib diisi");
+    if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
+    const res = await db
+      .prepare("SELECT nis, nisn, rdm_id FROM students WHERE madrasah_id = ? AND rdm_id IS NOT NULL AND rdm_id != ''")
+      .bind(mid)
+      .all();
+    const map: Record<string, string> = {};
+    for (const row of res.results) {
+      const idVal = asStr(row.rdm_id).trim();
+      if (!idVal) continue;
+      const nis = asStr(row.nis).trim();
+      const nisn = asStr(row.nisn).trim();
+      if (nis) map[nis] = idVal;
+      if (nisn) map[nisn] = idVal;
+    }
+    return ok(map);
+  }
+
+  if (request.method === "POST" || request.method === "PUT") {
+    const body = await readJsonBody(request);
+    const mid = requireMadrasahId(url, body, true);
+    if (!mid) return fail("madrasah_id wajib diisi");
+    if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
+    const rawEntries = (body.entries && typeof body.entries === "object" ? body.entries : {}) as Record<string, unknown>;
+    const cleanEntries = new Map<string, string>();
+    for (const [key, rawVal] of Object.entries(rawEntries)) {
+      const ck = String(key || "").trim();
+      const cv = String(rawVal || "").trim();
+      if (ck && cv) cleanEntries.set(ck, cv);
+    }
+    if (cleanEntries.size === 0) {
+      return ok({ updated: 0, skipped: 0, unmatched: 0 }, "Tidak ada ID Siswa RDM baru untuk disimpan.");
+    }
+
+    // 1x SELECT untuk memetakan siswa → 1 UPDATE per PK hanya bila token benar-benar berubah (hemat write D1)
+    const studentsRes = await db
+      .prepare("SELECT id, nis, nisn, rdm_id FROM students WHERE madrasah_id = ?")
+      .bind(mid)
+      .all();
+
+    const stmts: D1PreparedStatement[] = [];
+    const matchedKeys = new Set<string>();
+    let skipped = 0;
+
+    for (const row of studentsRes.results) {
+      const id = asStr(row.id).trim();
+      if (!id) continue;
+      const nis = asStr(row.nis).trim();
+      const nisn = asStr(row.nisn).trim();
+      const currentRdmId = asStr(row.rdm_id).trim();
+      const nextByNis = nis ? cleanEntries.get(nis) : undefined;
+      const nextByNisn = nisn ? cleanEntries.get(nisn) : undefined;
+      if (nextByNis) matchedKeys.add(nis);
+      if (nextByNisn) matchedKeys.add(nisn);
+      const nextVal = (nextByNis || nextByNisn || "").trim();
+      if (!nextVal) continue;
+      if (nextVal === currentRdmId) {
+        skipped++;
+        continue;
+      }
+      stmts.push(
+        db
+          .prepare("UPDATE students SET rdm_id = ?, updated_at = datetime('now') WHERE id = ?")
+          .bind(nextVal, id)
+      );
+    }
+
+    let unmatched = 0;
+    for (const k of cleanEntries.keys()) {
+      if (!matchedKeys.has(k)) unmatched++;
+    }
+
+    if (stmts.length === 0) {
+      return ok(
+        { updated: 0, skipped, unmatched },
+        unmatched > 0 && skipped === 0
+          ? "Tidak ada siswa yang cocok di madrasah ini."
+          : "Seluruh ID Siswa RDM sudah sinkron di server."
+      );
+    }
+    await runBatchChunked(db, stmts);
+    return ok(
+      { updated: stmts.length, skipped, unmatched },
+      `${stmts.length} ID Siswa RDM berhasil disimpan ke server D1.`
+    );
+  }
+
+  return fail("Method tidak didukung pada /api/rdm-ids", 405);
+}
+
 async function handleRapor(request: Request, db: D1Database, url: URL): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
@@ -3048,7 +3152,6 @@ async function handleP5ra(request: Request, db: D1Database, url: URL): Promise<R
   if (!mid) return fail("madrasah_id wajib diisi");
 
   if (request.method === "POST" || request.method === "PUT") {
-    await ensureHomeroomPrestasiColumn(db);
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
     for (const item of items) {
@@ -4130,6 +4233,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         return await handleNilaiEkskul(request, env.DB, url);
       case "rapor":
         return await handleRapor(request, env.DB, url);
+      case "rdm-ids":
+        return await handleRdmIds(request, env.DB, url, session);
       case "p5ra":
         return await handleP5ra(request, env.DB, url);
       case "legger":

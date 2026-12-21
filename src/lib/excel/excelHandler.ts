@@ -6,31 +6,306 @@ import { extractExcelCellValue, normalizeStudentName } from "./importEngine";
 
 const RDM_KATROL_MARKER = "RAPOR_NUSA_RDM_KATROL";
 const RDM_ID_CACHE_KEY = "rapor_nusa_rdm_id_siswa_map_v1";
+const RDM_ID_CACHE_PREFIX_V2 = "rapor_nusa_rdm_id_siswa_map_v2_";
 const PLACEHOLDER_MATERI_RE = /^materi\s+ph\s*[1-6]$/i;
 
-function loadCachedRdmIdMap(): Record<string, string> {
+function loadCachedRdmIdMap(madrasahId?: MadrasahId): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(RDM_ID_CACHE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
+    const legacyRaw = window.localStorage.getItem(RDM_ID_CACHE_KEY);
+    const legacyParsed = legacyRaw ? JSON.parse(legacyRaw) : {};
+    const legacyMap = legacyParsed && typeof legacyParsed === "object" ? legacyParsed : {};
+    if (!madrasahId) return legacyMap;
+    const scopedRaw = window.localStorage.getItem(`${RDM_ID_CACHE_PREFIX_V2}${madrasahId}`);
+    const scopedParsed = scopedRaw ? JSON.parse(scopedRaw) : {};
+    const scopedMap = scopedParsed && typeof scopedParsed === "object" ? scopedParsed : {};
+    return { ...legacyMap, ...scopedMap };
   } catch {
     return {};
   }
 }
 
-function saveCachedRdmIdEntries(entries: Record<string, string>): void {
+function saveCachedRdmIdEntries(entries: Record<string, string>, madrasahId?: MadrasahId): void {
   if (typeof window === "undefined") return;
   const keys = Object.keys(entries);
   if (keys.length === 0) return;
   try {
-    const current = loadCachedRdmIdMap();
+    const targetKey = madrasahId ? `${RDM_ID_CACHE_PREFIX_V2}${madrasahId}` : RDM_ID_CACHE_KEY;
+    const raw = window.localStorage.getItem(targetKey);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const current = parsed && typeof parsed === "object" ? parsed : {};
     const merged = { ...current, ...entries };
-    window.localStorage.setItem(RDM_ID_CACHE_KEY, JSON.stringify(merged));
+    window.localStorage.setItem(targetKey, JSON.stringify(merged));
   } catch {
     // Abaikan bila localStorage penuh atau tidak tersedia
   }
+}
+
+function escapeXmlText(val: string): string {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function decodeXmlEntities(val: string): string {
+  return String(val ?? "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&amp;/g, "&");
+}
+
+function parseSharedStringsXml(xml: string): string[] {
+  const out: string[] = [];
+  const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  let m: RegExpExecArray | null;
+  while ((m = siRe.exec(xml)) !== null) {
+    const inner = m[1];
+    const tRe = /<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g;
+    let buf = "";
+    let tm: RegExpExecArray | null;
+    while ((tm = tRe.exec(inner)) !== null) {
+      buf += decodeXmlEntities(tm[1]);
+    }
+    out.push(buf);
+  }
+  return out;
+}
+
+function appendSharedString(
+  state: { list: string[]; indexMap: Map<string, number>; totalCount: number; dirty: boolean },
+  text: string
+): number {
+  state.totalCount += 1;
+  state.dirty = true;
+  const existing = state.indexMap.get(text);
+  if (existing !== undefined) return existing;
+  const idx = state.list.length;
+  state.list.push(text);
+  state.indexMap.set(text, idx);
+  return idx;
+}
+
+function buildSharedStringsXml(list: string[], totalCount: number): string {
+  const items = list
+    .map((s) => {
+      const needsPreserve = /^\s|\s$|\n|\t/.test(s);
+      const attr = needsPreserve ? ' xml:space="preserve"' : "";
+      return `<si><t${attr}>${escapeXmlText(s)}</t></si>`;
+    })
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${totalCount}" uniqueCount="${list.length}">${items}</sst>`;
+}
+
+function setXmlCellValue(
+  rowXml: string,
+  cellRef: string,
+  payload:
+    | { kind: "empty" }
+    | { kind: "number"; value: number }
+    | { kind: "sharedString"; index: number }
+): string {
+  const cellRe = new RegExp(`<c\\b([^>]*\\br="${cellRef}"[^>]*?)(?:/>|>([\\s\\S]*?)</c>)`);
+  const match = cellRe.exec(rowXml);
+
+  const buildTag = (attrs: string): string => {
+    const cleanAttrs = attrs
+      .replace(/\s+t="[^"]*"/g, "")
+      .replace(/\s+$/, "");
+    if (payload.kind === "empty") {
+      return `<c${cleanAttrs}/>`;
+    }
+    if (payload.kind === "number") {
+      return `<c${cleanAttrs}><v>${payload.value}</v></c>`;
+    }
+    return `<c${cleanAttrs} t="s"><v>${payload.index}</v></c>`;
+  };
+
+  if (match) {
+    return rowXml.replace(cellRe, buildTag(match[1]));
+  }
+
+  // Jika sel belum ada di dalam <row>, sisipkan tepat sebelum </row>
+  const newCell = buildTag(` r="${cellRef}"`);
+  return rowXml.replace(/<\/row>$/, `${newCell}</row>`);
+}
+
+function extractXmlCellPlainValue(cellXml: string, sharedStrings: string[]): string {
+  const vMatch = /<v[^>]*>([\s\S]*?)<\/v>/.exec(cellXml);
+  const tMatch = /\bt="([^"]*)"/.exec(cellXml);
+  const cellType = tMatch ? tMatch[1] : "";
+  if (cellType === "inlineStr") {
+    const tRe = /<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g;
+    let buf = "";
+    let tm: RegExpExecArray | null;
+    while ((tm = tRe.exec(cellXml)) !== null) buf += decodeXmlEntities(tm[1]);
+    return buf.trim();
+  }
+  if (!vMatch) return "";
+  const raw = decodeXmlEntities(vMatch[1]);
+  if (cellType === "s") {
+    const idx = Number(raw);
+    return Number.isFinite(idx) && idx >= 0 && idx < sharedStrings.length
+      ? sharedStrings[idx].trim()
+      : "";
+  }
+  return raw.trim();
+}
+
+/**
+ * Post-processor JSZip agar file `.xlsx` buatan ExcelJS identik secara metadata,
+ * sheetProtection (password legacy XOR "8619"), dimension A1:G107, dan baris tersembunyi
+ * dengan template resmi RDM Kemenag MTs & MA.
+ */
+async function patchRdmWorkbookZip(
+  rawBuffer: ArrayBuffer | Uint8Array,
+  params: { hideMateriRows?: boolean; maxRow?: number } = {}
+): Promise<Uint8Array> {
+  const JSZipMod = await import("jszip");
+  const JSZip = (JSZipMod.default || JSZipMod) as unknown as new () => {
+    loadAsync: (data: ArrayBuffer | Uint8Array) => Promise<any>;
+  };
+  const zip = await new JSZip().loadAsync(rawBuffer);
+  const targetMaxRow = Math.max(107, params.maxRow ?? 107);
+
+  // 1. docProps/core.xml — samakan metadata creator/lastModifiedBy
+  const corePath = "docProps/core.xml";
+  if (zip.file(corePath)) {
+    let coreXml: string = await zip.file(corePath).async("string");
+    if (!/<dc:creator>/.test(coreXml)) {
+      coreXml = coreXml.replace("</cp:coreProperties>", "<dc:creator>Windows User</dc:creator></cp:coreProperties>");
+    } else {
+      coreXml = coreXml.replace(/<dc:creator>[\s\S]*?<\/dc:creator>/, "<dc:creator>Windows User</dc:creator>");
+    }
+    if (!/<cp:lastModifiedBy>/.test(coreXml)) {
+      coreXml = coreXml.replace("</cp:coreProperties>", "<cp:lastModifiedBy>Windows User</cp:lastModifiedBy></cp:coreProperties>");
+    } else {
+      coreXml = coreXml.replace(/<cp:lastModifiedBy>[\s\S]*?<\/cp:lastModifiedBy>/, "<cp:lastModifiedBy>Windows User</cp:lastModifiedBy>");
+    }
+    zip.file(corePath, coreXml);
+  }
+
+  // 2. docProps/app.xml — AppVersion 12.0000 seperti template asli RDM
+  const appPath = "docProps/app.xml";
+  if (zip.file(appPath)) {
+    let appXml: string = await zip.file(appPath).async("string");
+    appXml = appXml.replace(/<AppVersion>[^<]*<\/AppVersion>/, "<AppVersion>12.0000</AppVersion>");
+    zip.file(appPath, appXml);
+  }
+
+  // 3. xl/workbook.xml — samakan fileVersion, workbookPr, definedNames, calcPr
+  const wbPath = "xl/workbook.xml";
+  if (zip.file(wbPath)) {
+    let wbXml: string = await zip.file(wbPath).async("string");
+    wbXml = wbXml.replace(
+      /<fileVersion[^/]*\/>/,
+      '<fileVersion appName="xl" lastEdited="4" lowestEdited="4" rupBuild="4505"/>'
+    );
+    wbXml = wbXml.replace(/<workbookPr[^/]*\/>/, '<workbookPr codeName="ThisWorkbook"/>');
+    if (!/<definedNames/.test(wbXml)) {
+      wbXml = wbXml.replace(/<calcPr/, "<definedNames/><calcPr");
+    }
+    wbXml = wbXml.replace(
+      /<calcPr[^/]*\/>/,
+      '<calcPr calcId="999999" calcMode="auto" calcCompleted="1" fullCalcOnLoad="0" forceFullCalc="0"/>'
+    );
+    zip.file(wbPath, wbXml);
+  }
+
+  // 4. Patch setiap worksheet XML
+  const sheetFiles = Object.keys(zip.files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  for (const sheetPath of sheetFiles) {
+    let xml: string = await zip.file(sheetPath).async("string");
+
+    // 4a. sheetPr
+    if (!/<sheetPr\b/.test(xml)) {
+      xml = xml.replace(
+        /<dimension\b/,
+        '<sheetPr><outlinePr summaryBelow="1" summaryRight="1"/></sheetPr><dimension'
+      );
+    }
+
+    // 4b. dimension selalu A1:G107 (atau lebih bila siswa > 101)
+    xml = xml.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:G${targetMaxRow}"/>`);
+
+    // 4c. sheetFormatPr persis RDM
+    xml = xml.replace(
+      /<sheetFormatPr[^/]*\/>/,
+      '<sheetFormatPr defaultRowHeight="14.4" zeroHeight="1" defaultColWidth="0" outlineLevelRow="0" outlineLevelCol="0"/>'
+    );
+
+    // 4d. Sembunyikan baris 3 & 4 pada template SAS / PTS
+    if (params.hideMateriRows) {
+      for (const hr of [3, 4]) {
+        xml = xml.replace(new RegExp(`<row r="${hr}"([^>]*)>`), (full, attrs: string) => {
+          if (/\bhidden=/.test(attrs)) return full;
+          return `<row r="${hr}"${attrs} hidden="1">`;
+        });
+      }
+    }
+
+    // 4e. Pastikan baris 48..107 terisi sel kosong terformat abu-abu/kuning seperti template asli
+    const sdMatch = /<sheetData>([\s\S]*?)<\/sheetData>/.exec(xml);
+    if (sdMatch) {
+      const sdInner = sdMatch[1];
+      const greyStyleMatch = /<c r="A7" s="(\d+)"/.exec(sdInner);
+      const yellowStyleMatch = /<c r="F7" s="(\d+)"/.exec(sdInner);
+      const sGrey = greyStyleMatch ? greyStyleMatch[1] : "";
+      const sYellow = yellowStyleMatch ? yellowStyleMatch[1] : "";
+      const existingRowNums = new Set<number>();
+      const rowNumRe = /<row r="(\d+)"/g;
+      let rm: RegExpExecArray | null;
+      while ((rm = rowNumRe.exec(sdInner)) !== null) {
+        existingRowNums.add(Number(rm[1]));
+      }
+      let extraRows = "";
+      for (let r = 7; r <= targetMaxRow; r++) {
+        if (existingRowNums.has(r)) continue;
+        const sg = sGrey ? ` s="${sGrey}"` : "";
+        const sy = sYellow ? ` s="${sYellow}"` : "";
+        extraRows += `<row r="${r}" spans="1:7"><c r="A${r}"${sg}/><c r="B${r}"${sg}/><c r="C${r}"${sg}/><c r="D${r}"${sg}/><c r="E${r}"${sg}/><c r="F${r}"${sy}/></row>`;
+      }
+      if (extraRows) {
+        xml = xml.replace("</sheetData>", `${extraRows}</sheetData>`);
+      }
+    }
+
+    // 4f. WAJIB: sheetProtection dengan hash password legacy Excel RDM ("8619")
+    xml = xml.replace(/<sheetProtection[^/]*\/>/g, "");
+    const protectionTag = '<sheetProtection password="8619" sheet="1"/>';
+    if (/<mergeCells\b/.test(xml)) {
+      xml = xml.replace(/<mergeCells\b/, `${protectionTag}<mergeCells`);
+    } else if (/<dataValidations\b/.test(xml)) {
+      xml = xml.replace(/<dataValidations\b/, `${protectionTag}<dataValidations`);
+    } else {
+      xml = xml.replace(/<\/worksheet>$/, `${protectionTag}</worksheet>`);
+    }
+
+    // 4g. printOptions, headerFooter, tableParts standar RDM
+    if (!/<printOptions\b/.test(xml) && /<pageMargins\b/.test(xml)) {
+      xml = xml.replace(/<pageMargins\b/, '<printOptions gridLines="false" gridLinesSet="true"/><pageMargins');
+    }
+    if (!/<headerFooter\b/.test(xml)) {
+      xml = xml.replace(
+        /<\/worksheet>$/,
+        '<headerFooter differentOddEven="false" differentFirst="false" scaleWithDoc="true" alignWithMargins="true"><oddHeader></oddHeader><oddFooter></oddFooter><evenHeader></evenHeader><evenFooter></evenFooter><firstHeader></firstHeader><firstFooter></firstFooter></headerFooter></worksheet>'
+      );
+    }
+    if (!/<tableParts\b/.test(xml)) {
+      xml = xml.replace(/<\/worksheet>$/, '<tableParts count="0"/></worksheet>');
+    }
+
+    zip.file(sheetPath, xml);
+  }
+
+  const out: Uint8Array = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  return out;
 }
 
 export function formatRdmKelas(kelas: string): string {
@@ -141,6 +416,7 @@ const FILL_RDM_YELLOW: ExcelJS.Fill = {
 };
 
 export interface RdmTemplateOptions {
+  madrasahId?: MadrasahId;
   kelas: string;
   kodeMapel: string;
   namaMapel: string;
@@ -455,9 +731,10 @@ function writeRdmStudentRows(
   dataNilai: NilaiMapelItem[],
   scores: Array<number | null>,
   allSiswaMap: Record<string, string>,
-  rdmIdMap: Record<string, string> = {}
+  rdmIdMap: Record<string, string> = {},
+  madrasahId?: MadrasahId
 ): void {
-  const cachedIds = loadCachedRdmIdMap();
+  const cachedIds = loadCachedRdmIdMap(madrasahId);
   dataNilai.forEach((siswa, idx) => {
     const r = 7 + idx;
     const score = scores[idx];
@@ -567,7 +844,7 @@ async function buildRdmHarianWorkbook(options: RdmTemplateOptions): Promise<Exce
       studentCount: dataNilai.length,
     });
     writeRdmTableHeaders(ws);
-    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
+    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap, options.madrasahId);
   }
 
   return wb;
@@ -615,7 +892,7 @@ async function buildRdmSumatifWorkbook(options: RdmTemplateOptions): Promise<Exc
       studentCount: dataNilai.length,
     });
     writeRdmTableHeaders(ws);
-    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
+    writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap, options.madrasahId);
   }
 
   return wb;
@@ -672,9 +949,563 @@ async function buildRdmSingleSheetWorkbook(
     studentCount: dataNilai.length,
   });
   writeRdmTableHeaders(ws);
-  writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap);
+  writeRdmStudentRows(ws, dataNilai, finalScores, allSiswaMap, rdmIdMap, options.madrasahId);
 
   return wb;
+}
+
+/**
+ * Suntikkan nilai (beserta katrol KKM Standar, label sheet, materi, & KKTP)
+ * langsung ke dalam file Template Asli RDM (.xlsx) menggunakan JSZip.
+ * Seluruh metadata asli, styles, printerSettings, sheetProtection password="8619",
+ * dataValidations, dan seluruh token terenkripsi ID Siswa di kolom B tetap 100% UTUH!
+ */
+export async function injectScoresIntoOfficialRdmTemplate(
+  templateBuffer: ArrayBuffer | Uint8Array,
+  options: RdmSiapUnggahOptions
+): Promise<{
+  buffer: Uint8Array;
+  fileName: string;
+  discoveredRdmIds: Record<string, string>;
+  matchedStudents: number;
+  totalTemplateStudents: number;
+  filledSheets: number;
+}> {
+  const JSZipMod = await import("jszip");
+  const JSZip = (JSZipMod.default || JSZipMod) as unknown as new () => {
+    loadAsync: (data: ArrayBuffer | Uint8Array) => Promise<any>;
+  };
+  const zip = await new JSZip().loadAsync(templateBuffer);
+
+  // 1. Parse workbook.xml & workbook.xml.rels untuk memetakan nama sheet -> path XML
+  const wbXml: string = await zip.file("xl/workbook.xml").async("string");
+  const relsXml: string = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+  const ridToTarget = new Map<string, string>();
+  const relRe = /<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*\/?>/g;
+  let relMatch: RegExpExecArray | null;
+  while ((relMatch = relRe.exec(relsXml)) !== null) {
+    const target = relMatch[2].replace(/^\/?xl\//, "").replace(/^\/+/, "");
+    ridToTarget.set(relMatch[1], `xl/${target}`);
+  }
+  const sheetEntries: Array<{ name: string; path: string }> = [];
+  const sheetRe = /<sheet\b([^>]*)\/?>/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = sheetRe.exec(wbXml)) !== null) {
+    const attrs = sm[1];
+    const nameM = /\bname="([^"]+)"/.exec(attrs);
+    const ridM = /\br:id="([^"]+)"/.exec(attrs);
+    if (nameM && ridM) {
+      const targetPath = ridToTarget.get(ridM[1]);
+      if (targetPath && zip.file(targetPath)) {
+        sheetEntries.push({ name: decodeXmlEntities(nameM[1]), path: targetPath });
+      }
+    }
+  }
+
+  // 2. Parse sharedStrings.xml
+  const ssPath = "xl/sharedStrings.xml";
+  const ssList = zip.file(ssPath)
+    ? parseSharedStringsXml(await zip.file(ssPath).async("string"))
+    : [];
+  const ssCountMatch = zip.file(ssPath)
+    ? /\bcount="(\d+)"/.exec(await zip.file(ssPath).async("string"))
+    : null;
+  const ssState = {
+    list: ssList,
+    indexMap: new Map<string, number>(),
+    totalCount: ssCountMatch ? Number(ssCountMatch[1]) : ssList.length,
+    dirty: false,
+  };
+  ssList.forEach((s, idx) => {
+    if (!ssState.indexMap.has(s)) ssState.indexMap.set(s, idx);
+  });
+
+  // 3. Siapkan indeks nilai siswa dari Rapor Nusa (terkatrol KKM Standar bila aktif)
+  const useStd = options.useStandardKkm !== false;
+  const kkm = useStd ? getStandardKKM(options.kodeMapel, options.namaMapel) : resolveRdmKkm(options);
+  const applyKatrol = options.applyKatrol !== false;
+  const targetMax = options.targetMax ?? 98;
+  const dataNilai = sortByNamaSiswaAZ(options.dataNilai);
+  const allSiswaMap = options.allSiswaMap || {};
+  const materiMap = extractFirstMateriMap(dataNilai);
+
+  const phFields: Array<keyof NilaiMapelItem> = [
+    "nilai_harian_1",
+    "nilai_harian_2",
+    "nilai_harian_3",
+    "nilai_harian_4",
+    "nilai_harian_5",
+    "nilai_harian_6",
+  ];
+
+  // Hitung skor batch per kolom agar interpolasi katrol proporsional terhadap seluruh kelas
+  const sumScoresBySlot: Record<number, Array<number | null>> = {};
+  for (let i = 1; i <= 6; i++) {
+    const field = phFields[i - 1];
+    const rawArr = dataNilai.map((s) => toPositiveRdmScore(s[field]));
+    sumScoresBySlot[i] = resolveBatchScores(rawArr, kkm, applyKatrol, targetMax);
+  }
+  const hasAnyUas = dataNilai.some((s) => toPositiveRdmScore(s.nilai_uas) !== null);
+  const rawSasArr = dataNilai.map((s) => {
+    const uas = toPositiveRdmScore(s.nilai_uas);
+    if (uas !== null) return uas;
+    if (!hasAnyUas && s.is_manual_na) return toPositiveRdmScore(s.nilai_akhir_murni ?? s.nilai_akhir);
+    return null;
+  });
+  const sasScores = resolveBatchScores(rawSasArr, kkm, applyKatrol, targetMax);
+  const ptsScores = resolveBatchScores(
+    dataNilai.map((s) => toPositiveRdmScore(s.nilai_uts)),
+    kkm,
+    applyKatrol,
+    targetMax
+  );
+
+  // Bangun indeks pencarian siswa cepat (NIS, NISN, Nama ternormalisasi)
+  const idxByNis = new Map<string, number>();
+  const idxByNisn = new Map<string, number>();
+  const idxByNama = new Map<string, number>();
+  dataNilai.forEach((s, idx) => {
+    const nis = String(s.nis ?? "").trim();
+    const nisn = String(allSiswaMap[nis] || s.nisn || "").trim();
+    const normNama = normalizeStudentName(s.nama_siswa || "");
+    if (nis) idxByNis.set(nis, idx);
+    if (nisn) idxByNisn.set(nisn, idx);
+    if (normNama) idxByNama.set(normNama, idx);
+  });
+
+  const discoveredRdmIds: Record<string, string> = {};
+  let matchedStudents = 0;
+  let totalTemplateStudents = 0;
+  let filledSheets = 0;
+  let isFirstSheetCounted = false;
+
+  const rdmKelas = formatRdmKelas(options.kelas);
+  const rdmMapel = formatRdmFileMapel(options.namaMapel);
+  let detectedFileName = `Template_Nilai_Sumatif-${rdmKelas}-${rdmMapel}.xlsx`;
+
+  for (const sheet of sheetEntries) {
+    const upperName = sheet.name.trim().toUpperCase();
+    const sumMatch = /^(SUM|PH)\s*(\d+)$/.exec(upperName);
+    const isSas = /^(SAS|PAS)(\s*\d*)?$/.test(upperName);
+    const isPts = /^(PTS|STS)(\s*\d*)?$/.test(upperName);
+    if (!sumMatch && !isSas && !isPts) continue;
+
+    if (isSas) detectedFileName = `Template_SAS-${rdmKelas}-${rdmMapel}.xlsx`;
+    else if (isPts) detectedFileName = `Template_PTS-${rdmKelas}-${rdmMapel}.xlsx`;
+    else if (sumMatch && sumMatch[1] === "PH") {
+      detectedFileName = `Template_Nilai_Harian-${rdmKelas}-${rdmMapel}.xlsx`;
+    }
+
+    const slot = sumMatch ? Number(sumMatch[2]) : 0;
+    const isMultiSlot = Boolean(sumMatch);
+    const scoreArray = isSas
+      ? sasScores
+      : isPts
+        ? ptsScores
+        : slot >= 1 && slot <= 6
+          ? sumScoresBySlot[slot]
+          : null;
+
+    let xml: string = await zip.file(sheet.path).async("string");
+    const rowRe = /<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g;
+
+    let sheetHasScore = false;
+    const matchesInSheet: Array<{ rowNum: number; studentIdx: number }> = [];
+
+    // Pass 1: Baca siswa & ekstrak ID Siswa asli RDM (kolom B)
+    let rm: RegExpExecArray | null;
+    while ((rm = rowRe.exec(xml)) !== null) {
+      const rowNum = Number(rm[1]);
+      if (rowNum < 7) continue;
+      const rowXml = rm[0];
+      const getCellStr = (col: string): string => {
+        const cm = new RegExp(`<c\\b[^>]*\\br="${col}${rowNum}"[^>]*?(?:/>|>[\\s\\S]*?</c>)`).exec(rowXml);
+        return cm ? extractXmlCellPlainValue(cm[0], ssState.list) : "";
+      };
+
+      const rdmId = getCellStr("B");
+      const nis = getCellStr("C");
+      const nisn = getCellStr("D");
+      const nama = getCellStr("E");
+      if (!nis && !nisn && !nama && !rdmId) continue;
+
+      if (rdmId) {
+        if (nis) discoveredRdmIds[nis] = rdmId;
+        if (nisn) discoveredRdmIds[nisn] = rdmId;
+      }
+
+      if (!isFirstSheetCounted) totalTemplateStudents += 1;
+      const foundIdx =
+        (nis && idxByNis.has(nis) ? idxByNis.get(nis) : undefined) ??
+        (nisn && idxByNisn.has(nisn) ? idxByNisn.get(nisn) : undefined) ??
+        (nama && idxByNama.has(normalizeStudentName(nama))
+          ? idxByNama.get(normalizeStudentName(nama))
+          : undefined);
+      if (foundIdx !== undefined) {
+        matchesInSheet.push({ rowNum, studentIdx: foundIdx });
+        if (!isFirstSheetCounted) matchedStudents += 1;
+      }
+    }
+    if (!isFirstSheetCounted && totalTemplateStudents > 0) isFirstSheetCounted = true;
+
+    const scoreByRow = new Map<number, number>();
+    if (scoreArray) {
+      for (const { rowNum, studentIdx } of matchesInSheet) {
+        const val = scoreArray[studentIdx];
+        if (val !== null && val !== undefined && Number.isFinite(val) && val > 0) {
+          scoreByRow.set(rowNum, Math.min(100, Math.round(val)));
+          sheetHasScore = true;
+        }
+      }
+    }
+
+    const cleanMateri = isMultiSlot && slot >= 1 && slot <= 6 ? cleanParsedMateri(materiMap[slot]) : "";
+    const shouldLabelSheet = sheetHasScore || Boolean(cleanMateri);
+    if (sheetHasScore) filledSheets += 1;
+
+    // Pass 2: Suntikkan nilai & header ke XML asli TANPA menyentuh kolom A–E, proteksi, maupun ID Siswa!
+    if (shouldLabelSheet) {
+      xml = xml.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g, (rowXml, rStr: string) => {
+        const rowNum = Number(rStr);
+        if (rowNum === 2) {
+          const labelIdx = appendSharedString(ssState, sheet.name);
+          return setXmlCellValue(rowXml, "B2", { kind: "sharedString", index: labelIdx });
+        }
+        if (rowNum === 3 && isMultiSlot && cleanMateri) {
+          const matIdx = appendSharedString(ssState, cleanMateri);
+          return setXmlCellValue(rowXml, "B3", { kind: "sharedString", index: matIdx });
+        }
+        if (rowNum === 5 && isMultiSlot) {
+          return setXmlCellValue(rowXml, "C5", { kind: "number", value: kkm });
+        }
+        if (rowNum >= 7 && scoreByRow.has(rowNum)) {
+          return setXmlCellValue(rowXml, `F${rowNum}`, {
+            kind: "number",
+            value: scoreByRow.get(rowNum)!,
+          });
+        }
+        return rowXml;
+      });
+      zip.file(sheet.path, xml);
+    }
+  }
+
+  if (ssState.dirty) {
+    zip.file(ssPath, buildSharedStringsXml(ssState.list, ssState.totalCount));
+  }
+
+  if (Object.keys(discoveredRdmIds).length > 0) {
+    saveCachedRdmIdEntries(discoveredRdmIds, options.madrasahId);
+  }
+
+  const outBuffer: Uint8Array = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  return {
+    buffer: outBuffer,
+    fileName: detectedFileName,
+    discoveredRdmIds,
+    matchedStudents,
+    totalTemplateStudents,
+    filledSheets,
+  };
+}
+
+export async function downloadRdmInjectedIntoOfficialTemplate(
+  templateFile: File,
+  options: RdmSiapUnggahOptions
+): Promise<{
+  discoveredRdmIds: Record<string, string>;
+  matchedStudents: number;
+  totalTemplateStudents: number;
+  filledSheets: number;
+  fileName: string;
+}> {
+  const buf = await templateFile.arrayBuffer();
+  const result = await injectScoresIntoOfficialRdmTemplate(buf, options);
+  await triggerBytesDownload(result.buffer, result.fileName);
+  return {
+    discoveredRdmIds: result.discoveredRdmIds,
+    matchedStudents: result.matchedStudents,
+    totalTemplateStudents: result.totalTemplateStudents,
+    filledSheets: result.filledSheets,
+    fileName: result.fileName,
+  };
+}
+
+/**
+ * Ekstraksi massal token ID Siswa terenkripsi dari:
+ * - Satu atau banyak template resmi RDM (.xlsx)
+ * - File JSON ({ nis: rdm_id } atau [{ nis, nisn, rdm_id }])
+ * - File CSV (header: nis, nisn, rdm_id / id_siswa)
+ */
+export interface RdmIdFileSummary {
+  name: string;
+  label: string;
+  studentCount: number;
+  idCount: number;
+  status: "ok" | "warning" | "error";
+  note?: string;
+}
+
+export async function extractRdmIdsFromBuffers(
+  inputs: Array<{ name: string; buffer: ArrayBuffer | Uint8Array }>
+): Promise<{
+  entries: Record<string, string>;
+  uniqueStudents: number;
+  filesProcessed: number;
+  fileSummaries: RdmIdFileSummary[];
+  errors: string[];
+}> {
+  const JSZipMod = await import("jszip");
+  const JSZip = (JSZipMod.default || JSZipMod) as unknown as new () => {
+    loadAsync: (data: ArrayBuffer | Uint8Array) => Promise<any>;
+  };
+
+  const entries: Record<string, string> = {};
+  const uniqueTokens = new Set<string>();
+  const fileSummaries: RdmIdFileSummary[] = [];
+  const errors: string[] = [];
+  let filesProcessed = 0;
+
+  const decoder = new TextDecoder("utf-8");
+
+  for (const input of inputs) {
+    const lower = input.name.toLowerCase();
+    try {
+      if (lower.endsWith(".json")) {
+        const text = decoder.decode(input.buffer instanceof Uint8Array ? input.buffer : new Uint8Array(input.buffer));
+        const parsed = JSON.parse(text);
+        let rowCount = 0;
+        let idCount = 0;
+        if (Array.isArray(parsed)) {
+          for (const row of parsed) {
+            if (!row || typeof row !== "object") continue;
+            rowCount++;
+            const idVal = String(row.rdm_id ?? row.id_siswa ?? row.ID ?? "").trim();
+            if (!idVal) continue;
+            const nis = String(row.nis ?? row.NIS ?? "").trim();
+            const nisn = String(row.nisn ?? row.NISN ?? row.Nisn ?? "").trim();
+            if (nis) entries[nis] = idVal;
+            if (nisn) entries[nisn] = idVal;
+            if (nis || nisn) {
+              uniqueTokens.add(idVal);
+              idCount++;
+            }
+          }
+        } else if (parsed && typeof parsed === "object") {
+          for (const [k, v] of Object.entries(parsed)) {
+            rowCount++;
+            const ck = k.trim();
+            const cv = String(v ?? "").trim();
+            if (ck && cv) {
+              entries[ck] = cv;
+              uniqueTokens.add(cv);
+              idCount++;
+            }
+          }
+        }
+        filesProcessed++;
+        fileSummaries.push({
+          name: input.name,
+          label: "JSON",
+          studentCount: rowCount,
+          idCount,
+          status: idCount > 0 ? (idCount < rowCount ? "warning" : "ok") : "error",
+          note: idCount === 0 ? "Tidak ada pasangan nis/nisn & rdm_id valid." : undefined,
+        });
+        continue;
+      }
+
+      if (lower.endsWith(".csv")) {
+        const text = decoder.decode(input.buffer instanceof Uint8Array ? input.buffer : new Uint8Array(input.buffer));
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length === 0) {
+          fileSummaries.push({
+            name: input.name,
+            label: "CSV",
+            studentCount: 0,
+            idCount: 0,
+            status: "error",
+            note: "File CSV kosong.",
+          });
+          continue;
+        }
+        const delim = lines[0].includes(";") ? ";" : ",";
+        const splitCsv = (line: string) =>
+          line.split(delim).map((c) => c.trim().replace(/^"|"$/g, ""));
+        const headers = splitCsv(lines[0]).map((h) => h.toLowerCase());
+        const idxNis = headers.findIndex((h) => h === "nis" || h === "siswa_nis");
+        const idxNisn = headers.findIndex((h) => h === "nisn" || h === "siswa_nisn");
+        const idxId = headers.findIndex((h) =>
+          ["rdm_id", "id_siswa", "id", "token", "encrypted_id"].includes(h)
+        );
+        if (idxId < 0 || (idxNis < 0 && idxNisn < 0)) {
+          const msg = "Header CSV harus memuat kolom nis/nisn dan rdm_id (atau id_siswa).";
+          errors.push(`${input.name}: ${msg}`);
+          fileSummaries.push({ name: input.name, label: "CSV", studentCount: 0, idCount: 0, status: "error", note: msg });
+          continue;
+        }
+        let rowCount = 0;
+        let idCount = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = splitCsv(lines[i]);
+          if (cols.every((c) => !c)) continue;
+          rowCount++;
+          const idVal = (cols[idxId] || "").trim();
+          if (!idVal) continue;
+          const nis = idxNis >= 0 ? (cols[idxNis] || "").trim() : "";
+          const nisn = idxNisn >= 0 ? (cols[idxNisn] || "").trim() : "";
+          if (nis) entries[nis] = idVal;
+          if (nisn) entries[nisn] = idVal;
+          if (nis || nisn) {
+            uniqueTokens.add(idVal);
+            idCount++;
+          }
+        }
+        filesProcessed++;
+        fileSummaries.push({
+          name: input.name,
+          label: "CSV",
+          studentCount: rowCount,
+          idCount,
+          status: idCount > 0 ? (idCount < rowCount ? "warning" : "ok") : "error",
+          note: idCount === 0 ? "Tidak ada token ID Siswa terbaca." : undefined,
+        });
+        continue;
+      }
+
+      if (lower.endsWith(".xlsx")) {
+        const zip = await new JSZip().loadAsync(input.buffer);
+        const ssPath = "xl/sharedStrings.xml";
+        const ssList = zip.file(ssPath)
+          ? parseSharedStringsXml(await zip.file(ssPath).async("string"))
+          : [];
+        const sheetFiles = Object.keys(zip.files)
+          .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+          .sort((a, b) => {
+            const na = Number(a.match(/sheet(\d+)\.xml$/)?.[1] || 0);
+            const nb = Number(b.match(/sheet(\d+)\.xml$/)?.[1] || 0);
+            return na - nb;
+          });
+        if (sheetFiles.length === 0) {
+          const msg = "Tidak ditemukan worksheet di dalam file .xlsx.";
+          errors.push(`${input.name}: ${msg}`);
+          fileSummaries.push({ name: input.name, label: "-", studentCount: 0, idCount: 0, status: "error", note: msg });
+          continue;
+        }
+        // Baca sheet pertama (ID Siswa identik di seluruh sheet SUM/PH/SAS dalam 1 file)
+        const xml: string = await zip.file(sheetFiles[0]).async("string");
+        let fileLabel = input.name.replace(/\.xlsx$/i, "");
+        let studentCount = 0;
+        let foundInFile = 0;
+        const rowRe = /<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g;
+        let rm: RegExpExecArray | null;
+        while ((rm = rowRe.exec(xml)) !== null) {
+          const rowNum = Number(rm[1]);
+          const rowXml = rm[0];
+          const getCellStr = (col: string): string => {
+            const cm = new RegExp(`<c\\b[^>]*\\br="${col}${rowNum}"[^>]*?(?:/>|>[\\s\\S]*?</c>)`).exec(rowXml);
+            return cm ? extractXmlCellPlainValue(cm[0], ssList) : "";
+          };
+          if (rowNum === 2) {
+            const km = getCellStr("E").trim();
+            if (km) fileLabel = km;
+            continue;
+          }
+          if (rowNum < 7) continue;
+          const rdmId = getCellStr("B").trim();
+          const nis = getCellStr("C").trim();
+          const nisn = getCellStr("D").trim();
+          const nama = getCellStr("E").trim();
+          if (!rdmId && !nis && !nisn && !nama) continue;
+          studentCount++;
+          if (!rdmId) continue;
+          if (nis) entries[nis] = rdmId;
+          if (nisn) entries[nisn] = rdmId;
+          if (nis || nisn) {
+            uniqueTokens.add(rdmId);
+            foundInFile++;
+          }
+        }
+        if (foundInFile === 0) {
+          const msg = "Kolom B (ID Siswa) kosong — pastikan ini file template asli yang diunduh dari RDM.";
+          errors.push(`${input.name}: ${msg}`);
+          fileSummaries.push({
+            name: input.name,
+            label: fileLabel,
+            studentCount,
+            idCount: 0,
+            status: "error",
+            note: msg,
+          });
+        } else {
+          filesProcessed++;
+          fileSummaries.push({
+            name: input.name,
+            label: fileLabel,
+            studentCount,
+            idCount: foundInFile,
+            status: foundInFile < studentCount ? "warning" : "ok",
+            note: foundInFile < studentCount ? `${studentCount - foundInFile} baris belum memiliki ID Siswa.` : undefined,
+          });
+        }
+        continue;
+      }
+
+      const msg = "Format tidak didukung (gunakan .xlsx, .csv, atau .json).";
+      errors.push(`${input.name}: ${msg}`);
+      fileSummaries.push({ name: input.name, label: "-", studentCount: 0, idCount: 0, status: "error", note: msg });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`${input.name}: ${msg}`);
+      fileSummaries.push({ name: input.name, label: "-", studentCount: 0, idCount: 0, status: "error", note: msg });
+    }
+  }
+
+  return {
+    entries,
+    uniqueStudents: uniqueTokens.size,
+    filesProcessed,
+    fileSummaries,
+    errors,
+  };
+}
+
+export async function extractRdmIdsFromFiles(
+  files: File[],
+  madrasahId?: MadrasahId
+): Promise<{
+  entries: Record<string, string>;
+  uniqueStudents: number;
+  filesProcessed: number;
+  fileSummaries: RdmIdFileSummary[];
+  errors: string[];
+}> {
+  const inputs: Array<{ name: string; buffer: ArrayBuffer }> = [];
+  for (const f of files) {
+    inputs.push({ name: f.name, buffer: await f.arrayBuffer() });
+  }
+  const result = await extractRdmIdsFromBuffers(inputs);
+  if (Object.keys(result.entries).length > 0) {
+    saveCachedRdmIdEntries(result.entries, madrasahId);
+  }
+  return result;
+}
+
+async function triggerBytesDownload(bytes: Uint8Array, filename: string): Promise<void> {
+  const arrayBuffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength
+  ) as ArrayBuffer;
+  const blob = new Blob([arrayBuffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(link.href);
 }
 
 // =====================================================================
@@ -682,8 +1513,13 @@ async function buildRdmSingleSheetWorkbook(
 // =====================================================================
 export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmHarianWorkbook(options);
-  await triggerDownload(
-    wb,
+  const raw = await wb.xlsx.writeBuffer();
+  const patched = await patchRdmWorkbookZip(raw, {
+    hideMateriRows: false,
+    maxRow: Math.max(107, 6 + options.dataNilai.length),
+  });
+  await triggerBytesDownload(
+    patched,
     `Template_Nilai_Harian-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
@@ -693,8 +1529,13 @@ export async function downloadTemplateRdmHarian(options: RdmTemplateOptions): Pr
 // =====================================================================
 export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmSumatifWorkbook(options);
-  await triggerDownload(
-    wb,
+  const raw = await wb.xlsx.writeBuffer();
+  const patched = await patchRdmWorkbookZip(raw, {
+    hideMateriRows: false,
+    maxRow: Math.max(107, 6 + options.dataNilai.length),
+  });
+  await triggerBytesDownload(
+    patched,
     `Template_Nilai_Sumatif-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
@@ -704,8 +1545,13 @@ export async function downloadTemplateRdmSumatif(options: RdmTemplateOptions): P
 // =====================================================================
 export async function downloadTemplateRdmPAS(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmSingleSheetWorkbook("SAS", options);
-  await triggerDownload(
-    wb,
+  const raw = await wb.xlsx.writeBuffer();
+  const patched = await patchRdmWorkbookZip(raw, {
+    hideMateriRows: true,
+    maxRow: Math.max(107, 6 + options.dataNilai.length),
+  });
+  await triggerBytesDownload(
+    patched,
     `Template_SAS-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
@@ -715,8 +1561,13 @@ export async function downloadTemplateRdmPAS(options: RdmTemplateOptions): Promi
 // =====================================================================
 export async function downloadTemplateRdmPTS(options: RdmTemplateOptions): Promise<void> {
   const wb = await buildRdmSingleSheetWorkbook("PTS", options);
-  await triggerDownload(
-    wb,
+  const raw = await wb.xlsx.writeBuffer();
+  const patched = await patchRdmWorkbookZip(raw, {
+    hideMateriRows: true,
+    maxRow: Math.max(107, 6 + options.dataNilai.length),
+  });
+  await triggerBytesDownload(
+    patched,
     `Template_PTS-${formatRdmKelas(options.kelas)}-${formatRdmFileMapel(options.namaMapel)}.xlsx`
   );
 }
@@ -903,7 +1754,17 @@ export async function downloadTemplateRdmSiapUnggah(
     fileName = `RDM_SiapUnggah_Rekap_LingkupMateri${katrolTag}_${cleanFilename(options.namaMapel)}_Kelas_${cleanFilename(options.kelas)}.xlsx`;
   }
 
-  await triggerDownload(wb, fileName);
+  if (format === "rekap_lm") {
+    await triggerDownload(wb, fileName);
+    return;
+  }
+
+  const raw = await wb.xlsx.writeBuffer();
+  const patched = await patchRdmWorkbookZip(raw, {
+    hideMateriRows: format === "sas" || format === "pas" || format === "pts",
+    maxRow: Math.max(107, 6 + options.dataNilai.length),
+  });
+  await triggerBytesDownload(patched, fileName);
 }
 
 export async function downloadExcelMapel(
@@ -1246,12 +2107,14 @@ async function triggerDownload(wb: ExcelJS.Workbook, filename: string): Promise<
 // =====================================================================
 export async function parseExcelUpload(
   file: File,
-  tipe: "mapel" | "ekskul" | "wali"
+  tipe: "mapel" | "ekskul" | "wali",
+  madrasahId?: MadrasahId
 ): Promise<{
   materis?: string[];
   dataMapel?: Partial<NilaiMapelItem>[];
   dataEkskul?: Partial<NilaiEkskulItem>[];
   dataWali?: Partial<RaporWaliItem>[];
+  discoveredRdmIds?: Record<string, string>;
   warnings?: string[];
 }> {
   const ExcelJS = await loadExcelJS();
@@ -1395,7 +2258,7 @@ export async function parseExcelUpload(
         });
       }
 
-      saveCachedRdmIdEntries(discoveredRdmIds);
+      saveCachedRdmIdEntries(discoveredRdmIds, madrasahId);
 
       if (isRdmPH || isRdmSUM) {
         studentMap.forEach((item) => {
@@ -1411,6 +2274,7 @@ export async function parseExcelUpload(
       return {
         ...(isRdmPH || isRdmSUM ? { materis } : {}),
         dataMapel: Array.from(studentMap.values()),
+        ...(Object.keys(discoveredRdmIds).length > 0 ? { discoveredRdmIds } : {}),
         warnings: warnings.length > 0 ? warnings : undefined,
       };
     }

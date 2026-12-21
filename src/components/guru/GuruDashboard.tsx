@@ -38,6 +38,8 @@ import {
   isAdminUser,
   getEkskulList,
   isUserAppointedPembina,
+  getRdmIdMapByMadrasah,
+  saveRdmIdsToServer,
 } from "@/lib/storage";
 import {
   isSameKelas,
@@ -61,6 +63,7 @@ import {
   downloadTemplateRdmPAS,
   downloadTemplateRdmPTS,
   downloadTemplateRdmSiapUnggah,
+  downloadRdmInjectedIntoOfficialTemplate,
 } from "@/lib/excel/excelHandler";
 import NilaiMapelTable from "@/components/NilaiMapelTable";
 import NilaiEkskulTable from "@/components/NilaiEkskulTable";
@@ -736,6 +739,11 @@ export default function GuruDashboard({
   // Modal Impor Inkremental & Riwayat Undo
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [rdmOfficialModalFormat, setRdmOfficialModalFormat] = useState<
+    "sumatif" | "sas" | "rekap_lm" | "pas" | "pts" | "harian" | null
+  >(null);
+  const [rdmMissingCount, setRdmMissingCount] = useState(0);
+  const [isInjectingRdm, setIsInjectingRdm] = useState(false);
 
   const handleSetStep = useCallback(
     (step: number) => {
@@ -1538,7 +1546,9 @@ export default function GuruDashboard({
       selectedKodeMapel
     );
 
+    const rdmIdMap = getRdmIdMapByMadrasah(madrasahId);
     const opts = {
+      madrasahId,
       kelas: selectedKelas,
       kodeMapel: selectedKodeMapel,
       namaMapel: nm,
@@ -1547,6 +1557,7 @@ export default function GuruDashboard({
       kkm: km,
       dataNilai: freshData.length > 0 ? freshData : dataNilai,
       allSiswaMap,
+      rdmIdMap,
     };
 
     if (type === "ph") downloadTemplateRdmHarian(opts);
@@ -1556,8 +1567,9 @@ export default function GuruDashboard({
     setIsExcelDropdownOpen(false);
   };
 
-  // Unduh Template Resmi RDM MTs/MA (Sumatif SUM 1–15 / SAS 1) dengan Katrol Otomatis KKM Standar
-  const handleDownloadRdmKatrol = async (format: "sumatif" | "sas" | "rekap_lm" | "pas" | "pts" | "harian" = "sumatif") => {
+  const executeDirectRdmKatrolDownload = async (
+    format: "sumatif" | "sas" | "rekap_lm" | "pas" | "pts" | "harian"
+  ) => {
     if (!activeMapelObj || !selectedKelas) return;
     try {
       const nm = activeMapelObj.nama;
@@ -1569,7 +1581,9 @@ export default function GuruDashboard({
         selectedKelas,
         selectedKodeMapel
       );
+      const rdmIdMap = getRdmIdMapByMadrasah(madrasahId);
       await downloadTemplateRdmSiapUnggah({
+        madrasahId,
         kelas: selectedKelas,
         kodeMapel: selectedKodeMapel,
         namaMapel: nm,
@@ -1578,6 +1592,7 @@ export default function GuruDashboard({
         kkm: stdKkm,
         dataNilai: freshData.length > 0 ? freshData : dataNilai,
         allSiswaMap,
+        rdmIdMap,
         applyKatrol: true,
         targetMax: 98,
         format,
@@ -1594,13 +1609,118 @@ export default function GuruDashboard({
       };
       setNotification({
         type: "success",
-        message: `${labelMap[format] || format.toUpperCase()} • Katrol KKM Standar ${stdKkm} (maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh!`,
+        title: "Template RDM Berhasil Diunduh",
+        message: `${labelMap[format] || format.toUpperCase()} • Katrol KKM Standar ${stdKkm} (maks. 98) untuk ${nm} Kelas ${selectedKelas} berhasil diunduh.`,
       });
     } catch (err: any) {
       setNotification({
         type: "error",
+        title: "Gagal Mengunduh Template RDM",
         message: "Gagal mengunduh Template RDM Katrol: " + (err?.message || String(err)),
       });
+    }
+  };
+
+  // Unduh Template Resmi RDM MTs/MA (Sumatif SUM 1–15 / SAS 1) dengan Katrol Otomatis KKM Standar
+  const handleDownloadRdmKatrol = async (format: "sumatif" | "sas" | "rekap_lm" | "pas" | "pts" | "harian" = "sumatif") => {
+    if (!activeMapelObj || !selectedKelas) return;
+    if (format === "rekap_lm") {
+      await executeDirectRdmKatrolDownload(format);
+      return;
+    }
+
+    const freshData = getNilaiByKelasMapel(
+      madrasahId,
+      tahun,
+      semester,
+      selectedKelas,
+      selectedKodeMapel
+    );
+    const targetRows = freshData.length > 0 ? freshData : dataNilai;
+    const d1RdmMap = getRdmIdMapByMadrasah(madrasahId);
+
+    // Cek juga cache localStorage scoped v2 / legacy v1
+    let localMap: Record<string, string> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const legacy = JSON.parse(window.localStorage.getItem("rapor_nusa_rdm_id_siswa_map_v1") || "{}");
+        const scoped = JSON.parse(
+          window.localStorage.getItem(`rapor_nusa_rdm_id_siswa_map_v2_${madrasahId}`) || "{}"
+        );
+        localMap = { ...(legacy || {}), ...(scoped || {}) };
+      } catch {
+        localMap = {};
+      }
+    }
+
+    const missing = targetRows.filter((s) => {
+      const nis = String(s.nis ?? "").trim();
+      const nisn = String(allSiswaMap[nis] || s.nisn || "").trim();
+      return !(d1RdmMap[nis] || d1RdmMap[nisn] || localMap[nis] || localMap[nisn]);
+    }).length;
+
+    if (targetRows.length > 0 && missing > 0) {
+      setRdmMissingCount(missing);
+      setRdmOfficialModalFormat(format);
+      return;
+    }
+
+    await executeDirectRdmKatrolDownload(format);
+  };
+
+  const handleInjectOfficialRdmFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !rdmOfficialModalFormat || !activeMapelObj || !selectedKelas) return;
+
+    setIsInjectingRdm(true);
+    try {
+      const nm = activeMapelObj.nama;
+      const stdKkm = getStandardKKM(selectedKodeMapel, nm);
+      const freshData = getNilaiByKelasMapel(
+        madrasahId,
+        tahun,
+        semester,
+        selectedKelas,
+        selectedKodeMapel
+      );
+      const res = await downloadRdmInjectedIntoOfficialTemplate(file, {
+        madrasahId,
+        kelas: selectedKelas,
+        kodeMapel: selectedKodeMapel,
+        namaMapel: nm,
+        semester,
+        tahun,
+        kkm: stdKkm,
+        dataNilai: freshData.length > 0 ? freshData : dataNilai,
+        allSiswaMap,
+        applyKatrol: true,
+        targetMax: 98,
+        format: rdmOfficialModalFormat,
+        useStandardKkm: true,
+      });
+
+      if (Object.keys(res.discoveredRdmIds).length > 0) {
+        void saveRdmIdsToServer(madrasahId, res.discoveredRdmIds);
+      }
+
+      setRdmOfficialModalFormat(null);
+      setNotification({
+        type: "success",
+        title: "Template Asli RDM Siap Diunggah!",
+        message: `${res.fileName} berhasil diisi nilai katrol (${res.matchedStudents}/${res.totalTemplateStudents} siswa cocok, ${res.filledSheets} sheet terisi) dengan ID Siswa & kunci proteksi asli tetap utuh.`,
+      });
+    } catch (err: any) {
+      setNotification({
+        type: "error",
+        title: "Gagal Mengisi Template Asli RDM",
+        message:
+          "Pastikan file yang dipilih adalah template resmi .xlsx dari RDM (" +
+          (err?.message || String(err)) +
+          ").",
+      });
+    } finally {
+      setIsInjectingRdm(false);
     }
   };
 
@@ -4470,6 +4590,102 @@ export default function GuruDashboard({
           onConfirm={() => confirmDialog?.onConfirm()}
           onCancel={() => setConfirmDialog(null)}
         />
+
+        {/* DIALOG SERTAKAN ID SISWA ASLI RDM */}
+        {rdmOfficialModalFormat && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rdm-id-modal-title"
+            className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+          >
+            <div className="bg-[var(--mcm-surface)] border border-[var(--mcm-border)] rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h3
+                    id="rdm-id-modal-title"
+                    className="text-base font-extrabold text-[var(--mcm-text)] flex items-center gap-2"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" aria-hidden="true" />
+                    <span>Sertakan ID Siswa Asli RDM</span>
+                  </h3>
+                  <p className="text-xs text-[var(--mcm-text-muted)]">
+                    Kelas {selectedKelas} &bull; {activeMapelObj?.nama}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRdmOfficialModalFormat(null)}
+                  aria-label="Tutup dialog"
+                  className="p-1.5 rounded-lg text-[var(--mcm-text-muted)] hover:bg-[var(--mcm-surface-muted)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/50 dark:border-amber-700 p-3.5 text-xs text-amber-950 dark:text-amber-100 leading-relaxed space-y-1.5">
+                <p>
+                  Ditemukan <strong>{rdmMissingCount} siswa</strong> yang belum memiliki token{" "}
+                  <strong>ID Siswa terenkripsi</strong> dari server RDM (kolom tersembunyi{" "}
+                  <code>B</code>).
+                </p>
+                <p>
+                  Jika diunggah tanpa ID Siswa tersebut, aplikasi RDM akan menolak file atau{" "}
+                  <strong>membaca 0 nilai</strong>.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <label
+                  className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer ${
+                    isInjectingRdm ? "opacity-60 pointer-events-none" : ""
+                  }`}
+                >
+                  <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isInjectingRdm
+                      ? "Menyuntikkan Nilai ke Template Asli..."
+                      : "Pilih Template Asli RDM (.xlsx) — Direkomendasikan"}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".xlsx"
+                    disabled={isInjectingRdm}
+                    onChange={handleInjectOfficialRdmFile}
+                    className="hidden"
+                  />
+                </label>
+                <p className="text-[11px] text-[var(--mcm-text-muted)] leading-snug text-center">
+                  Cukup lakukan <strong>1 kali</strong> per kelas: nilai terkatrol langsung
+                  disuntikkan ke file asli RDM (metadata, proteksi, &amp; ID Siswa 100% utuh) dan
+                  ID Siswa otomatis disimpan untuk unduhan berikutnya.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--mcm-border)]">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setRdmOfficialModalFormat(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const fmt = rdmOfficialModalFormat;
+                    setRdmOfficialModalFormat(null);
+                    if (fmt) void executeDirectRdmKatrolDownload(fmt);
+                  }}
+                  leftIcon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
+                >
+                  Tetap Unduh Tanpa ID Siswa
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION (< md) */}

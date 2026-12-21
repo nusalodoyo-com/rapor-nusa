@@ -84,6 +84,7 @@ export interface Siswa {
   tanggal_lahir?: string;
   nama_ortu?: string;
   alamat?: string;
+  rdm_id?: string;
 }
 
 // Struktur Mata Pelajaran KMA 1503 Tahun 2025

@@ -16,9 +16,6 @@ import {
   MatriksKelasProgress,
   MadrasahTeachersOverview,
   TeacherTeachingOverviewItem,
-  ApiIntegrationConfig,
-  SyncLogItem,
-  SiNusaStudentPayload,
   NilaiMapelItem,
 } from "@/types";
 import {
@@ -61,13 +58,6 @@ import {
   getMatriksNilaiMadrasah,
   getAllTeachersTeachingOverview,
   invalidateQueryCache,
-  getIntegrationConfig,
-  saveIntegrationConfig,
-  getSyncLogs,
-  appendSyncLogs,
-  clearSyncLogs,
-  buildSiNusaPayloads,
-  DEFAULT_SINUSA_CONFIG,
   saveKamadTtd,
   resetTeacherPassword,
   resetAllTeachersPassword,
@@ -81,8 +71,11 @@ import {
   getBobotNilai,
   getNilaiByKelasMapel,
   getKKTPConfig,
+  getRdmIdMapByMadrasah,
+  saveRdmIdsToServer,
   type BobotAuditRow,
 } from "@/lib/storage";
+import { extractRdmIdsFromFiles, type RdmIdFileSummary } from "@/lib/excel/excelHandler";
 import dynamic from "next/dynamic";
 import DashboardSidebar, { SidebarGroup } from "@/components/layout/DashboardSidebar";
 import AdminDashboardNilai from "./AdminDashboardNilai";
@@ -124,13 +117,6 @@ import {
   Laptop,
   Grid,
   List,
-  Globe,
-  Radio,
-  Send,
-  Code,
-  Lock,
-  Unlock,
-  CloudLightning,
   Upload,
   Download,
   FileSpreadsheet,
@@ -469,24 +455,23 @@ export default function AdminDashboard({
   const [isDownloadingBulk, setIsDownloadingBulk] = useState(false);
   const [isCetakGuruModalOpen, setIsCetakGuruModalOpen] = useState(false);
 
-  // Tab 9: Integrasi SI-NUSA State
-  const [integrationConfig, setIntegrationConfig] = useState<ApiIntegrationConfig>(DEFAULT_SINUSA_CONFIG);
-  const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
-  const [inputTargetName, setInputTargetName] = useState("SI-NUSA Portal (Pusat)");
-  const [inputEndpointUrl, setInputEndpointUrl] = useState("https://si-nusa.com/api/v1/sync-grades");
-  const [inputSecretToken, setInputSecretToken] = useState("");
-  const [inputIsActive, setInputIsActive] = useState(true);
-  const [showToken, setShowToken] = useState(false);
-  const [syncScope, setSyncScope] = useState<"all" | "class">("all");
-  const [selectedSyncClass, setSelectedSyncClass] = useState("");
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [isTestingConn, setIsTestingConn] = useState(false);
-  const [selectedPayloadDetail, setSelectedPayloadDetail] = useState<SiNusaStudentPayload | null>(null);
-  const [syncLogSearch, setSyncLogSearch] = useState("");
-  const [syncLogFilterStatus, setSyncLogFilterStatus] = useState<"all" | "SUCCESS" | "FAILED">("all");
-  const [previewSamplePayload, setPreviewSamplePayload] = useState<SiNusaStudentPayload | null>(null);
-  const [activeApiDocTab, setActiveApiDocTab] = useState<"laravel" | "express" | "curl" | "json">("laravel");
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
+  // Tab 9: Sinkron RDM State (ID Siswa terenkripsi per rombel)
+  const [isImportingRdmIds, setIsImportingRdmIds] = useState(false);
+  const [rdmIdImportErrors, setRdmIdImportErrors] = useState<string[]>([]);
+  const [rdmFileSummaries, setRdmFileSummaries] = useState<RdmIdFileSummary[]>([]);
+  const [rdmSyncSummary, setRdmSyncSummary] = useState<{
+    uniqueStudents: number;
+    filesProcessed: number;
+    updated?: number;
+    skipped?: number;
+    unmatched?: number;
+    serverOk: boolean;
+    serverMessage?: string;
+  } | null>(null);
+  const [rdmIdVersion, setRdmIdVersion] = useState(0);
+  const [showRdmGuide, setShowRdmGuide] = useState(false);
+  const [rdmClassSearch, setRdmClassSearch] = useState("");
+  const [rdmClassFilter, setRdmClassFilter] = useState<"all" | "missing" | "done">("all");
 
   // UI/UX Modern Clean Madrasah States (dialogs, filters, drawers, sub-tabs)
   const [confirmState, setConfirmState] = useState<{
@@ -571,9 +556,11 @@ export default function AdminDashboard({
     setLogFilterStatus("all");
     setLogFilterDate("");
     setLogsPage(1);
-    setSyncLogSearch("");
-    setSyncLogFilterStatus("all");
-    setShowToken(false);
+    setRdmFileSummaries([]);
+    setRdmSyncSummary(null);
+    setRdmIdImportErrors([]);
+    setRdmClassSearch("");
+    setRdmClassFilter("all");
     setEditingTeacher(null);
     setEditingMapel(null);
     setIsSiswaModalOpen(false);
@@ -588,7 +575,6 @@ export default function AdminDashboard({
   useEffect(() => {
     const first = sortedKelas[0] || "";
     setWaliKelasTarget(prev => (prev && sortedKelas.includes(prev) ? prev : first));
-    setSelectedSyncClass(prev => (prev && sortedKelas.includes(prev) ? prev : first));
     setPlotKelasTarget(prev => (prev && sortedKelas.includes(prev) ? prev : first));
     setFormSiswaKelas(prev => (prev && sortedKelas.includes(prev) ? prev : first));
     setSimKelas(prev => (prev && sortedKelas.includes(prev) ? prev : first));
@@ -639,16 +625,6 @@ export default function AdminDashboard({
 
     const logs = getLoginLogs(madrasahId);
     setLoginLogs(logs);
-
-    const intCfg = getIntegrationConfig(madrasahId);
-    setIntegrationConfig(intCfg);
-    setInputTargetName(intCfg.target_name);
-    setInputEndpointUrl(intCfg.endpoint_url);
-    setInputSecretToken(intCfg.secret_token);
-    setInputIsActive(intCfg.is_active);
-
-    const sLogs = getSyncLogs(madrasahId);
-    setSyncLogs(sLogs);
     setRefreshTick(prev => prev + 1);
   };
 
@@ -1762,156 +1738,6 @@ export default function AdminDashboard({
     });
   };
 
-  // ==================== HANDLERS: INTEGRASI SI-NUSA ====================
-  const handleSaveIntegration = (e: React.FormEvent) => {
-    e.preventDefault();
-    const updated = saveIntegrationConfig(madrasahId, {
-      target_name: inputTargetName.trim(),
-      endpoint_url: inputEndpointUrl.trim(),
-      secret_token: inputSecretToken.trim(),
-      is_active: inputIsActive,
-    });
-    setIntegrationConfig(updated);
-    setJustSavedSection("integrasi");
-    setMessage({ type: "success", text: "Konfigurasi target API SI-NUSA berhasil disimpan!" });
-  };
-
-  const handleTestConnection = async () => {
-    setIsTestingConn(true);
-    try {
-      const res = await fetch("/api/admin/sync-to-si-nusa", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          madrasah_id: madrasahId,
-          endpoint_url: inputEndpointUrl.trim(),
-          secret_token: inputSecretToken.trim(),
-          is_test: true,
-        }),
-      });
-      const data = await res.json();
-      setMessage({
-        type: data.success ? "success" : "error",
-        text: data.message || (data.success ? "Endpoint terhubung dengan sukses!" : "Gagal menghubungi endpoint SI-NUSA."),
-      });
-    } catch (err: any) {
-      setMessage({ type: "error", text: "Error tes koneksi: " + err.message });
-    } finally {
-      setIsTestingConn(false);
-    }
-  };
-
-  const handleTriggerSync = async () => {
-    if (!inputIsActive) {
-      setMessage({
-        type: "error",
-        text: "Integrasi sedang Nonaktif! Aktifkan terlebih dahulu untuk mengirim sinkronisasi data.",
-      });
-      return;
-    }
-
-    const targetClass = syncScope === "class" ? selectedSyncClass || sortedKelas[0] : undefined;
-    const payloads = buildSiNusaPayloads(
-      madrasahId,
-      effectiveActivePeriod.tahun,
-      effectiveActivePeriod.semester,
-      targetClass
-    );
-
-    if (payloads.length === 0) {
-      setMessage({
-        type: "error",
-        text: `Belum ada nilai nyata yang terisi pada periode ${effectiveActivePeriod.label}${
-          targetClass ? ` untuk Kelas ${targetClass}` : ""
-        }. Input nilai siswa terlebih dahulu sebelum sinkronisasi.`,
-      });
-      return;
-    }
-
-    const targetLabel =
-      syncScope === "all"
-        ? `${payloads.length} siswa bernilai (semua rombel)`
-        : `${payloads.length} siswa bernilai di KELAS ${targetClass}`;
-
-    setConfirmState({
-      open: true,
-      title: "Kirim Data Nilai ke SI-NUSA?",
-      description: `Data nilai rapor nyata untuk ${targetLabel} pada periode ${effectiveActivePeriod.label} akan dikirim ke endpoint SI-NUSA.`,
-      confirmLabel: "Ya, Kirim Sekarang",
-      tone: "primary",
-      onConfirm: async () => {
-        setConfirmState(null);
-        setIsSyncing(true);
-        try {
-          const res = await fetch("/api/admin/sync-to-si-nusa", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              madrasah_id: madrasahId,
-              endpoint_url: inputEndpointUrl.trim(),
-              secret_token: inputSecretToken.trim(),
-              payloads,
-            }),
-          });
-          const data = await res.json();
-          if (Array.isArray(data.logs) && data.logs.length > 0) {
-            const updatedLogs = appendSyncLogs(madrasahId, data.logs);
-            setSyncLogs(updatedLogs);
-          }
-
-          if (data.success) {
-            setMessage({
-              type: "success",
-              text: `Sinkronisasi selesai! Berhasil: ${data.synced_count}, Gagal: ${data.failed_count} dari total ${data.total_processed} siswa.`,
-            });
-          } else {
-            setMessage({
-              type: "error",
-              text: data.message || "Terjadi kesalahan saat memproses sinkronisasi data.",
-            });
-          }
-        } catch (err: any) {
-          setMessage({ type: "error", text: "Gagal memproses sinkronisasi: " + err.message });
-        } finally {
-          setIsSyncing(false);
-        }
-      },
-    });
-  };
-
-  const handleClearSyncLogs = () => {
-    setConfirmState({
-      open: true,
-      title: "Bersihkan Riwayat Log Sinkronisasi?",
-      description: `Seluruh ${syncLogs.length} catatan pengiriman data ke SI-NUSA akan dihapus.`,
-      confirmLabel: "Ya, Bersihkan Log",
-      tone: "danger",
-      onConfirm: () => {
-        clearSyncLogs(madrasahId);
-        setSyncLogs([]);
-        setMessage({ type: "success", text: "Riwayat log sinkronisasi SI-NUSA berhasil dikosongkan." });
-        setConfirmState(null);
-      },
-    });
-  };
-
-  const handleInspectSamplePayload = () => {
-    const payloads = buildSiNusaPayloads(
-      madrasahId,
-      effectiveActivePeriod.tahun,
-      effectiveActivePeriod.semester,
-      syncScope === "class" && selectedSyncClass ? selectedSyncClass : undefined
-    );
-    if (payloads.length > 0) {
-      setPreviewSamplePayload(payloads[0]);
-    } else {
-      setMessage({
-        type: "error",
-        text: `Belum ada data nilai siswa nyata pada periode ${effectiveActivePeriod.label} untuk dipratinjau.`,
-      });
-    }
-  };
-
   const handleDownloadBulkLegger = async () => {
     setIsDownloadingBulk(true);
     try {
@@ -1931,13 +1757,6 @@ export default function AdminDashboard({
     } finally {
       setIsDownloadingBulk(false);
     }
-  };
-
-  const handleCopySnippet = (codeText: string) => {
-    navigator.clipboard.writeText(codeText);
-    setCopiedSnippet(true);
-    setMessage({ type: "success", text: "Potongan kode integrasi disalin ke papan klip." });
-    setTimeout(() => setCopiedSnippet(false), 2000);
   };
 
   // ==================== FILTERING & PAGINATION ====================
@@ -2124,152 +1943,39 @@ export default function AdminDashboard({
     return filteredLogs.slice(start, start + LOGS_PER_PAGE);
   }, [filteredLogs, logsPage, totalLogPages]);
 
-  const filteredSyncLogs = useMemo(() => {
-    let list = syncLogs;
-    if (syncLogFilterStatus !== "all") {
-      list = list.filter(l => l.status === syncLogFilterStatus);
-    }
-    const q = syncLogSearch.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        l =>
-          l.student_name.toLowerCase().includes(q) ||
-          l.student_nis.toLowerCase().includes(q) ||
-          (l.student_nisn && l.student_nisn.toLowerCase().includes(q)) ||
-          l.class_name.toLowerCase().includes(q) ||
-          (l.response_message && l.response_message.toLowerCase().includes(q))
-      );
-    }
-    return list;
-  }, [syncLogs, syncLogFilterStatus, syncLogSearch]);
+  // Cakupan ID Siswa RDM terenkripsi per rombel (live untuk badge sidebar & panel Sinkron RDM)
+  const rdmCoverage = useMemo(() => {
+    // rdmIdVersion memicu hitung ulang setelah impor massal
+    void rdmIdVersion;
+    const rdmMap = getRdmIdMapByMadrasah(madrasahId);
+    const hasId = (s: Siswa) => {
+      const nis = (s.nis || "").trim();
+      const nisn = (s.nisn || "").trim();
+      return Boolean((s.rdm_id || "").trim() || rdmMap[nis] || rdmMap[nisn]);
+    };
+    const total = allSiswa.length;
+    const mapped = allSiswa.filter(hasId).length;
+    const missing = Math.max(0, total - mapped);
+    const pct = total > 0 ? Math.round((mapped / total) * 100) : 0;
 
-  // Token yang ditampilkan di snippet dokumentasi: disensor otomatis jika showToken === false
-  const snippetTokenDisplay = showToken ? inputSecretToken : "<YOUR_SINUSA_SECRET_TOKEN>";
+    const byClass = sortedKelas.map((kelas) => {
+      const students = allSiswa.filter((s) => isSameKelas(s.kelas, kelas));
+      const classTotal = students.length;
+      const classMapped = students.filter(hasId).length;
+      const classMissing = Math.max(0, classTotal - classMapped);
+      const classPct = classTotal > 0 ? Math.round((classMapped / classTotal) * 100) : 0;
+      return {
+        kelas,
+        total: classTotal,
+        mapped: classMapped,
+        missing: classMissing,
+        pct: classPct,
+      };
+    });
+    const completedClasses = byClass.filter((c) => c.total > 0 && c.missing === 0).length;
 
-  const activeDocSnippet = useMemo(() => {
-    if (activeApiDocTab === "laravel") {
-      return `<?php
-
-namespace App\\Http\\Controllers\\Api;
-
-use App\\Http\\Controllers\\Controller;
-use Illuminate\\Http\\Request;
-use Illuminate\\Support\\Facades\\Log;
-
-class SyncGradesController extends Controller
-{
-    public function syncGrades(Request $request)
-    {
-        // 1. Validasi Bearer Token
-        $token = $request->bearerToken();
-        $expectedToken = config('services.sinusa.api_secret', '${snippetTokenDisplay}');
-
-        if (!$token || $token !== $expectedToken) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized: Token Bearer tidak valid.'
-            ], 401);
-        }
-
-        // 2. Baca Payload Siswa & Nilai
-        $academicYear = $request->input('academic_year');
-        $semester     = $request->input('semester');
-        $student      = $request->input('student');
-        $grades       = $request->input('grades', []);
-
-        if (!$student || empty($student['nisn'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'NISN siswa wajib disertakan.'
-            ], 422);
-        }
-
-        // 3. Simpan ke database SI-NUSA
-        Log::info("Sinkronisasi rapor berhasil untuk {$student['name']}");
-
-        return response()->json([
-            'success' => true,
-            'message' => "Data nilai siswa {$student['name']} berhasil diterima SI-NUSA.",
-            'synced_at' => now()->toIso8601String(),
-        ], 200);
-    }
-}`;
-    }
-    if (activeApiDocTab === "express") {
-      return `const express = require('express');
-const app = express();
-app.use(express.json());
-
-const SECRET_TOKEN = process.env.SINUSA_SECRET_TOKEN || '${snippetTokenDisplay}';
-
-app.post('/api/v1/sync-grades', async (req, res) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token || token !== SECRET_TOKEN) {
-    return res.status(401).json({ success: false, message: 'Unauthorized: Token Bearer tidak cocok!' });
-  }
-
-  const { academic_year, semester, student, grades } = req.body;
-  if (!student || !student.nisn) {
-    return res.status(400).json({ success: false, message: 'Payload tidak lengkap.' });
-  }
-
-  console.log(\`Sinkronisasi nilai \${student.name} (\${student.class_name}) - \${grades.length} mapel diterima.\`);
-  return res.status(200).json({
-    success: true,
-    message: \`Data rapor siswa \${student.name} berhasil disimpan di SI-NUSA.\`
-  });
-});
-
-app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
-    }
-    if (activeApiDocTab === "curl") {
-      return `curl -X POST ${inputEndpointUrl} \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${snippetTokenDisplay}" \\
-  -d '{
-    "academic_year": "${effectiveActivePeriod.tahun}",
-    "semester": "${effectiveActivePeriod.semester}",
-    "student": {
-      "nisn": "0081234567",
-      "nis": "1234",
-      "name": "Ahmad Siswa",
-      "class_name": "${sortedKelas[0] || "VII A"}"
-    },
-    "grades": [
-      {
-        "subject_code": "MTK",
-        "subject_name": "Matematika",
-        "score_knowledge": 85,
-        "score_skill": 88,
-        "predicate": "B",
-        "description": "Menunjukkan penguasaan baik pada materi."
-      }
-    ]
-  }'`;
-    }
-    return `{
-  "academic_year": "${effectiveActivePeriod.tahun}",
-  "semester": "${effectiveActivePeriod.semester}",
-  "student": {
-    "nisn": "0081234567",
-    "nis": "1234",
-    "name": "Ahmad Siswa",
-    "class_name": "${sortedKelas[0] || "VII A"}"
-  },
-  "grades": [
-    {
-      "subject_code": "MTK",
-      "subject_name": "Matematika",
-      "score_knowledge": 85,
-      "score_skill": 88,
-      "predicate": "B",
-      "description": "Menunjukkan penguasaan baik pada materi."
-    }
-  ]
-}`;
-  }, [activeApiDocTab, snippetTokenDisplay, inputEndpointUrl, effectiveActivePeriod, sortedKelas]);
+    return { total, mapped, missing, pct, byClass, completedClasses };
+  }, [madrasahId, allSiswa, sortedKelas, rdmIdVersion]);
 
   // Grouping Hierarki Sidebar Operator/Admin (Persiapan, Pemantauan, Hasil, Sistem)
   const adminSidebarGroups: SidebarGroup[] = useMemo(() => [
@@ -2383,11 +2089,17 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
         },
         {
           id: "integrasi",
-          label: "Integrasi SI-NUSA",
-          icon: CloudLightning,
-          badge: syncLogs.length > 0 ? syncLogs.length : undefined,
-          badgeKind: "count",
-          badgeTone: "neutral",
+          label: "Sinkron RDM",
+          icon: RefreshCw,
+          badge: `${rdmCoverage.pct}%`,
+          badgeKind: "status",
+          badgeTone:
+            rdmCoverage.pct >= 100 && rdmCoverage.total > 0
+              ? "success"
+              : rdmCoverage.mapped > 0
+              ? "warning"
+              : "neutral",
+          dotTone: rdmCoverage.total > 0 && rdmCoverage.missing > 0 ? "amber" : undefined,
           isActive: activeTab === "integrasi",
           onClick: () => setActiveTab("integrasi"),
         },
@@ -2403,7 +2115,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
         },
       ],
     },
-  ], [activeTab, matriksOverview, bobotAuditSummary.invalid, bobotAuditSummary.total, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, allSiswa.length, mapelList.length, syncLogs.length]);
+  ], [activeTab, matriksOverview, bobotAuditSummary.invalid, bobotAuditSummary.total, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, allSiswa.length, mapelList.length, rdmCoverage]);
 
   const activeBreadcrumbMeta = useMemo(() => {
     const map: Record<AdminTab, { group: string; label: string }> = {
@@ -2416,7 +2128,7 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
       plotting: { group: "Persiapan", label: "Plotting Mengajar" },
       wali: { group: "Persiapan", label: "Wali Kelas" },
       pengaturan: { group: "Sistem", label: "Pengaturan & Backup" },
-      integrasi: { group: "Sistem", label: "Integrasi SI-NUSA" },
+      integrasi: { group: "Sistem", label: "Sinkron RDM" },
       logs: { group: "Sistem", label: "Riwayat Login" },
     };
     return map[activeTab];
@@ -5795,372 +5507,428 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
         </div>
       )}
 
-      {/* ================= TAB 9: INTEGRASI REST API SI-NUSA.COM ================= */}
-      {activeTab === "integrasi" && (
-        <div className="space-y-5">
-          <Card variant="featured" className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge kind="status" tone={inputIsActive ? "success" : "danger"}>
-                  {inputIsActive ? "Aktif & Terhubung" : "Nonaktif"}
-                </Badge>
-                <Badge kind="count" tone="neutral">REST API Push</Badge>
-              </div>
-              <h3 className="text-[18px] font-semibold text-[var(--mcm-text)]">
-                Sinkronisasi Data Rapor & Nilai ke SI-NUSA ({config.jenjang})
-              </h3>
-              <p className="text-[13px] text-[var(--mcm-text-muted)]">
-                Mengirim data nilai siswa nyata pada periode aktif <strong>{effectiveActivePeriod.label}</strong> ke endpoint HTTPS tervalidasi.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={isTestingConn}
-                onClick={handleTestConnection}
-                leftIcon={<Radio className="w-4 h-4" />}
-              >
-                Uji Koneksi
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleInspectSamplePayload}
-                leftIcon={<Code className="w-4 h-4" />}
-              >
-                Lihat Format JSON
-              </Button>
-            </div>
-          </Card>
+      {/* ================= TAB 9: SINKRON RDM (ID SISWA TERENKRIPSI) ================= */}
+      {activeTab === "integrasi" && (() => {
+        const filteredClasses = rdmCoverage.byClass.filter((c) => {
+          if (rdmClassFilter === "missing" && c.missing === 0) return false;
+          if (rdmClassFilter === "done" && !(c.total > 0 && c.missing === 0)) return false;
+          const q = rdmClassSearch.trim().toLowerCase();
+          if (q && !c.kelas.toLowerCase().includes(q)) return false;
+          return true;
+        });
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-            <Card variant="default" className="space-y-1">
-              <span className="text-[12px] text-[var(--mcm-text-muted)] block">Total Pengiriman</span>
-              <span className="text-[24px] font-bold tabular-nums text-[var(--mcm-text)]">{syncLogs.length}</span>
-            </Card>
-            <Card variant="default" className="space-y-1">
-              <span className="text-[12px] text-[var(--mcm-text-muted)] block">Sukses Diterima</span>
-              <span className="text-[24px] font-bold tabular-nums text-[var(--mcm-success-text)]">
-                {syncLogs.filter(l => l.status === "SUCCESS").length}
-              </span>
-            </Card>
-            <Card variant="default" className="space-y-1">
-              <span className="text-[12px] text-[var(--mcm-text-muted)] block">Gagal / Timeout</span>
-              <span className="text-[24px] font-bold tabular-nums text-[var(--mcm-danger-text)]">
-                {syncLogs.filter(l => l.status === "FAILED").length}
-              </span>
-            </Card>
-            <Card variant="cream" className="space-y-1">
-              <span className="text-[12px] text-[var(--mcm-text-muted)] block">Tingkat Keberhasilan</span>
-              <span className="text-[24px] font-bold tabular-nums text-[var(--mcm-primary)]">
-                {syncLogs.length > 0
-                  ? Math.round((syncLogs.filter(l => l.status === "SUCCESS").length / syncLogs.length) * 100)
-                  : 100}
-                %
-              </span>
-            </Card>
-          </div>
+        const handleBulkImportRdmIds = async (e: React.ChangeEvent<HTMLInputElement>) => {
+          const fileList = e.target.files;
+          if (!fileList || fileList.length === 0) return;
+          const files = Array.from(fileList);
+          e.target.value = "";
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <Card variant="default" className="space-y-4">
+          setIsImportingRdmIds(true);
+          setRdmIdImportErrors([]);
+          setRdmFileSummaries([]);
+          setRdmSyncSummary(null);
+          try {
+            const parsed = await extractRdmIdsFromFiles(files, madrasahId);
+            setRdmFileSummaries(parsed.fileSummaries);
+            if (parsed.errors.length > 0) {
+              setRdmIdImportErrors(parsed.errors);
+            }
+            const entryKeys = Object.keys(parsed.entries);
+            if (entryKeys.length === 0) {
+              setMessage({
+                type: "error",
+                text:
+                  parsed.errors[0] ||
+                  "Tidak ada token ID Siswa RDM yang ditemukan pada file yang dipilih.",
+              });
+              return;
+            }
+            const syncRes = await saveRdmIdsToServer(madrasahId, parsed.entries);
+            const serverData = (syncRes.data || {}) as {
+              updated?: number;
+              skipped?: number;
+              unmatched?: number;
+            };
+            setAllSiswa(getAllSiswa(madrasahId));
+            setRdmIdVersion((v) => v + 1);
+            setRdmSyncSummary({
+              uniqueStudents: parsed.uniqueStudents,
+              filesProcessed: parsed.filesProcessed,
+              updated: serverData.updated,
+              skipped: serverData.skipped,
+              unmatched: serverData.unmatched,
+              serverOk: Boolean(syncRes.ok),
+              serverMessage: syncRes.message,
+            });
+            if (syncRes.ok) {
+              const unmatchedNote =
+                typeof serverData.unmatched === "number" && serverData.unmatched > 0
+                  ? ` (${serverData.unmatched} ID tidak cocok di jenjang ${config.jenjang})`
+                  : "";
+              setMessage({
+                type: "success",
+                text: `${parsed.uniqueStudents} ID Siswa RDM dari ${parsed.filesProcessed} file berhasil dibaca & disinkronkan ke server D1${unmatchedNote}!`,
+              });
+            } else {
+              setMessage({
+                type: "error",
+                text: `ID Siswa tersimpan di perangkat ini, namun gagal sinkron ke server D1 (${syncRes.message || "gangguan jaringan"}).`,
+              });
+            }
+          } catch (err: unknown) {
+            setMessage({
+              type: "error",
+              text:
+                "Gagal membaca file ID Siswa RDM: " +
+                (err instanceof Error ? err.message : String(err)),
+            });
+          } finally {
+            setIsImportingRdmIds(false);
+          }
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* KARTU UTAMA: SINKRON RDM */}
+            <Card variant="featured" className="space-y-4">
               <CardHeader
-                title="Konfigurasi Endpoint & Token Target"
-                description="Wajib HTTPS publik (localhost dan IP privat diblokir otomatis demi keamanan)."
-              />
-              <form onSubmit={handleSaveIntegration} className="space-y-3.5">
-                <FormField id="sinusa-name" label="Nama Target Integrasi" required>
-                  <input
-                    id="sinusa-name"
-                    type="text"
-                    required
-                    value={inputTargetName}
-                    onChange={e => setInputTargetName(e.target.value)}
-                    className={getFormInputClass(false)}
-                  />
-                </FormField>
-                <FormField id="sinusa-url" label="Endpoint URL Target SI-NUSA (HTTPS POST)" required>
-                  <input
-                    id="sinusa-url"
-                    type="url"
-                    required
-                    value={inputEndpointUrl}
-                    onChange={e => setInputEndpointUrl(e.target.value)}
-                    className={getFormInputClass(false, "font-mono text-[13px]")}
-                  />
-                </FormField>
-                <FormField id="sinusa-token" label="Secret Bearer Token" required>
-                  <div className="flex gap-2">
-                    <input
-                      id="sinusa-token"
-                      type={showToken ? "text" : "password"}
-                      required
-                      value={inputSecretToken}
-                      onChange={e => setInputSecretToken(e.target.value)}
-                      className={getFormInputClass(false, "font-mono text-[13px]")}
-                    />
+                title={
+                  <span className="inline-flex items-center gap-2 flex-wrap">
+                    <span>Sinkron RDM — ID Siswa Terenkripsi ({config.jenjang})</span>
+                    <Badge
+                      kind="status"
+                      tone={
+                        rdmCoverage.pct >= 100 && rdmCoverage.total > 0
+                          ? "success"
+                          : rdmCoverage.mapped > 0
+                          ? "warning"
+                          : "neutral"
+                      }
+                    >
+                      {rdmCoverage.mapped}/{rdmCoverage.total} Siswa ({rdmCoverage.pct}%)
+                    </Badge>
+                  </span>
+                }
+                description="Unggah template kosong resmi dari RDM (.xlsx) cukup 1 kali (bisa pilih banyak file kelas sekaligus). Setelah lengkap, seluruh guru dapat mengunduh Template RDM Sumatif (SUM 1–15) & SAS 1 yang sudah terisi nilai katrol KKM, ID Siswa asli, dan proteksi password 8619."
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => setShowToken(!showToken)}
-                      leftIcon={showToken ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                      onClick={() => setShowRdmGuide((v) => !v)}
+                      leftIcon={<Info className="w-4 h-4" />}
                     >
-                      {showToken ? "Sembunyi" : "Tampil"}
+                      {showRdmGuide ? "Tutup Panduan" : "Panduan Ambil Template"}
                     </Button>
-                  </div>
-                </FormField>
-
-                <div className="flex items-center justify-between p-3.5 rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)]">
-                  <div>
-                    <p className="text-[14px] font-semibold text-[var(--mcm-text)]">Aktifkan Integrasi</p>
-                    <p className="text-[12px] text-[var(--mcm-text-muted)]">Izinkan pengiriman data nilai ke SI-NUSA.</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    aria-label="Aktifkan integrasi SI-NUSA"
-                    checked={inputIsActive}
-                    onChange={e => setInputIsActive(e.target.checked)}
-                    className="w-5 h-5 accent-[var(--mcm-primary)] cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--mcm-border)]">
-                  <Button type="submit" variant="primary" leftIcon={<Check className="w-4 h-4" />}>
-                    Simpan Konfigurasi
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    loading={isTestingConn}
-                    onClick={handleTestConnection}
-                    leftIcon={<Radio className="w-4 h-4" />}
-                  >
-                    Uji Koneksi
-                  </Button>
-                  {justSavedSection === "integrasi" && (
-                    <Badge kind="status" tone="success">
-                      Konfigurasi tersimpan
-                    </Badge>
-                  )}
-                </div>
-              </form>
-            </Card>
-
-            <Card variant="cream" className="space-y-4 flex flex-col justify-between">
-              <div className="space-y-4">
-                <CardHeader
-                  title="Eksekusi Sinkronisasi Data (Push)"
-                  description={`Payload dibangun dari data nyata pada periode ${effectiveActivePeriod.label}.`}
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSyncScope("all")}
-                    className={`p-3.5 rounded-[var(--mcm-radius-sm)] border text-left transition-colors ${
-                      syncScope === "all"
-                        ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
-                        : "bg-[var(--mcm-surface)] text-[var(--mcm-text)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
-                    }`}
-                  >
-                    <span className="text-[14px] font-semibold block">Semua Siswa</span>
-                    <span className={`text-[12px] ${syncScope === "all" ? "text-emerald-100" : "text-[var(--mcm-text-muted)]"}`}>
-                      {allSiswa.length} Siswa ({sortedKelas.length} Rombel)
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyncScope("class")}
-                    className={`p-3.5 rounded-[var(--mcm-radius-sm)] border text-left transition-colors ${
-                      syncScope === "class"
-                        ? "bg-[var(--mcm-primary)] text-white border-[var(--mcm-primary)]"
-                        : "bg-[var(--mcm-surface)] text-[var(--mcm-text)] border-[var(--mcm-border)] hover:bg-[var(--mcm-surface-muted)]"
-                    }`}
-                  >
-                    <span className="text-[14px] font-semibold block">Per Rombel</span>
-                    <span className={`text-[12px] ${syncScope === "class" ? "text-emerald-100" : "text-[var(--mcm-text-muted)]"}`}>
-                      Pilih 1 kelas tertentu
-                    </span>
-                  </button>
-                </div>
-
-                {syncScope === "class" && (
-                  <FormField id="sinusa-class-select" label="Pilih Rombongan Belajar">
-                    <select
-                      id="sinusa-class-select"
-                      value={selectedSyncClass}
-                      onChange={e => setSelectedSyncClass(e.target.value)}
-                      className={getFormInputClass(false)}
+                    <label
+                      className={`min-h-[40px] px-4 py-2 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-primary)] hover:opacity-95 text-white text-[13px] font-semibold inline-flex items-center gap-2 shadow-[var(--mcm-shadow-xs)] transition-opacity cursor-pointer ${
+                        isImportingRdmIds ? "opacity-60 pointer-events-none" : ""
+                      }`}
                     >
-                      {sortedKelas.map(k => (
-                        <option key={k} value={k}>
-                          Kelas {k} ({allSiswa.filter(s => isSameKelas(s.kelas, k)).length} Siswa)
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                )}
-              </div>
-
-              <div className="pt-4 border-t border-[var(--mcm-cream-border)]">
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  loading={isSyncing}
-                  disabled={!inputIsActive}
-                  onClick={handleTriggerSync}
-                  leftIcon={<Send className="w-4 h-4" />}
-                >
-                  {syncScope === "all"
-                    ? `Sinkronkan Semua Data (${config.jenjang})`
-                    : `Sinkronkan Kelas ${selectedSyncClass || sortedKelas[0] || "-"}`}
-                </Button>
-              </div>
-            </Card>
-          </div>
-
-          <Card variant="default" className="space-y-4">
-            <CardHeader
-              title={
-                <span className="inline-flex items-center gap-2">
-                  <span>Log Sinkronisasi SI-NUSA</span>
-                  <Badge kind="count" tone="neutral">{syncLogs.length}</Badge>
-                </span>
-              }
-              action={
-                syncLogs.length > 0 ? (
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={handleClearSyncLogs}
-                    leftIcon={<Trash2 className="w-4 h-4" />}
-                  >
-                    Bersihkan Log
-                  </Button>
-                ) : undefined
-              }
-            />
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--mcm-border)]">
-              <div className="relative">
-                <Search className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder="Cari NISN, nama siswa, kelas, respon..."
-                  value={syncLogSearch}
-                  onChange={e => setSyncLogSearch(e.target.value)}
-                  className={getFormInputClass(false, "pl-9")}
-                />
-              </div>
-              <select
-                aria-label="Filter status log sinkronisasi"
-                value={syncLogFilterStatus}
-                onChange={e => setSyncLogFilterStatus(e.target.value as "all" | "SUCCESS" | "FAILED")}
-                className={getFormInputClass(false)}
-              >
-                <option value="all">Semua Status</option>
-                <option value="SUCCESS">Hanya Sukses</option>
-                <option value="FAILED">Hanya Gagal</option>
-              </select>
-            </div>
-
-            {filteredSyncLogs.length === 0 ? (
-              <EmptyState
-                icon={<CloudLightning className="w-5 h-5" />}
-                title="Belum Ada Log Sinkronisasi"
-                description={
-                  syncLogs.length === 0
-                    ? "Riwayat pengiriman data ke SI-NUSA akan muncul di sini setelah Anda menjalankan sinkronisasi."
-                    : "Tidak ada log yang cocok dengan filter pencarian."
+                      <Upload className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isImportingRdmIds
+                          ? "Memproses File..."
+                          : "Upload Template RDM (.xlsx / .csv / .json)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".xlsx,.csv,.json"
+                        multiple
+                        disabled={isImportingRdmIds}
+                        onChange={handleBulkImportRdmIds}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 }
               />
-            ) : (
-              <div className="overflow-x-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] max-h-[420px] overflow-y-auto">
-                <table className="w-full text-left text-[13px]">
-                  <thead className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] sticky top-0 z-10">
-                    <tr>
-                      <th className="py-3 px-3 font-semibold">Waktu</th>
-                      <th className="py-3 px-3 font-semibold">NISN / NIS</th>
-                      <th className="py-3 px-3 font-semibold">Nama Siswa</th>
-                      <th className="py-3 px-3 font-semibold">Kelas</th>
-                      <th className="py-3 px-3 text-center font-semibold">Mapel</th>
-                      <th className="py-3 px-3 text-center font-semibold">Status</th>
-                      <th className="py-3 px-3 font-semibold">Respon</th>
-                      <th className="py-3 px-3 text-center font-semibold">JSON</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--mcm-border)] bg-[var(--mcm-surface)]">
-                    {filteredSyncLogs.map(log => (
-                      <tr key={log.id} className="hover:bg-[var(--mcm-cream)]/50 transition-colors">
-                        <td className="py-2.5 px-3 font-mono text-[12px] tabular-nums text-[var(--mcm-text-muted)] whitespace-nowrap">
-                          {log.created_at}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[12px] tabular-nums whitespace-nowrap">
-                          <div>{log.student_nisn || "-"}</div>
-                          <div className="text-[11px] text-[var(--mcm-text-muted)]">NIS: {log.student_nis}</div>
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-[var(--mcm-text)] whitespace-nowrap">{log.student_name}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <Badge kind="count" tone="neutral">{log.class_name}</Badge>
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums">{log.total_grades}</td>
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <Badge kind="status" tone={log.status === "SUCCESS" ? "success" : "danger"}>
-                            {log.status === "SUCCESS" ? "Sukses" : "Gagal"}
-                          </Badge>
-                        </td>
-                        <td className="py-2.5 px-3 text-[12px] text-[var(--mcm-text-secondary)] max-w-xs truncate">
-                          {log.response_message}
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!log.payload_snapshot}
-                            onClick={() => log.payload_snapshot && setSelectedPayloadDetail(log.payload_snapshot)}
-                            leftIcon={<Code className="w-3.5 h-3.5" />}
-                          >
-                            JSON
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
 
-          <Card variant="default" className="space-y-4">
-            <CardHeader
-              title="Spesifikasi & Contoh Kode REST API SI-NUSA"
-              description="Token pada contoh kode otomatis disensor saat opsi tampilkan token nonaktif."
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleCopySnippet(activeDocSnippet)}
-                  leftIcon={copiedSnippet ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                >
-                  {copiedSnippet ? "Tersalin" : "Salin Kode"}
-                </Button>
-              }
-            />
-            <Tabs
-              ariaLabel="Bahasa contoh kode API"
-              activeId={activeApiDocTab}
-              onChange={id => setActiveApiDocTab(id as "laravel" | "express" | "curl" | "json")}
-              items={[
-                { id: "laravel", label: "Laravel (PHP)" },
-                { id: "express", label: "Express.js (Node)" },
-                { id: "curl", label: "cURL Tester" },
-                { id: "json", label: "Skema JSON" },
-              ]}
-            />
-            <div className="rounded-[var(--mcm-radius-sm)] overflow-hidden border border-[var(--mcm-border)] bg-slate-900 text-emerald-300 font-mono text-[12px] p-4 overflow-x-auto max-h-72">
-              <pre className="leading-relaxed">{activeDocSnippet}</pre>
-            </div>
-          </Card>
-        </div>
-      )}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[var(--mcm-text-secondary)]">
+                  <span>Progres Sinkronisasi ID Siswa ke Server D1</span>
+                  <span className="font-semibold tabular-nums">
+                    {rdmCoverage.missing === 0 && rdmCoverage.total > 0
+                      ? "Lengkap 100% — Siap Unduh 1 Klik"
+                      : `${rdmCoverage.missing} siswa belum memiliki ID Siswa RDM`}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={rdmCoverage.pct}
+                  tone={
+                    rdmCoverage.pct >= 100 && rdmCoverage.total > 0
+                      ? "success"
+                      : rdmCoverage.mapped > 0
+                      ? "warning"
+                      : "neutral"
+                  }
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3.5 py-2.5">
+                  <span className="text-[11.5px] text-[var(--mcm-text-muted)] block">Total Siswa</span>
+                  <span className="text-[20px] font-bold tabular-nums text-[var(--mcm-text)]">
+                    {rdmCoverage.total}
+                  </span>
+                </div>
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3.5 py-2.5">
+                  <span className="text-[11.5px] text-[var(--mcm-text-muted)] block">Sudah Terhubung</span>
+                  <span className="text-[20px] font-bold tabular-nums text-[var(--mcm-success-text)]">
+                    {rdmCoverage.mapped}
+                  </span>
+                </div>
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3.5 py-2.5">
+                  <span className="text-[11.5px] text-[var(--mcm-text-muted)] block">Belum Ada ID</span>
+                  <span className="text-[20px] font-bold tabular-nums text-[var(--mcm-warning-text)]">
+                    {rdmCoverage.missing}
+                  </span>
+                </div>
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface)] px-3.5 py-2.5">
+                  <span className="text-[11.5px] text-[var(--mcm-text-muted)] block">Rombel Lengkap</span>
+                  <span className="text-[20px] font-bold tabular-nums text-[var(--mcm-primary)]">
+                    {rdmCoverage.completedClasses}/{rdmCoverage.byClass.length}
+                  </span>
+                </div>
+              </div>
+
+              {showRdmGuide && (
+                <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] p-4 text-[12.5px] text-[var(--mcm-text-secondary)] space-y-2 leading-relaxed">
+                  <p className="font-semibold text-[var(--mcm-text)]">
+                    Cara Paling Cepat & Aman Sinkron ID Siswa RDM:
+                  </p>
+                  <ol className="list-decimal pl-5 space-y-1.5">
+                    <li>
+                      Masuk ke <code>rdm.mtsnusa.my.id</code>, unduh 1{" "}
+                      <strong>Template Nilai Sumatif</strong> (atau <strong>SAS</strong>) kosong per kelas — tidak perlu diisi nilai.
+                      Cukup 1 mapel saja per kelas karena ID Siswa identik di semua mapel.
+                    </li>
+                    <li>
+                      Klik tombol <strong>Upload Template RDM</strong> di atas lalu{" "}
+                      <strong>pilih semua file .xlsx sekaligus</strong> (Ctrl/Cmd + klik).
+                    </li>
+                    <li>
+                      Alternatif CSV/JSON: header <code>nis,nisn,rdm_id</code> atau JSON array{" "}
+                      <code>{`[{"nis":"240001","nisn":"0116848395","rdm_id":"..."}]`}</code>.
+                    </li>
+                  </ol>
+                  <p className="text-[11.5px] text-[var(--mcm-text-muted)]">
+                    Token hanya disimpan per madrasah di database server (D1) — kunci enkripsi RDM tetap aman di server RDM.
+                  </p>
+                </div>
+              )}
+            </Card>
+
+            {/* HASIL AUDIT UPLOAD TERAKHIR */}
+            {(rdmSyncSummary || rdmFileSummaries.length > 0 || rdmIdImportErrors.length > 0) && (
+              <Card variant="default" className="space-y-4">
+                <CardHeader
+                  title="Hasil Audit Upload Terakhir"
+                  description={
+                    rdmSyncSummary
+                      ? `${rdmSyncSummary.filesProcessed} file diproses • ${rdmSyncSummary.uniqueStudents} ID Siswa unik terbaca${
+                          typeof rdmSyncSummary.updated === "number"
+                            ? ` • ${rdmSyncSummary.updated} baru disimpan ke D1`
+                            : ""
+                        }${
+                          typeof rdmSyncSummary.skipped === "number" && rdmSyncSummary.skipped > 0
+                            ? ` • ${rdmSyncSummary.skipped} sudah sinkron`
+                            : ""
+                        }${
+                          typeof rdmSyncSummary.unmatched === "number" && rdmSyncSummary.unmatched > 0
+                            ? ` • ${rdmSyncSummary.unmatched} tidak cocok di ${config.jenjang}`
+                            : ""
+                        }`
+                      : "Periksa rincian file yang baru diunggah."
+                  }
+                  action={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setRdmFileSummaries([]);
+                        setRdmSyncSummary(null);
+                        setRdmIdImportErrors([]);
+                      }}
+                    >
+                      Tutup Laporan
+                    </Button>
+                  }
+                />
+
+                {rdmIdImportErrors.length > 0 && (
+                  <div className="rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-warning-border)] bg-[var(--mcm-warning-bg)] p-3 text-[12px] text-[var(--mcm-warning-text)] space-y-1">
+                    <p className="font-semibold">Beberapa file perlu dicek:</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {rdmIdImportErrors.slice(0, 10).map((err, i) => (
+                        <li key={i}>{err}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {rdmFileSummaries.length > 0 && (
+                  <div className="overflow-x-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] max-h-[320px] overflow-y-auto">
+                    <table className="w-full text-left text-[13px]">
+                      <thead className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] sticky top-0 z-10">
+                        <tr>
+                          <th className="py-2.5 px-3 font-semibold">Nama File</th>
+                          <th className="py-2.5 px-3 font-semibold">Kelas / Mapel</th>
+                          <th className="py-2.5 px-3 text-center font-semibold">Siswa</th>
+                          <th className="py-2.5 px-3 text-center font-semibold">ID Terbaca</th>
+                          <th className="py-2.5 px-3 text-center font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--mcm-border)] bg-[var(--mcm-surface)]">
+                        {rdmFileSummaries.map((f, idx) => (
+                          <tr key={`${f.name}-${idx}`}>
+                            <td className="py-2.5 px-3 font-mono text-[12px] text-[var(--mcm-text)] max-w-[260px] truncate" title={f.name}>
+                              {f.name}
+                            </td>
+                            <td className="py-2.5 px-3 text-[var(--mcm-text-secondary)]">{f.label}</td>
+                            <td className="py-2.5 px-3 text-center tabular-nums">{f.studentCount}</td>
+                            <td className="py-2.5 px-3 text-center font-semibold tabular-nums">{f.idCount}</td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                              <Badge
+                                kind="status"
+                                tone={f.status === "ok" ? "success" : f.status === "warning" ? "warning" : "danger"}
+                              >
+                                {f.status === "ok" ? "Terbaca" : f.status === "warning" ? "Sebagian" : "Gagal"}
+                              </Badge>
+                              {f.note && (
+                                <p className="text-[11px] text-[var(--mcm-text-muted)] mt-0.5 max-w-[220px] mx-auto whitespace-normal">
+                                  {f.note}
+                                </p>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {/* STATUS ID SISWA PER ROMBEL */}
+            <Card variant="default" className="space-y-4">
+              <CardHeader
+                title={
+                  <span className="inline-flex items-center gap-2 flex-wrap">
+                    <span>Status ID Siswa per Rombel</span>
+                    <Badge kind="count" tone="neutral">
+                      {rdmCoverage.completedClasses}/{rdmCoverage.byClass.length} Lengkap
+                    </Badge>
+                  </span>
+                }
+                description="Pantau rombel mana saja yang masih membutuhkan unggahan template kosong RDM."
+              />
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-[var(--mcm-border)]">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Cari kelas (contoh: IX-A, VII-B)..."
+                    value={rdmClassSearch}
+                    onChange={(e) => setRdmClassSearch(e.target.value)}
+                    className={getFormInputClass(false, "pl-9")}
+                  />
+                </div>
+                <Tabs
+                  ariaLabel="Filter status ID Siswa per rombel"
+                  activeId={rdmClassFilter}
+                  onChange={(id) => setRdmClassFilter(id as "all" | "missing" | "done")}
+                  items={[
+                    { id: "all", label: `Semua (${rdmCoverage.byClass.length})` },
+                    {
+                      id: "missing",
+                      label: `Belum (${rdmCoverage.byClass.filter((c) => c.missing > 0).length})`,
+                    },
+                    { id: "done", label: `Lengkap (${rdmCoverage.completedClasses})` },
+                  ]}
+                />
+              </div>
+
+              {filteredClasses.length === 0 ? (
+                <EmptyState
+                  icon={<FileSpreadsheet className="w-5 h-5" />}
+                  title="Tidak Ada Rombel yang Cocok"
+                  description="Ubah kata kunci pencarian atau filter status di atas."
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)] max-h-[480px] overflow-y-auto">
+                  <table className="w-full text-left text-[13px]">
+                    <thead className="bg-[var(--mcm-surface-muted)] text-[var(--mcm-text-secondary)] border-b border-[var(--mcm-border)] sticky top-0 z-10">
+                      <tr>
+                        <th className="py-2.5 px-3 font-semibold">Kelas</th>
+                        <th className="py-2.5 px-3 text-center font-semibold">Total</th>
+                        <th className="py-2.5 px-3 text-center font-semibold">Sudah Ada ID</th>
+                        <th className="py-2.5 px-3 text-center font-semibold">Belum Ada ID</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[140px]">Progres</th>
+                        <th className="py-2.5 px-3 text-center font-semibold">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--mcm-border)] bg-[var(--mcm-surface)]">
+                      {filteredClasses.map((row) => (
+                        <tr key={row.kelas} className="hover:bg-[var(--mcm-cream)]/50 transition-colors">
+                          <td className="py-2.5 px-3 font-semibold text-[var(--mcm-text)] whitespace-nowrap">
+                            Kelas {row.kelas}
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">{row.total}</td>
+                          <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-[var(--mcm-success-text)]">
+                            {row.mapped}
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums text-[var(--mcm-warning-text)]">
+                            {row.missing}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1">
+                                <ProgressBar
+                                  value={row.pct}
+                                  tone={
+                                    row.total > 0 && row.missing === 0
+                                      ? "success"
+                                      : row.mapped > 0
+                                      ? "warning"
+                                      : "neutral"
+                                  }
+                                />
+                              </div>
+                              <span className="text-[12px] font-semibold tabular-nums w-9 text-right">
+                                {row.pct}%
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <Badge
+                              kind="status"
+                              tone={
+                                row.total > 0 && row.missing === 0
+                                  ? "success"
+                                  : row.mapped > 0
+                                  ? "warning"
+                                  : "neutral"
+                              }
+                            >
+                              {row.total > 0 && row.missing === 0
+                                ? "Siap RDM"
+                                : row.mapped > 0
+                                ? "Sebagian"
+                                : "Belum"}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* GLOBAL CONFIRM DIALOG (HAPUS / TIMPA DATA) */}
       <ConfirmDialog
@@ -6200,75 +5968,6 @@ app.listen(3000, () => console.log('SI-NUSA receiver running on port 3000'));`;
         }}
         onCancel={() => setRestoreBackupState(null)}
       />
-
-      {/* MODAL INSPECTOR JSON PAYLOAD */}
-      {(selectedPayloadDetail || previewSamplePayload) && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <Card variant="default" padded={false} className="max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="p-4 border-b border-[var(--mcm-border)] bg-[var(--mcm-cream)] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <Code className="w-5 h-5 text-[var(--mcm-primary)] shrink-0" />
-                <h3 className="font-semibold text-[var(--mcm-text)] text-[15px] truncate">
-                  {selectedPayloadDetail
-                    ? `Snapshot JSON: ${selectedPayloadDetail.student.name} (${selectedPayloadDetail.student.class_name})`
-                    : "Pratinjau Format Data REST API SI-NUSA"}
-                </h3>
-              </div>
-              <button
-                type="button"
-                aria-label="Tutup pratinjau JSON"
-                onClick={() => {
-                  setSelectedPayloadDetail(null);
-                  setPreviewSamplePayload(null);
-                }}
-                className="min-w-[44px] min-h-[44px] -mr-2 rounded-[var(--mcm-radius-sm)] text-[var(--mcm-text-muted)] hover:bg-[var(--mcm-surface-muted)] hover:text-[var(--mcm-text)] flex items-center justify-center transition-colors shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 overflow-y-auto font-mono text-[12px] flex-1 bg-slate-900 text-emerald-300">
-              <pre className="whitespace-pre-wrap break-words leading-relaxed">
-                {JSON.stringify(selectedPayloadDetail || previewSamplePayload, null, 2)}
-              </pre>
-            </div>
-
-            <div className="p-4 border-t border-[var(--mcm-border)] bg-[var(--mcm-surface-muted)] flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[12px] text-[var(--mcm-text-muted)]">
-                Format standar integrasi sinkronisasi nilai rapor madrasah ke SI-NUSA.
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leftIcon={<Copy className="w-4 h-4" />}
-                  onClick={() => {
-                    const text = JSON.stringify(selectedPayloadDetail || previewSamplePayload, null, 2);
-                    navigator.clipboard.writeText(text);
-                    setMessage({ type: "success", text: "Format JSON berhasil disalin ke papan klip." });
-                  }}
-                >
-                  Salin JSON
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSelectedPayloadDetail(null);
-                    setPreviewSamplePayload(null);
-                  }}
-                >
-                  Tutup
-                </Button>
-              </div>
-            </div>
-          </Card>
-        </div>
-      )}
 
       {/* MODAL CETAK DATA AKUN GURU (PDF A4 — di-render via Portal ke document.body agar cetak utuh) */}
       <CetakDataGuruModal

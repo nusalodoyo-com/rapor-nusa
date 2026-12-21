@@ -214,6 +214,7 @@ export interface D1SyncResult {
   skipped?: boolean;
   status?: number;
   message?: string;
+  data?: unknown;
 }
 
 const d1ConfirmedNilaiByMadrasah = new Map<MadrasahId, Map<string, NilaiMapelItem>>();
@@ -350,7 +351,7 @@ function syncD1(
         })
       );
     }
-    return { ok: true, status: res.status ?? 200, message: res.message };
+    return { ok: true, status: res.status ?? 200, message: res.message, data: res.data };
   });
 }
 
@@ -5356,4 +5357,75 @@ export function evaluateStudentKKTP(
   config?: KKTPConfig
 ): StudentKKTPEvaluation {
   return evaluateKKTPScore(score, config);
+}
+
+/**
+ * Ambil peta NIS/NISN -> ID Siswa RDM terenkripsi dari data siswa madrasah (hasil hidrasi D1).
+ */
+export function getRdmIdMapByMadrasah(madrasahId: MadrasahId): Record<string, string> {
+  const map: Record<string, string> = {};
+  const siswaList = getAllSiswa(madrasahId);
+  for (const s of siswaList) {
+    const idVal = (s.rdm_id || "").trim();
+    if (!idVal) continue;
+    const nis = (s.nis || "").trim();
+    const nisn = (s.nisn || "").trim();
+    if (nis) map[nis] = idVal;
+    if (nisn) map[nisn] = idVal;
+  }
+  return map;
+}
+
+/**
+ * Simpan token ID Siswa RDM ke memoryStore + Cloudflare D1 (/api/rdm-ids) secara aman & idempoten.
+ * Hanya mengirim entri yang benar-benar baru / berubah.
+ */
+export function saveRdmIdsToServer(
+  madrasahId: MadrasahId,
+  entries: Record<string, string>
+): Promise<D1SyncResult> {
+  const keys = getStorageKeys(madrasahId);
+  const siswaList = getAllSiswa(madrasahId);
+  const changed: Record<string, string> = {};
+  const matchedInputKeys = new Set<string>();
+  let mutated = false;
+
+  const updated = siswaList.map((s) => {
+    const nis = (s.nis || "").trim();
+    const nisn = (s.nisn || "").trim();
+    if (nis && entries[nis]) matchedInputKeys.add(nis);
+    if (nisn && entries[nisn]) matchedInputKeys.add(nisn);
+    const nextId = (entries[nis] || entries[nisn] || "").trim();
+    if (nextId && nextId !== (s.rdm_id || "").trim()) {
+      mutated = true;
+      // Kirim 1 kunci per siswa (NIS prioritas, fallback NISN) agar payload ringkas
+      const primaryKey = nis || nisn;
+      if (primaryKey) changed[primaryKey] = nextId;
+      return { ...s, rdm_id: nextId };
+    }
+    return s;
+  });
+
+  if (mutated) {
+    setStoreData(keys.SISWA, updated);
+    invalidateQueryCache(madrasahId);
+  }
+
+  // Sertakan kunci yang belum ada di cache lokal agar server tetap bisa mencocokkan bila baru disinkronkan
+  for (const [k, v] of Object.entries(entries)) {
+    const ck = k.trim();
+    const cv = v.trim();
+    if (ck && cv && !matchedInputKeys.has(ck) && !changed[ck]) {
+      changed[ck] = cv;
+    }
+  }
+
+  if (Object.keys(changed).length === 0) {
+    return Promise.resolve({ ok: true, skipped: true });
+  }
+
+  return syncD1("POST", "/api/rdm-ids", {
+    madrasah_id: madrasahId,
+    entries: changed,
+  });
 }

@@ -19,6 +19,7 @@ import {
 import { NilaiMapelItem, BobotNilai, MadrasahId } from "@/types";
 import TemplateGuideVisual from "./TemplateGuideVisual";
 import { parseExcelUpload } from "@/lib/excel/excelHandler";
+import { saveRdmIdsToServer } from "@/lib/storage";
 import {
   computeImportDiff,
   applyImportDiff,
@@ -98,8 +99,11 @@ export default function ImportNilaiModal({
     setLoading(true);
 
     try {
-      const res = await parseExcelUpload(selectedFile, "mapel");
+      const res = await parseExcelUpload(selectedFile, "mapel", madrasahId);
       const parsedRows = res.dataMapel || [];
+      if (res.discoveredRdmIds && Object.keys(res.discoveredRdmIds).length > 0) {
+        void saveRdmIdsToServer(madrasahId, res.discoveredRdmIds);
+      }
 
       if (parsedRows.length === 0) {
         throw new Error("File Excel tidak memuat baris data siswa yang valid.");
