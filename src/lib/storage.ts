@@ -32,6 +32,11 @@ import {
   SyncLogItem,
   KKTPConfig,
   MapelDetail,
+  StudentStatus,
+  StudentClassHistory,
+  StudentLifecycleBatch,
+  StudentPromotionItem,
+  StudentStatusCounts,
 } from "@/types";
 import {
   SCHOOL_CONFIGS,
@@ -142,6 +147,9 @@ function getStorageKeys(madrasahId: MadrasahId) {
     SYNC_LOGS_SEEDED: `rapor_nusa_${madrasahId}_sync_logs_seeded_v1`,
     INTEGRATION: `rapor_nusa_${madrasahId}_api_integration_config_v2`,
     KKTP: `rapor_nusa_${madrasahId}_kktp_v1`,
+    SISWA_LIFECYCLE: `rapor_nusa_${madrasahId}_siswa_lifecycle_v1`,
+    STUDENT_HISTORY: `rapor_nusa_${madrasahId}_student_history_v1`,
+    LIFECYCLE_BATCHES: `rapor_nusa_${madrasahId}_lifecycle_batches_v1`,
   };
 }
 
@@ -524,12 +532,37 @@ function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<strin
 
   const siswaRaw = rawPayload.students || rawPayload.siswa;
   if (Array.isArray(siswaRaw) && siswaRaw.length > 0) {
-    setStoreData(
-      keys.SISWA,
-      siswaRaw.map((s: any) => ({
+    const mapped = siswaRaw.map((s: any) => ({
+      ...s,
+      madrasah_id: mid,
+      kelas: normalizeKelasName(s.kelas || ""),
+      status: (s.status || "aktif") as StudentStatus,
+      kelas_terakhir: s.kelas_terakhir ? normalizeKelasName(s.kelas_terakhir) : normalizeKelasName(s.kelas || ""),
+    }));
+    const activeOnly = mapped.filter((s: Siswa) => !s.status || s.status === "aktif");
+    const nonActive = mapped.filter((s: Siswa) => s.status && s.status !== "aktif");
+    setStoreData(keys.SISWA, activeOnly);
+    if (Array.isArray(rawPayload.siswa_lifecycle)) {
+      const serverNonActive = rawPayload.siswa_lifecycle.map((s: any) => ({
         ...s,
         madrasah_id: mid,
         kelas: normalizeKelasName(s.kelas || ""),
+        kelas_terakhir: s.kelas_terakhir ? normalizeKelasName(s.kelas_terakhir) : normalizeKelasName(s.kelas || ""),
+      }));
+      setStoreData(keys.SISWA_LIFECYCLE, serverNonActive);
+    } else if (nonActive.length > 0) {
+      setStoreData(keys.SISWA_LIFECYCLE, nonActive);
+    } else {
+      setStoreData(keys.SISWA_LIFECYCLE, []);
+    }
+  } else if (Array.isArray(rawPayload.siswa_lifecycle)) {
+    setStoreData(
+      keys.SISWA_LIFECYCLE,
+      rawPayload.siswa_lifecycle.map((s: any) => ({
+        ...s,
+        madrasah_id: mid,
+        kelas: normalizeKelasName(s.kelas || ""),
+        kelas_terakhir: s.kelas_terakhir ? normalizeKelasName(s.kelas_terakhir) : normalizeKelasName(s.kelas || ""),
       }))
     );
   }
@@ -2945,14 +2978,68 @@ export function getDropdownOptions(madrasahId: MadrasahId) {
   };
 }
 
-export function getAllSiswa(madrasahId: MadrasahId): Siswa[] {
+function getLifecycleStatusLabel(status?: StudentStatus): string {
+  if (status === "lulus") return "Alumni (Lulus)";
+  if (status === "mutasi_keluar") return "Mutasi Keluar";
+  if (status === "terhapus") return "Arsip Terhapus";
+  return "Aktif";
+}
+
+function getAllActiveRaw(madrasahId: MadrasahId): Siswa[] {
   const keys = getStorageKeys(madrasahId);
   const defSiswa = madrasahId === "mts" ? SEED_SISWA_MTS : SEED_SISWA_MA;
   const list = getStoreData<Siswa[]>(keys.SISWA, defSiswa);
-  return list.map((s) => ({
-    ...s,
-    kelas: normalizeKelasName(s.kelas),
-  }));
+  return list
+    .filter((s) => !s.status || s.status === "aktif")
+    .map((s) => ({
+      ...s,
+      kelas: normalizeKelasName(s.kelas),
+      status: "aktif" as StudentStatus,
+      kelas_terakhir: s.kelas_terakhir ? normalizeKelasName(s.kelas_terakhir) : normalizeKelasName(s.kelas),
+    }));
+}
+
+export function getAllSiswa(madrasahId: MadrasahId): Siswa[] {
+  return getAllActiveRaw(madrasahId);
+}
+
+export function getSiswaLifecycle(madrasahId: MadrasahId): Siswa[] {
+  const keys = getStorageKeys(madrasahId);
+  const list = getStoreData<Siswa[]>(keys.SISWA_LIFECYCLE, []);
+  return list
+    .filter((s) => s.status && s.status !== "aktif")
+    .map((s) => ({
+      ...s,
+      kelas: normalizeKelasName(s.kelas || s.kelas_terakhir || ""),
+      kelas_terakhir: normalizeKelasName(s.kelas_terakhir || s.kelas || ""),
+    }));
+}
+
+export function getAllSiswaIncludingLifecycle(madrasahId: MadrasahId): Siswa[] {
+  return [...getAllActiveRaw(madrasahId), ...getSiswaLifecycle(madrasahId)];
+}
+
+export function getSiswaStatusCounts(madrasahId: MadrasahId): StudentStatusCounts {
+  const aktif = getAllActiveRaw(madrasahId).length;
+  const lc = getSiswaLifecycle(madrasahId);
+  return {
+    aktif,
+    lulus: lc.filter((s) => s.status === "lulus").length,
+    mutasi_keluar: lc.filter((s) => s.status === "mutasi_keluar").length,
+    terhapus: lc.filter((s) => s.status === "terhapus").length,
+  };
+}
+
+function appendLocalStudentHistory(madrasahId: MadrasahId, entry: Omit<StudentClassHistory, "id" | "madrasah_id" | "created_at">): void {
+  const keys = getStorageKeys(madrasahId);
+  const hist = getStoreData<StudentClassHistory[]>(keys.STUDENT_HISTORY, []);
+  hist.unshift({
+    ...entry,
+    id: `sch-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    madrasah_id: madrasahId,
+    created_at: new Date().toISOString(),
+  });
+  setStoreData(keys.STUDENT_HISTORY, hist);
 }
 
 export function addSiswa(
@@ -2960,14 +3047,22 @@ export function addSiswa(
   siswa: Omit<Siswa, "id" | "madrasah_id">
 ): { success: boolean; message: string; siswa?: Siswa } {
   const keys = getStorageKeys(madrasahId);
-  const list = getAllSiswa(madrasahId);
+  const list = getAllActiveRaw(madrasahId);
   const cleanNis = siswa.nis.trim();
   if (!cleanNis || !siswa.nama_siswa.trim() || !siswa.kelas.trim()) {
     return { success: false, message: "NIS, Nama Siswa, dan Kelas wajib diisi!" };
   }
   if (list.some((s) => s.nis.trim() === cleanNis)) {
-    return { success: false, message: `NIS "${cleanNis}" sudah terdaftar!` };
+    return { success: false, message: `NIS "${cleanNis}" sudah terdaftar pada siswa aktif!` };
   }
+  const existingArchived = getSiswaLifecycle(madrasahId).find((s) => s.nis.trim() === cleanNis);
+  if (existingArchived) {
+    return {
+      success: false,
+      message: `NIS "${cleanNis}" milik ${existingArchived.nama_siswa} (${getLifecycleStatusLabel(existingArchived.status)}). Gunakan menu Mutasi & Restore atau Data Alumni untuk memulihkan.`,
+    };
+  }
+  const normalizedKelas = normalizeKelasName(siswa.kelas);
   const newSiswa: Siswa = {
     ...siswa,
     id: `${madrasahId}-s-${cleanNis}-${Date.now()}`,
@@ -2975,11 +3070,24 @@ export function addSiswa(
     nis: cleanNis,
     nisn: (siswa.nisn || "").trim(),
     nama_siswa: siswa.nama_siswa.trim().toUpperCase(),
-    kelas: normalizeKelasName(siswa.kelas),
+    kelas: normalizedKelas,
+    kelas_terakhir: normalizedKelas,
     jenis_kelamin: siswa.jenis_kelamin || "L",
+    status: "aktif",
   };
   list.push(newSiswa);
   setStoreData(keys.SISWA, list);
+  const activePeriod = getActivePeriod(madrasahId);
+  appendLocalStudentHistory(madrasahId, {
+    student_id: newSiswa.id,
+    nis: newSiswa.nis,
+    tahun_ajaran: activePeriod.tahun,
+    semester: activePeriod.semester,
+    kelas_tujuan: normalizedKelas,
+    status_sesudah: "aktif",
+    event_type: "masuk_baru",
+    alasan: "Penambahan siswa baru",
+  });
   invalidateQueryCache(madrasahId);
   syncD1("POST", "/api/siswa", newSiswa);
   return { success: true, message: `Siswa ${newSiswa.nama_siswa} berhasil ditambahkan!`, siswa: newSiswa };
@@ -2990,7 +3098,7 @@ export function updateSiswa(
   siswa: Siswa
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
-  const list = getAllSiswa(madrasahId);
+  const list = getAllActiveRaw(madrasahId);
   const idx = list.findIndex((s) => s.id === siswa.id);
   if (idx < 0) return { success: false, message: "Siswa tidak ditemukan!" };
 
@@ -2999,12 +3107,15 @@ export function updateSiswa(
     return { success: false, message: `NIS "${cleanNis}" sudah digunakan oleh siswa lain!` };
   }
 
+  const normalizedKelas = normalizeKelasName(siswa.kelas);
   list[idx] = {
     ...list[idx],
     ...siswa,
     nis: cleanNis,
     nama_siswa: siswa.nama_siswa.trim(),
-    kelas: normalizeKelasName(siswa.kelas),
+    kelas: normalizedKelas,
+    kelas_terakhir: normalizedKelas,
+    status: "aktif",
   };
   setStoreData(keys.SISWA, list);
   invalidateQueryCache(madrasahId);
@@ -3012,20 +3123,499 @@ export function updateSiswa(
   return { success: true, message: `Data siswa ${list[idx].nama_siswa} berhasil diperbarui!` };
 }
 
+export interface SoftDeleteSiswaOptions {
+  mode?: "mutasi_keluar" | "terhapus";
+  alasan?: string;
+  tanggal_keluar?: string;
+  sekolah_tujuan?: string;
+}
+
 export function deleteSiswa(
   madrasahId: MadrasahId,
-  siswaId: string
+  siswaId: string,
+  options?: SoftDeleteSiswaOptions
 ): { success: boolean; message: string } {
   const keys = getStorageKeys(madrasahId);
-  const list = getAllSiswa(madrasahId);
-  const next = list.filter((s) => s.id !== siswaId);
-  if (next.length === list.length) {
+  const list = getAllActiveRaw(madrasahId);
+  const target = list.find((s) => s.id === siswaId);
+  if (!target) {
     return { success: false, message: "Siswa tidak ditemukan!" };
   }
-  setStoreData(keys.SISWA, next);
+
+  const mode = options?.mode === "terhapus" ? "terhapus" : "mutasi_keluar";
+  const tanggalKeluar = options?.tanggal_keluar?.trim() || new Date().toISOString().slice(0, 10);
+  const alasan =
+    options?.alasan?.trim() ||
+    (mode === "terhapus" ? "Dihapus dari daftar aktif (dapat dipulihkan)" : "Mutasi keluar");
+  const sekolahTujuan = options?.sekolah_tujuan?.trim() || undefined;
+
+  const archived: Siswa = {
+    ...target,
+    status: mode,
+    kelas_terakhir: target.kelas,
+    tanggal_keluar: tanggalKeluar,
+    alasan_keluar: alasan,
+    sekolah_tujuan: sekolahTujuan,
+    deleted_at: new Date().toISOString(),
+  };
+
+  setStoreData(keys.SISWA, list.filter((s) => s.id !== siswaId));
+  const lc = getSiswaLifecycle(madrasahId).filter((s) => s.id !== siswaId);
+  lc.unshift(archived);
+  setStoreData(keys.SISWA_LIFECYCLE, lc);
+
+  const activePeriod = getActivePeriod(madrasahId);
+  appendLocalStudentHistory(madrasahId, {
+    student_id: target.id,
+    nis: target.nis,
+    tahun_ajaran: activePeriod.tahun,
+    semester: activePeriod.semester,
+    kelas_asal: target.kelas,
+    kelas_tujuan: target.kelas,
+    status_sebelum: "aktif",
+    status_sesudah: mode,
+    event_type: mode === "terhapus" ? "hapus_lunak" : "mutasi_keluar",
+    alasan,
+    catatan: sekolahTujuan ? `Sekolah tujuan: ${sekolahTujuan}` : undefined,
+  });
+
   invalidateQueryCache(madrasahId);
-  syncD1("DELETE", "/api/siswa", { madrasah_id: madrasahId, id: siswaId });
-  return { success: true, message: "Data siswa berhasil dihapus." };
+  syncD1("DELETE", "/api/siswa", {
+    madrasah_id: madrasahId,
+    id: siswaId,
+    mode,
+    alasan,
+    tanggal_keluar: tanggalKeluar,
+    sekolah_tujuan: sekolahTujuan,
+  });
+
+  return {
+    success: true,
+    message:
+      mode === "terhapus"
+        ? `Siswa ${target.nama_siswa} dipindahkan ke arsip Terhapus dan dapat dipulihkan kapan saja.`
+        : `Siswa ${target.nama_siswa} dicatat sebagai Mutasi Keluar. Seluruh nilai & rapor tetap tersimpan.`,
+  };
+}
+
+export async function restoreSiswa(
+  madrasahId: MadrasahId,
+  siswaId: string,
+  kelasTujuan?: string,
+  alasan?: string
+): Promise<{ success: boolean; message: string }> {
+  const keys = getStorageKeys(madrasahId);
+  const lc = getSiswaLifecycle(madrasahId);
+  const target = lc.find((s) => s.id === siswaId);
+  if (!target) {
+    return { success: false, message: "Data siswa arsip tidak ditemukan!" };
+  }
+  const finalKelas = normalizeKelasName(kelasTujuan || target.kelas_terakhir || target.kelas);
+  const finalAlasan = alasan?.trim() || "Pemulihan data siswa ke daftar aktif";
+
+  if (isD1Configured) {
+    const res = await d1Client.post("/api/siswa/restore", {
+      madrasah_id: madrasahId,
+      id: siswaId,
+      kelas_tujuan: finalKelas,
+      alasan: finalAlasan,
+    });
+    if (!res.success) {
+      return { success: false, message: res.message || "Gagal memulihkan siswa di server." };
+    }
+  }
+
+  const restored: Siswa = {
+    ...target,
+    status: "aktif",
+    kelas: finalKelas,
+    kelas_terakhir: finalKelas,
+    deleted_at: undefined,
+    deleted_by: undefined,
+    alasan_keluar: undefined,
+    tanggal_keluar: undefined,
+  };
+  const active = getAllActiveRaw(madrasahId).filter((s) => s.id !== siswaId);
+  active.push(restored);
+  setStoreData(keys.SISWA, active);
+  setStoreData(keys.SISWA_LIFECYCLE, lc.filter((s) => s.id !== siswaId));
+
+  const activePeriod = getActivePeriod(madrasahId);
+  appendLocalStudentHistory(madrasahId, {
+    student_id: target.id,
+    nis: target.nis,
+    tahun_ajaran: activePeriod.tahun,
+    semester: activePeriod.semester,
+    kelas_asal: target.kelas_terakhir || target.kelas,
+    kelas_tujuan: finalKelas,
+    status_sebelum: target.status,
+    status_sesudah: "aktif",
+    event_type: "restore",
+    alasan: finalAlasan,
+  });
+
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: `Siswa ${target.nama_siswa} berhasil dipulihkan ke Kelas ${finalKelas}.` };
+}
+
+export interface StudentHistoryPayload {
+  student: Siswa;
+  history: StudentClassHistory[];
+  period_summaries: Array<{ tahun_ajaran: string; semester: string; mapel_count: number; rata_na: number | null }>;
+  rapor_records: Array<{ tahun_ajaran: string; semester: string; kelas?: string; sakit: number; izin: number; tanpa_keterangan: number; keputusan: string; catatan_wali?: string }>;
+}
+
+export async function fetchStudentHistory(
+  madrasahId: MadrasahId,
+  studentId: string
+): Promise<{ success: boolean; data?: StudentHistoryPayload; message?: string }> {
+  if (isD1Configured) {
+    const res = await d1Client.get<StudentHistoryPayload>("/api/siswa/history", {
+      madrasah_id: madrasahId,
+      student_id: studentId,
+    });
+    if (res.success && res.data) {
+      return { success: true, data: res.data };
+    }
+  }
+  const student = getAllSiswaIncludingLifecycle(madrasahId).find((s) => s.id === studentId || s.nis === studentId);
+  if (!student) return { success: false, message: "Data siswa tidak ditemukan." };
+  const keys = getStorageKeys(madrasahId);
+  const localHist = getStoreData<StudentClassHistory[]>(keys.STUDENT_HISTORY, [])
+    .filter((h) => h.student_id === student.id || h.nis === student.nis);
+  const allNilai = getStoreData<NilaiMapelItem[]>(keys.NILAI, []).filter((n) => n.nis === student.nis);
+  const byPeriod = new Map<string, { tahun_ajaran: string; semester: string; scores: number[]; count: number }>();
+  for (const n of allNilai) {
+    const ta = n.tahun_ajaran || getActivePeriod(madrasahId).tahun;
+    const sem = n.semester || getActivePeriod(madrasahId).semester;
+    const pk = `${ta}::${sem}`;
+    const b = byPeriod.get(pk) || { tahun_ajaran: ta, semester: sem, scores: [], count: 0 };
+    b.count++;
+    if (n.nilai_akhir && n.nilai_akhir > 0) b.scores.push(n.nilai_akhir);
+    byPeriod.set(pk, b);
+  }
+  const raporAll = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, [])
+    .filter((r) => r.nis === student.nis)
+    .map((r) => ({
+      tahun_ajaran: r.tahun_ajaran || getActivePeriod(madrasahId).tahun,
+      semester: r.semester || getActivePeriod(madrasahId).semester,
+      kelas: (r as RaporWaliItem & { kelas?: string }).kelas,
+      sakit: r.sakit,
+      izin: r.izin,
+      tanpa_keterangan: r.tanpa_keterangan,
+      keputusan: r.keputusan,
+      catatan_wali: r.catatan_wali,
+    }));
+  return {
+    success: true,
+    data: {
+      student,
+      history: localHist,
+      period_summaries: Array.from(byPeriod.values()).map((p) => ({
+        tahun_ajaran: p.tahun_ajaran,
+        semester: p.semester,
+        mapel_count: p.count,
+        rata_na: p.scores.length > 0 ? Math.round((p.scores.reduce((a, b) => a + b, 0) / p.scores.length) * 10) / 10 : null,
+      })),
+      rapor_records: raporAll,
+    },
+  };
+}
+
+export async function pindahKelasSiswa(
+  madrasahId: MadrasahId,
+  params: {
+    student_ids: string[];
+    kelas_tujuan: string;
+    alasan: string;
+    carry_grades?: boolean;
+    tahun_ajaran?: string;
+    semester?: string;
+  }
+): Promise<{ success: boolean; message: string; moved?: number }> {
+  const kelasTujuan = normalizeKelasName(params.kelas_tujuan);
+  const carryGrades = params.carry_grades !== false;
+  const activePeriod = getActivePeriod(madrasahId);
+  const tahun = params.tahun_ajaran || activePeriod.tahun;
+  const semester = params.semester || activePeriod.semester;
+
+  if (isD1Configured) {
+    const res = await d1Client.post<{ moved?: number }>("/api/siswa/pindah-kelas", {
+      madrasah_id: madrasahId,
+      student_ids: params.student_ids,
+      kelas_tujuan: kelasTujuan,
+      alasan: params.alasan,
+      carry_grades: carryGrades,
+      tahun_ajaran: tahun,
+      semester,
+    });
+    if (!res.success) {
+      return { success: false, message: res.message || "Gagal memindahkan siswa di server." };
+    }
+  }
+
+  const keys = getStorageKeys(madrasahId);
+  const active = getAllActiveRaw(madrasahId);
+  const idSet = new Set(params.student_ids);
+  const movedNis = new Set<string>();
+  let moved = 0;
+
+  const updated = active.map((s) => {
+    if (!idSet.has(s.id) || isSameKelas(s.kelas, kelasTujuan)) return s;
+    moved++;
+    movedNis.add(s.nis);
+    appendLocalStudentHistory(madrasahId, {
+      student_id: s.id,
+      nis: s.nis,
+      tahun_ajaran: tahun,
+      semester,
+      kelas_asal: s.kelas,
+      kelas_tujuan: kelasTujuan,
+      status_sebelum: "aktif",
+      status_sesudah: "aktif",
+      event_type: "pindah_kelas",
+      alasan: params.alasan,
+    });
+    return { ...s, kelas: kelasTujuan, kelas_terakhir: kelasTujuan };
+  });
+  setStoreData(keys.SISWA, updated);
+
+  if (carryGrades && movedNis.size > 0) {
+    const rapor = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+    setStoreData(
+      keys.RAPOR_WALI,
+      rapor.map((r) =>
+        movedNis.has(r.nis) && (r.tahun_ajaran || tahun) === tahun && (r.semester || semester) === semester
+          ? { ...r, kelas: kelasTujuan }
+          : r
+      )
+    );
+    const ekskul = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, []);
+    setStoreData(
+      keys.NILAI_EKSKUL,
+      ekskul.map((e) =>
+        movedNis.has(e.nis) && (e.tahun_ajaran || tahun) === tahun && (e.semester || semester) === semester
+          ? { ...e, kelas: kelasTujuan }
+          : e
+      )
+    );
+  }
+
+  invalidateQueryCache(madrasahId);
+  return { success: true, moved, message: `${moved} siswa berhasil dipindahkan ke Kelas ${kelasTujuan}.` };
+}
+
+export function getDefaultNextKelas(kelas: string, madrasahId: MadrasahId): { action: "naik_kelas" | "lulus"; targetKelas: string } {
+  const norm = normalizeKelasName(kelas);
+  const tingkat = getTingkatFromKelas(norm);
+  if (madrasahId === "mts") {
+    if (tingkat === 7) return { action: "naik_kelas", targetKelas: norm.replace(/^VII\b/i, "VIII").replace(/^7/, "VIII-") };
+    if (tingkat === 8) return { action: "naik_kelas", targetKelas: norm.replace(/^VIII\b/i, "IX").replace(/^8/, "IX-") };
+    if (tingkat === 9) return { action: "lulus", targetKelas: norm };
+  } else {
+    if (tingkat === 10) return { action: "naik_kelas", targetKelas: norm.replace(/^X\b/i, "XI") };
+    if (tingkat === 11) return { action: "naik_kelas", targetKelas: norm.replace(/^XI\b/i, "XII") };
+    if (tingkat === 12) return { action: "lulus", targetKelas: norm };
+  }
+  return { action: "naik_kelas", targetKelas: norm };
+}
+
+export async function previewNaikKelas(
+  madrasahId: MadrasahId,
+  params: { source_tahun: string; source_semester: string; target_tahun: string; class_mapping?: Record<string, string> }
+): Promise<{
+  success: boolean;
+  items: StudentPromotionItem[];
+  already_applied?: { id: string; created_at?: string; affected_count?: number } | null;
+  message?: string;
+}> {
+  if (isD1Configured) {
+    const res = await d1Client.post<{
+      items: StudentPromotionItem[];
+      already_applied?: { id: string; created_at?: string; affected_count?: number } | null;
+    }>("/api/siswa/naik-kelas/preview", {
+      madrasah_id: madrasahId,
+      ...params,
+    });
+    if (res.success && res.data && Array.isArray(res.data.items)) {
+      return { success: true, items: res.data.items, already_applied: res.data.already_applied || null };
+    }
+  }
+  const active = getAllActiveRaw(madrasahId);
+  const keys = getStorageKeys(madrasahId);
+  const rapor = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, []);
+  const keputusanMap = new Map<string, string>();
+  for (const r of rapor) {
+    if (r.tahun_ajaran === params.source_tahun && r.semester === params.source_semester) {
+      keputusanMap.set(r.nis, r.keputusan);
+    }
+  }
+  const items: StudentPromotionItem[] = active.map((s) => {
+    const rec = getDefaultNextKelas(s.kelas, madrasahId);
+    const keputusan = keputusanMap.get(s.nis) || "-";
+    let action: StudentPromotionItem["action"] = rec.action;
+    let target = (params.class_mapping && params.class_mapping[s.kelas]) || rec.targetKelas;
+    if (keputusan === "Tinggal Kelas") {
+      action = "tinggal_kelas";
+      target = s.kelas;
+    } else if (keputusan === "Tidak Lulus") {
+      action = "tidak_lulus";
+      target = s.kelas;
+    } else if (rec.action === "lulus") {
+      action = "lulus";
+      target = s.kelas;
+    }
+    return {
+      student_id: s.id,
+      nis: s.nis,
+      nama_siswa: s.nama_siswa,
+      kelas_asal: s.kelas,
+      kelas_tujuan: normalizeKelasName(target),
+      action,
+      keputusan_wali: keputusan,
+    };
+  });
+  return { success: true, items, already_applied: null };
+}
+
+export async function executeNaikKelas(
+  madrasahId: MadrasahId,
+  params: {
+    source_tahun: string;
+    source_semester: string;
+    target_tahun: string;
+    target_semester: string;
+    items: StudentPromotionItem[];
+  }
+): Promise<{ success: boolean; message: string; batch_id?: string }> {
+  let batchId = `batch-nk-${Date.now()}`;
+  if (isD1Configured) {
+    const res = await d1Client.post<{ batch_id?: string; summary?: Record<string, number> }>("/api/siswa/naik-kelas/execute", {
+      madrasah_id: madrasahId,
+      ...params,
+    });
+    if (!res.success) {
+      return { success: false, message: res.message || "Gagal menjalankan proses Naik Kelas." };
+    }
+    if (res.data?.batch_id) batchId = res.data.batch_id;
+  }
+
+  const keys = getStorageKeys(madrasahId);
+  const active = getAllActiveRaw(madrasahId);
+  const lc = getSiswaLifecycle(madrasahId);
+  const itemMap = new Map(params.items.map((i) => [i.student_id, i]));
+  const nextActive: Siswa[] = [];
+  const nextLc = [...lc];
+  const counts = { naik_kelas: 0, tinggal_kelas: 0, lulus: 0, tidak_lulus: 0 };
+  const snapshot: Array<{ id: string; nis: string; kelas: string; kelas_terakhir: string; status: StudentStatus; tahun_lulus?: string }> = [];
+  const today = new Date().toISOString().slice(0, 10);
+
+  for (const s of active) {
+    const item = itemMap.get(s.id);
+    if (!item) {
+      nextActive.push(s);
+      continue;
+    }
+    snapshot.push({ id: s.id, nis: s.nis, kelas: s.kelas, kelas_terakhir: s.kelas_terakhir || s.kelas, status: "aktif", tahun_lulus: s.tahun_lulus });
+    if (item.action === "lulus") {
+      counts.lulus++;
+      nextLc.unshift({
+        ...s,
+        status: "lulus",
+        kelas_terakhir: s.kelas,
+        tahun_lulus: params.source_tahun,
+        tanggal_keluar: today,
+        alasan_keluar: item.alasan || `Lulus Tahun Pelajaran ${params.source_tahun}`,
+      });
+    } else if (item.action === "naik_kelas") {
+      counts.naik_kelas++;
+      const dest = normalizeKelasName(item.kelas_tujuan || s.kelas);
+      nextActive.push({ ...s, kelas: dest, kelas_terakhir: dest });
+    } else {
+      if (item.action === "tidak_lulus") counts.tidak_lulus++;
+      else counts.tinggal_kelas++;
+      nextActive.push(s);
+    }
+  }
+
+  setStoreData(keys.SISWA, nextActive);
+  setStoreData(keys.SISWA_LIFECYCLE, nextLc);
+  const batches = getStoreData<StudentLifecycleBatch[]>(keys.LIFECYCLE_BATCHES, []);
+  batches.unshift({
+    id: batchId,
+    madrasah_id: madrasahId,
+    action_type: "naik_kelas",
+    source_tahun: params.source_tahun,
+    source_semester: params.source_semester,
+    target_tahun: params.target_tahun,
+    target_semester: params.target_semester,
+    affected_count: snapshot.length,
+    summary_json: JSON.stringify(counts),
+    snapshot_json: JSON.stringify(snapshot),
+    status: "applied",
+    created_at: new Date().toISOString(),
+  });
+  setStoreData(keys.LIFECYCLE_BATCHES, batches);
+  invalidateQueryCache(madrasahId);
+
+  return {
+    success: true,
+    batch_id: batchId,
+    message: `Berhasil memproses ${snapshot.length} siswa: ${counts.naik_kelas} naik kelas, ${counts.lulus} lulus (Data Alumni), ${counts.tinggal_kelas + counts.tidak_lulus} tinggal kelas.`,
+  };
+}
+
+export async function fetchLifecycleBatches(madrasahId: MadrasahId): Promise<StudentLifecycleBatch[]> {
+  if (isD1Configured) {
+    const res = await d1Client.get<StudentLifecycleBatch[]>("/api/siswa/naik-kelas/batches", { madrasah_id: madrasahId });
+    if (res.success && Array.isArray(res.data)) {
+      return res.data;
+    }
+  }
+  const keys = getStorageKeys(madrasahId);
+  return getStoreData<StudentLifecycleBatch[]>(keys.LIFECYCLE_BATCHES, []);
+}
+
+export async function rollbackLifecycleBatch(
+  madrasahId: MadrasahId,
+  batchId: string
+): Promise<{ success: boolean; message: string }> {
+  if (isD1Configured) {
+    const res = await d1Client.post("/api/siswa/naik-kelas/rollback", { madrasah_id: madrasahId, batch_id: batchId });
+    if (!res.success) {
+      return { success: false, message: res.message || "Gagal membatalkan batch di server." };
+    }
+    // Muat ulang data agar konsisten dengan D1
+    await hydrateFromD1(madrasahId);
+    invalidateQueryCache(madrasahId);
+    return { success: true, message: res.message || "Batch berhasil dibatalkan dan data siswa dipulihkan." };
+  }
+  const keys = getStorageKeys(madrasahId);
+  const batches = getStoreData<StudentLifecycleBatch[]>(keys.LIFECYCLE_BATCHES, []);
+  const idx = batches.findIndex((b) => b.id === batchId);
+  if (idx < 0 || !batches[idx].snapshot_json) return { success: false, message: "Batch tidak ditemukan." };
+  batches[idx] = { ...batches[idx], status: "rolled_back", rolled_back_at: new Date().toISOString() };
+  setStoreData(keys.LIFECYCLE_BATCHES, batches);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Batch berhasil dibatalkan." };
+}
+
+export async function updateAlumniInfo(
+  madrasahId: MadrasahId,
+  payload: { id: string; no_ijazah?: string; sekolah_tujuan?: string; tahun_lulus?: string; angkatan_masuk?: string }
+): Promise<{ success: boolean; message: string }> {
+  if (isD1Configured) {
+    const res = await d1Client.patch("/api/siswa/alumni", { madrasah_id: madrasahId, ...payload });
+    if (!res.success) {
+      return { success: false, message: res.message || "Gagal memperbarui data alumni." };
+    }
+  }
+  const keys = getStorageKeys(madrasahId);
+  const lc = getSiswaLifecycle(madrasahId);
+  const next = lc.map((s) => (s.id === payload.id ? { ...s, ...payload } : s));
+  setStoreData(keys.SISWA_LIFECYCLE, next);
+  invalidateQueryCache(madrasahId);
+  return { success: true, message: "Data alumni berhasil diperbarui." };
 }
 
 export function searchSiswa(madrasahId: MadrasahId, query: string): Siswa[] {

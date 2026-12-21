@@ -37,6 +37,7 @@ import {
   setHomeroomAssignment,
   updateSchoolConfig,
   getAllSiswa,
+  getSiswaStatusCounts,
   addSiswa,
   updateSiswa,
   deleteSiswa,
@@ -94,6 +95,12 @@ import {
   getFormInputClass,
 } from "@/components/ui";
 import { downloadBulkLeggerExcel } from "@/lib/excel/excelHandler";
+import { downloadJurnalGuruExcel } from "@/lib/excel/jurnalGuruExcel";
+import RiwayatSiswaPanel from "./kesiswaan/RiwayatSiswaPanel";
+import PindahKelasPanel from "./kesiswaan/PindahKelasPanel";
+import NaikKelasWizard from "./kesiswaan/NaikKelasWizard";
+import DataAlumniPanel from "./kesiswaan/DataAlumniPanel";
+import MutasiRestorePanel from "./kesiswaan/MutasiRestorePanel";
 import {
   Users,
   BookOpen,
@@ -136,6 +143,9 @@ import {
   MoreHorizontal,
   ArrowUp,
   ArrowDown,
+  ArrowUpCircle,
+  Award,
+  History,
   Calendar,
   FileText,
   Menu,
@@ -175,6 +185,11 @@ type AdminTab =
   | "plotting"
   | "wali"
   | "siswa"
+  | "riwayat"
+  | "pindah"
+  | "naik"
+  | "alumni"
+  | "restore"
   | "kurikulum"
   | "logs"
   | "pengaturan"
@@ -453,7 +468,17 @@ export default function AdminDashboard({
   const [newYearInput, setNewYearInput] = useState(2031);
   const [kamadTtdBase64, setKamadTtdBase64] = useState<string>(config.ttd_kamad_url || "");
   const [isDownloadingBulk, setIsDownloadingBulk] = useState(false);
+  const [isDownloadingJurnal, setIsDownloadingJurnal] = useState(false);
   const [isCetakGuruModalOpen, setIsCetakGuruModalOpen] = useState(false);
+  const [kesiswaanRefreshTick, setKesiswaanRefreshTick] = useState(0);
+  const [selectedHistoryStudentId, setSelectedHistoryStudentId] = useState<string | null>(null);
+  const [selectedPindahStudent, setSelectedPindahStudent] = useState<Siswa | null>(null);
+  const [selectedRestoreStudent, setSelectedRestoreStudent] = useState<Siswa | null>(null);
+  const [softDeleteTarget, setSoftDeleteTarget] = useState<Siswa | null>(null);
+  const [softDeleteMode, setSoftDeleteMode] = useState<"mutasi_keluar" | "terhapus">("mutasi_keluar");
+  const [softDeleteDate, setSoftDeleteDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [softDeleteAlasan, setSoftDeleteAlasan] = useState("");
+  const [softDeleteSekolahTujuan, setSoftDeleteSekolahTujuan] = useState("");
 
   // Tab 9: Sinkron RDM State (ID Siswa terenkripsi per rombel)
   const [isImportingRdmIds, setIsImportingRdmIds] = useState(false);
@@ -510,7 +535,7 @@ export default function AdminDashboard({
   } | null>(null);
   const [kurikulumSubTab, setKurikulumSubTab] = useState<"mapel" | "ekskul">("mapel");
   const [hasilSelectedKelas, setHasilSelectedKelas] = useState<string>("");
-  const [hasilDocTab, setHasilDocTab] = useState<"leger" | "rapor" | "akun">("leger");
+  const [hasilDocTab, setHasilDocTab] = useState<"leger" | "rapor" | "akun" | "jurnal">("leger");
   const [pengaturanSubTab, setPengaturanSubTab] = useState<"umum" | "penilaian" | "tenggat" | "backup">("umum");
   const [cfgTenggatDate, setCfgTenggatDate] = useState<string>("");
   const [logFilterDate, setLogFilterDate] = useState<string>("");
@@ -1304,23 +1329,35 @@ export default function AdminDashboard({
   };
 
   const handleDeleteSiswa = (s: Siswa) => {
-    setConfirmState({
-      open: true,
-      title: `Hapus Data Siswa "${s.nama_siswa}"?`,
-      description: `Data siswa ${s.nama_siswa} (NIS ${s.nis}, Kelas ${s.kelas}) akan dihapus dari daftar aktif.`,
-      confirmLabel: "Ya, Hapus Siswa",
-      tone: "danger",
-      onConfirm: () => {
-        const res = deleteSiswa(madrasahId, s.id);
-        setMessage({ type: res.success ? "success" : "error", text: res.message });
-        setConfirmState(null);
-        if (selectedSiswaDrawer?.id === s.id) setSelectedSiswaDrawer(null);
-        if (res.success) {
-          refreshData(true);
-          onMasterDataUpdated?.();
-        }
-      },
+    setSoftDeleteTarget(s);
+    setSoftDeleteMode("mutasi_keluar");
+    setSoftDeleteDate(new Date().toISOString().slice(0, 10));
+    setSoftDeleteAlasan("");
+    setSoftDeleteSekolahTujuan("");
+  };
+
+  const handleConfirmSoftDeleteSiswa = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!softDeleteTarget) return;
+    const s = softDeleteTarget;
+    const res = deleteSiswa(madrasahId, s.id, {
+      mode: softDeleteMode,
+      tanggal_keluar: softDeleteDate,
+      alasan:
+        softDeleteAlasan.trim() ||
+        (softDeleteMode === "terhapus"
+          ? "Dihapus dari daftar aktif (dapat dipulihkan)"
+          : "Mutasi keluar"),
+      sekolah_tujuan: softDeleteMode === "mutasi_keluar" ? softDeleteSekolahTujuan.trim() : undefined,
     });
+    setMessage({ type: res.success ? "success" : "error", text: res.message });
+    setSoftDeleteTarget(null);
+    if (selectedSiswaDrawer?.id === s.id) setSelectedSiswaDrawer(null);
+    if (res.success) {
+      setKesiswaanRefreshTick(t => t + 1);
+      refreshData(true);
+      onMasterDataUpdated?.();
+    }
   };
 
   const handleSiswaExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1759,6 +1796,38 @@ export default function AdminDashboard({
     }
   };
 
+  const handleDownloadJurnalGuru = async () => {
+    if (isDownloadingJurnal) return;
+    if (allSiswa.length === 0) {
+      setMessage({
+        type: "error",
+        text: `Belum ada data siswa aktif di ${config.nama_madrasah} untuk dimasukkan ke Jurnal Guru.`,
+      });
+      return;
+    }
+    setIsDownloadingJurnal(true);
+    try {
+      const res = await downloadJurnalGuruExcel({
+        config,
+        siswa: allSiswa,
+        classes: sortedKelas,
+        tahun: effectiveActivePeriod.tahun,
+        semester: effectiveActivePeriod.semester,
+      });
+      setMessage({
+        type: "success",
+        text: `Berhasil mengunduh ${res.fileName} (${res.classCount} kelas • ${res.studentCount} siswa aktif • 5 sheet siap cetak).`,
+      });
+    } catch (err: any) {
+      setMessage({
+        type: "error",
+        text: "Gagal membuat file Jurnal Guru: " + (err?.message || String(err)),
+      });
+    } finally {
+      setIsDownloadingJurnal(false);
+    }
+  };
+
   // ==================== FILTERING & PAGINATION ====================
   const homeroomTeacherMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -1977,22 +2046,17 @@ export default function AdminDashboard({
     return { total, mapped, missing, pct, byClass, completedClasses };
   }, [madrasahId, allSiswa, sortedKelas, rdmIdVersion]);
 
-  // Grouping Hierarki Sidebar Operator/Admin (Persiapan, Pemantauan, Hasil, Sistem)
+  const siswaStatusCounts = useMemo(() => {
+    void kesiswaanRefreshTick;
+    void allSiswa.length;
+    return getSiswaStatusCounts(madrasahId);
+  }, [madrasahId, kesiswaanRefreshTick, allSiswa.length]);
+
+  // Grouping Hierarki Sidebar Operator/Admin (Persiapan, Kesiswaan, Pemantauan, Hasil, Sistem)
   const adminSidebarGroups: SidebarGroup[] = useMemo(() => [
     {
       title: "Persiapan",
       items: [
-        {
-          id: "siswa",
-          label: "Database Siswa",
-          icon: GraduationCap,
-          badge: allSiswa.length,
-          badgeKind: "count",
-          badgeTone: "neutral",
-          dotTone: allSiswa.length === 0 ? "amber" : undefined,
-          isActive: activeTab === "siswa",
-          onClick: () => setActiveTab("siswa"),
-        },
         {
           id: "guru",
           label: "Guru & Akun",
@@ -2039,6 +2103,66 @@ export default function AdminDashboard({
       ],
     },
     {
+      title: "Kesiswaan",
+      items: [
+        {
+          id: "siswa",
+          label: "Database Siswa",
+          icon: GraduationCap,
+          badge: siswaStatusCounts.aktif,
+          badgeKind: "count",
+          badgeTone: "neutral",
+          dotTone: siswaStatusCounts.aktif === 0 ? "amber" : undefined,
+          isActive: activeTab === "siswa",
+          onClick: () => setActiveTab("siswa"),
+        },
+        {
+          id: "riwayat",
+          label: "Riwayat Siswa",
+          icon: History,
+          isActive: activeTab === "riwayat",
+          onClick: () => setActiveTab("riwayat"),
+        },
+        {
+          id: "pindah",
+          label: "Pindah Kelas",
+          icon: ArrowLeftRight,
+          isActive: activeTab === "pindah",
+          onClick: () => setActiveTab("pindah"),
+        },
+        {
+          id: "naik",
+          label: "Naik Kelas",
+          icon: ArrowUpCircle,
+          isActive: activeTab === "naik",
+          onClick: () => setActiveTab("naik"),
+        },
+        {
+          id: "alumni",
+          label: "Data Alumni",
+          icon: Award,
+          badge: siswaStatusCounts.lulus > 0 ? siswaStatusCounts.lulus : undefined,
+          badgeKind: "count",
+          badgeTone: "neutral",
+          isActive: activeTab === "alumni",
+          onClick: () => setActiveTab("alumni"),
+        },
+        {
+          id: "restore",
+          label: "Mutasi & Restore",
+          icon: RotateCcw,
+          badge:
+            siswaStatusCounts.mutasi_keluar + siswaStatusCounts.terhapus > 0
+              ? siswaStatusCounts.mutasi_keluar + siswaStatusCounts.terhapus
+              : undefined,
+          badgeKind: "count",
+          badgeTone: "neutral",
+          isActive: activeTab === "restore",
+          onClick: () => setActiveTab("restore"),
+        },
+      ],
+    },
+    {
       title: "Pemantauan",
       items: [
         {
@@ -2074,6 +2198,18 @@ export default function AdminDashboard({
           description: "Leger, Rapor, Akun",
           isActive: activeTab === "hasil",
           onClick: () => setActiveTab("hasil"),
+        },
+        {
+          id: "download-jurnal-guru",
+          label: isDownloadingJurnal ? "Menyiapkan Jurnal..." : "Download Jurnal Guru",
+          icon: FileSpreadsheet,
+          badge: isDownloadingJurnal ? "..." : `${sortedKelas.length} Kls`,
+          badgeKind: "count",
+          badgeTone: "neutral",
+          description: "5 sheet siap cetak (.xlsx)",
+          onClick: () => {
+            void handleDownloadJurnalGuru();
+          },
         },
       ],
     },
@@ -2115,14 +2251,19 @@ export default function AdminDashboard({
         },
       ],
     },
-  ], [activeTab, matriksOverview, bobotAuditSummary.invalid, bobotAuditSummary.total, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, allSiswa.length, mapelList.length, rdmCoverage]);
+  ], [activeTab, matriksOverview, bobotAuditSummary.invalid, bobotAuditSummary.total, loginLogs.length, teachers.length, assignments.length, homerooms.length, sortedKelas.length, siswaStatusCounts, mapelList.length, rdmCoverage, isDownloadingJurnal]);
 
   const activeBreadcrumbMeta = useMemo(() => {
     const map: Record<AdminTab, { group: string; label: string }> = {
       visualisasi: { group: "Pemantauan", label: "Dashboard Nilai" },
       pembobotan: { group: "Pemantauan", label: "Pembobotan & Rumus" },
       hasil: { group: "Hasil", label: "Hasil & Cetak" },
-      siswa: { group: "Persiapan", label: "Database Siswa" },
+      siswa: { group: "Kesiswaan", label: "Database Siswa" },
+      riwayat: { group: "Kesiswaan", label: "Riwayat Siswa" },
+      pindah: { group: "Kesiswaan", label: "Pindah Kelas" },
+      naik: { group: "Kesiswaan", label: "Naik Kelas" },
+      alumni: { group: "Kesiswaan", label: "Data Alumni" },
+      restore: { group: "Kesiswaan", label: "Mutasi & Restore" },
       guru: { group: "Persiapan", label: "Guru & Akun" },
       kurikulum: { group: "Persiapan", label: "Mapel & Ekskul" },
       plotting: { group: "Persiapan", label: "Plotting Mengajar" },
@@ -2281,18 +2422,19 @@ export default function AdminDashboard({
                   <Tabs
                     ariaLabel="Pilih jenis dokumen hasil"
                     activeId={hasilDocTab}
-                    onChange={id => setHasilDocTab(id as "leger" | "rapor" | "akun")}
+                    onChange={id => setHasilDocTab(id as "leger" | "rapor" | "akun" | "jurnal")}
                     items={[
                       { id: "leger", label: "Leger Nilai", icon: <FileSpreadsheet className="w-4 h-4" /> },
                       { id: "rapor", label: "Rapor Siswa", icon: <FileText className="w-4 h-4" /> },
                       { id: "akun", label: "Akun Guru", icon: <Users className="w-4 h-4" />, badge: teachers.length },
+                      { id: "jurnal", label: "Jurnal Guru", icon: <BookOpen className="w-4 h-4" /> },
                     ]}
                   />
                 </div>
               </div>
             </Card>
 
-            {hasilDocTab !== "akun" && effectiveHasilKelas && (pct < 100 || !waliObj?.wali_guru_nama) && (
+            {hasilDocTab !== "akun" && hasilDocTab !== "jurnal" && effectiveHasilKelas && (pct < 100 || !waliObj?.wali_guru_nama) && (
               <Toast
                 tone="warning"
                 title={`Nilai Kelas ${effectiveHasilKelas} Belum Lengkap (${pct}%)`}
@@ -2461,6 +2603,75 @@ export default function AdminDashboard({
                   <Button variant="secondary" onClick={() => setActiveTab("guru")}>
                     Kelola Akun Guru
                   </Button>
+                </div>
+              </Card>
+            )}
+
+            {hasilDocTab === "jurnal" && (
+              <Card variant="featured" className="space-y-4">
+                <CardHeader
+                  title={`Jurnal Guru & Wali Kelas — ${config.nama_madrasah}`}
+                  description={`File Excel siap cetak berisi 5 sheet lengkap yang otomatis terisi data siswa aktif ${config.jenjang} (urut A–Z per kelas) untuk ${effectiveActivePeriod.label}.`}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)] block">Total Rombel Aktif</span>
+                    <span className="text-[14px] font-semibold text-[var(--mcm-text)] tabular-nums">
+                      {sortedKelas.length} Kelas
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)] block">Total Siswa Aktif</span>
+                    <span className="text-[14px] font-semibold text-[var(--mcm-text)] tabular-nums">
+                      {allSiswa.length} Siswa
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-surface-muted)] border border-[var(--mcm-border)]">
+                    <span className="text-[12px] text-[var(--mcm-text-muted)] block">Format & Kertas</span>
+                    <span className="text-[14px] font-semibold text-[var(--mcm-text)]">
+                      Excel (.xlsx) • F4 / Folio
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-[var(--mcm-radius-sm)] bg-[var(--mcm-cream)] border border-[var(--mcm-cream-border)]">
+                  <p className="text-[13px] font-semibold text-[var(--mcm-text)] mb-2">
+                    Isi 5 Sheet di dalam Workbook:
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[12px] text-[var(--mcm-text-muted)]">
+                    <div className="px-2.5 py-1.5 rounded bg-[var(--mcm-surface)] border border-[var(--mcm-border)]">
+                      <span className="font-semibold text-[var(--mcm-text)] block">1. Cov. J Guru (UTAMA)</span>
+                      Sampul, checklist dokumen & data guru
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-[var(--mcm-surface)] border border-[var(--mcm-border)]">
+                      <span className="font-semibold text-[var(--mcm-text)] block">2. J. Mengajar</span>
+                      Log pertemuan, materi, evaluasi
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-[var(--mcm-surface)] border border-[var(--mcm-border)]">
+                      <span className="font-semibold text-[var(--mcm-text)] block">3. catatan Sikap</span>
+                      Catatan perilaku & tindak lanjut
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-[var(--mcm-surface)] border border-[var(--mcm-border)]">
+                      <span className="font-semibold text-[var(--mcm-text)] block">4. D.HADIR</span>
+                      22 pertemuan, DPL, PC & siswa aktif
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-[var(--mcm-surface)] border border-[var(--mcm-border)]">
+                      <span className="font-semibold text-[var(--mcm-text)] block">5. Nilai KD</span>
+                      LM 1–4, STS, SAS (rumus ke D.HADIR)
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[var(--mcm-border)]">
+                  <Button
+                    variant="primary"
+                    loading={isDownloadingJurnal}
+                    onClick={handleDownloadJurnalGuru}
+                    leftIcon={<FileSpreadsheet className="w-4 h-4" />}
+                  >
+                    Download Jurnal Guru ({config.jenjang} .xlsx)
+                  </Button>
+                  <span className="text-[12px] text-[var(--mcm-text-muted)]">
+                    Bisa juga langsung diunduh dari menu <strong>Download Jurnal Guru</strong> di sidebar kiri.
+                  </span>
                 </div>
               </Card>
             )}
@@ -4560,6 +4771,167 @@ export default function AdminDashboard({
       )}
 
       {/* ================= TAB 6: MANAJEMEN MAPEL / KKM & EKSTRAKURIKULER ================= */}
+      {/* ================= TAB KESISWAAN: RIWAYAT, PINDAH, NAIK, ALUMNI, RESTORE ================= */}
+      {activeTab === "riwayat" && (
+        <RiwayatSiswaPanel
+          madrasahId={madrasahId}
+          initialStudentId={selectedHistoryStudentId}
+          refreshTick={kesiswaanRefreshTick}
+          onJumpToPindah={(s) => {
+            setSelectedPindahStudent(s);
+            setActiveTab("pindah");
+          }}
+          onJumpToRestore={(s) => {
+            setSelectedRestoreStudent(s);
+            setActiveTab("restore");
+          }}
+        />
+      )}
+
+      {activeTab === "pindah" && (
+        <PindahKelasPanel
+          madrasahId={madrasahId}
+          sortedKelas={sortedKelas}
+          activePeriod={effectiveActivePeriod}
+          preselectedStudent={selectedPindahStudent}
+          refreshTick={kesiswaanRefreshTick}
+          onSuccess={(text) => {
+            setKesiswaanRefreshTick(t => t + 1);
+            refreshData(true);
+            onMasterDataUpdated?.();
+            setMessage({ type: "success", text });
+          }}
+          onError={(text) => setMessage({ type: "error", text })}
+        />
+      )}
+
+      {activeTab === "naik" && (
+        <NaikKelasWizard
+          madrasahId={madrasahId}
+          sortedKelas={sortedKelas}
+          activePeriod={effectiveActivePeriod}
+          academicPeriods={periods}
+          onSuccess={(text) => {
+            setKesiswaanRefreshTick(t => t + 1);
+            refreshData(true);
+            onMasterDataUpdated?.();
+            setMessage({ type: "success", text });
+          }}
+          onError={(text) => setMessage({ type: "error", text })}
+        />
+      )}
+
+      {activeTab === "alumni" && (
+        <DataAlumniPanel
+          madrasahId={madrasahId}
+          config={config}
+          refreshTick={kesiswaanRefreshTick}
+          onViewHistory={(s) => {
+            setSelectedHistoryStudentId(s.id);
+            setActiveTab("riwayat");
+          }}
+          onSuccess={(text) => {
+            setKesiswaanRefreshTick(t => t + 1);
+            refreshData(true);
+            onMasterDataUpdated?.();
+            setMessage({ type: "success", text });
+          }}
+          onError={(text) => setMessage({ type: "error", text })}
+        />
+      )}
+
+      {activeTab === "restore" && (
+        <MutasiRestorePanel
+          madrasahId={madrasahId}
+          config={config}
+          sortedKelas={sortedKelas}
+          preselectedStudent={selectedRestoreStudent}
+          refreshTick={kesiswaanRefreshTick}
+          onViewHistory={(s) => {
+            setSelectedHistoryStudentId(s.id);
+            setActiveTab("riwayat");
+          }}
+          onSuccess={(text) => {
+            setKesiswaanRefreshTick(t => t + 1);
+            refreshData(true);
+            onMasterDataUpdated?.();
+            setMessage({ type: "success", text });
+          }}
+          onError={(text) => setMessage({ type: "error", text })}
+        />
+      )}
+
+      {/* MODAL SOFT DELETE SISWA (MUTASI KELUAR / ARSIP TERHAPUS) */}
+      {softDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmSoftDeleteSiswa}
+            className="w-full max-w-md rounded-[var(--mcm-radius-lg)] bg-[var(--mcm-surface)] border border-[var(--mcm-border)] shadow-[var(--mcm-shadow-lg)] p-5 space-y-4"
+          >
+            <div>
+              <h4 className="text-[16px] font-bold text-[var(--mcm-text)]">
+                Nonaktifkan Siswa: {softDeleteTarget.nama_siswa}
+              </h4>
+              <p className="text-[13px] text-[var(--mcm-text-muted)]">
+                NIS {softDeleteTarget.nis} • Kelas {softDeleteTarget.kelas}. Rekam nilai & rapor tetap <strong>100% tersimpan aman</strong> dan dapat dipulihkan lewat menu <strong>Mutasi & Restore</strong>.
+              </p>
+            </div>
+            <FormField id="sd-mode" label="Alasan Penonaktifan">
+              <select
+                id="sd-mode"
+                value={softDeleteMode}
+                onChange={(e) => setSoftDeleteMode(e.target.value as "mutasi_keluar" | "terhapus")}
+                className={getFormInputClass(false)}
+              >
+                <option value="mutasi_keluar">Mutasi Keluar (Pindah Sekolah)</option>
+                <option value="terhapus">Hapus dari Daftar Aktif (Salah Entri / Duplikat)</option>
+              </select>
+            </FormField>
+            <FormField id="sd-tanggal" label="Tanggal">
+              <input
+                id="sd-tanggal"
+                type="date"
+                value={softDeleteDate}
+                onChange={(e) => setSoftDeleteDate(e.target.value)}
+                className={getFormInputClass(false)}
+              />
+            </FormField>
+            {softDeleteMode === "mutasi_keluar" && (
+              <FormField id="sd-tujuan" label="Sekolah Tujuan (Opsional)">
+                <input
+                  id="sd-tujuan"
+                  value={softDeleteSekolahTujuan}
+                  onChange={(e) => setSoftDeleteSekolahTujuan(e.target.value)}
+                  placeholder="Mis. MTsN 1 Blitar"
+                  className={getFormInputClass(false)}
+                />
+              </FormField>
+            )}
+            <FormField id="sd-alasan" label="Catatan / Alasan">
+              <input
+                id="sd-alasan"
+                value={softDeleteAlasan}
+                onChange={(e) => setSoftDeleteAlasan(e.target.value)}
+                placeholder={softDeleteMode === "mutasi_keluar" ? "Mis. ikut pindah domisili orang tua" : "Mis. duplikat data impor"}
+                className={getFormInputClass(false)}
+              />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--mcm-border)]">
+              <Button type="button" variant="secondary" onClick={() => setSoftDeleteTarget(null)}>
+                Batal
+              </Button>
+              <Button type="submit" variant="danger">
+                {softDeleteMode === "mutasi_keluar" ? "Simpan Mutasi Keluar" : "Arsipkan (Soft Delete)"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {activeTab === "kurikulum" && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">

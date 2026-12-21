@@ -72,6 +72,20 @@ export interface StatusKirimNilai {
   guru_pengampu?: string;
 }
 
+export type StudentStatus = 'aktif' | 'lulus' | 'mutasi_keluar' | 'terhapus';
+
+export type StudentLifecycleEventType =
+  | 'snapshot_awal'
+  | 'masuk_baru'
+  | 'pindah_kelas'
+  | 'naik_kelas'
+  | 'tinggal_kelas'
+  | 'lulus'
+  | 'mutasi_keluar'
+  | 'hapus_lunak'
+  | 'restore'
+  | 'rollback';
+
 export interface Siswa {
   id: string;
   madrasah_id: MadrasahId;
@@ -85,6 +99,75 @@ export interface Siswa {
   nama_ortu?: string;
   alamat?: string;
   rdm_id?: string;
+  status?: StudentStatus;
+  angkatan_masuk?: string;
+  tahun_lulus?: string;
+  tanggal_keluar?: string;
+  alasan_keluar?: string;
+  sekolah_tujuan?: string;
+  no_ijazah?: string;
+  kelas_terakhir?: string;
+  deleted_at?: string;
+  deleted_by?: string;
+  updated_by?: string;
+}
+
+export interface StudentClassHistory {
+  id: string;
+  madrasah_id: MadrasahId;
+  student_id: string;
+  nis: string;
+  tahun_ajaran: string;
+  semester: string;
+  kelas_asal?: string;
+  kelas_tujuan?: string;
+  tingkat?: number;
+  status_sebelum?: string;
+  status_sesudah: StudentStatus | string;
+  event_type: StudentLifecycleEventType;
+  alasan?: string;
+  catatan?: string;
+  batch_id?: string;
+  created_by?: string;
+  created_at?: string;
+}
+
+export interface StudentLifecycleBatch {
+  id: string;
+  madrasah_id: MadrasahId;
+  action_type: 'naik_kelas' | 'lulus' | 'pindah_kelas_massal';
+  source_tahun: string;
+  source_semester: string;
+  target_tahun: string;
+  target_semester: string;
+  affected_count: number;
+  summary_json?: string;
+  snapshot_json?: string;
+  status: 'applied' | 'rolled_back';
+  created_by?: string;
+  created_at?: string;
+  rolled_back_at?: string;
+  rolled_back_by?: string;
+}
+
+export type StudentPromotionAction = 'naik_kelas' | 'tinggal_kelas' | 'lulus' | 'tidak_lulus';
+
+export interface StudentPromotionItem {
+  student_id: string;
+  nis: string;
+  nama_siswa: string;
+  kelas_asal: string;
+  kelas_tujuan: string;
+  action: StudentPromotionAction;
+  keputusan_wali?: string;
+  alasan?: string;
+}
+
+export interface StudentStatusCounts {
+  aktif: number;
+  lulus: number;
+  mutasi_keluar: number;
+  terhapus: number;
 }
 
 // Struktur Mata Pelajaran KMA 1503 Tahun 2025

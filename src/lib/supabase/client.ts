@@ -156,6 +156,13 @@ export const d1Client = {
     });
   },
 
+  patch<T = unknown>(path: string, body?: unknown): Promise<D1ApiResponse<T>> {
+    return apiFetch<T>(path, {
+      method: "PATCH",
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  },
+
   del<T = unknown>(
     path: string,
     bodyOrParams?: unknown

@@ -501,6 +501,11 @@ function mapProfileRow(row: AnyRecord) {
 }
 
 function mapSiswaRow(row: AnyRecord) {
+  const rawStatus = asStr(row.status, "aktif").trim().toLowerCase();
+  const status =
+    rawStatus === "lulus" || rawStatus === "mutasi_keluar" || rawStatus === "terhapus"
+      ? rawStatus
+      : "aktif";
   return {
     id: asStr(row.id),
     madrasah_id: asStr(row.madrasah_id) as MadrasahId,
@@ -514,7 +519,94 @@ function mapSiswaRow(row: AnyRecord) {
     nama_ortu: row.nama_ortu ? asStr(row.nama_ortu) : undefined,
     alamat: row.alamat ? asStr(row.alamat) : undefined,
     rdm_id: row.rdm_id ? asStr(row.rdm_id) : undefined,
+    status,
+    angkatan_masuk: row.angkatan_masuk ? asStr(row.angkatan_masuk) : undefined,
+    tahun_lulus: row.tahun_lulus ? asStr(row.tahun_lulus) : undefined,
+    tanggal_keluar: row.tanggal_keluar ? asStr(row.tanggal_keluar) : undefined,
+    alasan_keluar: row.alasan_keluar ? asStr(row.alasan_keluar) : undefined,
+    sekolah_tujuan: row.sekolah_tujuan ? asStr(row.sekolah_tujuan) : undefined,
+    no_ijazah: row.no_ijazah ? asStr(row.no_ijazah) : undefined,
+    kelas_terakhir: row.kelas_terakhir ? asStr(row.kelas_terakhir) : asStr(row.kelas),
+    deleted_at: row.deleted_at ? asStr(row.deleted_at) : undefined,
+    deleted_by: row.deleted_by ? asStr(row.deleted_by) : undefined,
+    updated_by: row.updated_by ? asStr(row.updated_by) : undefined,
   };
+}
+
+function getNextKelasRecommendation(kelas: string, madrasahId: MadrasahId): { action: "naik_kelas" | "lulus"; targetKelas: string } {
+  const norm = normalizeKelas(kelas);
+  const tingkat = getTingkatFromKelas(norm);
+  if (madrasahId === "mts") {
+    if (tingkat === 7) return { action: "naik_kelas", targetKelas: norm.replace(/^VII\b/i, "VIII").replace(/^7/, "VIII-") };
+    if (tingkat === 8) return { action: "naik_kelas", targetKelas: norm.replace(/^VIII\b/i, "IX").replace(/^8/, "IX-") };
+    if (tingkat === 9) return { action: "lulus", targetKelas: norm };
+  } else {
+    if (tingkat === 10) return { action: "naik_kelas", targetKelas: norm.replace(/^X\b/i, "XI") };
+    if (tingkat === 11) return { action: "naik_kelas", targetKelas: norm.replace(/^XI\b/i, "XII") };
+    if (tingkat === 12) return { action: "lulus", targetKelas: norm };
+  }
+  return { action: "naik_kelas", targetKelas: norm };
+}
+
+function buildInsertStudentHistoryStmt(
+  db: D1Database,
+  params: {
+    id?: string;
+    madrasahId: MadrasahId;
+    studentId: string;
+    nis: string;
+    tahun: string;
+    semester: string;
+    kelasAsal?: string | null;
+    kelasTujuan?: string | null;
+    statusSebelum?: string | null;
+    statusSesudah: string;
+    eventType: string;
+    alasan?: string | null;
+    catatan?: string | null;
+    batchId?: string | null;
+    createdBy?: string | null;
+  }
+): D1PreparedStatement {
+  const sem = params.semester === "2" ? "2" : "1";
+  const tingkat = params.kelasTujuan ? getTingkatFromKelas(params.kelasTujuan) : null;
+  return db
+    .prepare(
+      `INSERT INTO student_class_history (
+         id, madrasah_id, student_id, nis, tahun_ajaran, semester,
+         kelas_asal, kelas_tujuan, tingkat, status_sebelum, status_sesudah,
+         event_type, alasan, catatan, batch_id, created_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      params.id || makeId("sch"),
+      params.madrasahId,
+      params.studentId,
+      params.nis,
+      params.tahun || "2026/2027",
+      sem,
+      params.kelasAsal || null,
+      params.kelasTujuan || null,
+      tingkat,
+      params.statusSebelum || null,
+      params.statusSesudah,
+      params.eventType,
+      params.alasan || null,
+      params.catatan || null,
+      params.batchId || null,
+      params.createdBy || "admin"
+    );
+}
+
+async function getActivePeriodForMadrasah(db: D1Database, mid: MadrasahId): Promise<{ tahun: string; semester: string }> {
+  const row = await db
+    .prepare("SELECT tahun_ajaran_aktif, semester_aktif FROM school_config WHERE id = ? LIMIT 1")
+    .bind(mid)
+    .first<AnyRecord>();
+  const tahun = asStr(row?.tahun_ajaran_aktif, "2026/2027").trim() || "2026/2027";
+  const rawSem = asStr(row?.semester_aktif, "1").trim();
+  const semester = rawSem === "2" ? "2" : "1";
+  return { tahun, semester };
 }
 
 function mapSubjectRow(row: AnyRecord) {
@@ -799,10 +891,20 @@ function buildUpsertSiswaStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
   const nama = asStr(item.nama_siswa ?? item.nama_lengkap).trim();
   const kelas = normalizeKelas(asStr(item.kelas));
   const jk = asStr(item.jenis_kelamin, "L").toUpperCase() === "P" ? "P" : "L";
+  const rawStatus = asStr(item.status, "aktif").trim().toLowerCase();
+  const status =
+    rawStatus === "lulus" || rawStatus === "mutasi_keluar" || rawStatus === "terhapus"
+      ? rawStatus
+      : "aktif";
   return db
     .prepare(
-      `INSERT INTO students (id, madrasah_id, nis, nisn, nama_siswa, kelas, jenis_kelamin, tempat_lahir, tanggal_lahir, nama_ortu, alamat, status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aktif', datetime('now'))
+      `INSERT INTO students (
+         id, madrasah_id, nis, nisn, nama_siswa, kelas, jenis_kelamin,
+         tempat_lahir, tanggal_lahir, nama_ortu, alamat, status,
+         angkatan_masuk, tahun_lulus, tanggal_keluar, alasan_keluar,
+         sekolah_tujuan, no_ijazah, kelas_terakhir, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(madrasah_id, nis) DO UPDATE SET
          nisn = excluded.nisn,
          nama_siswa = excluded.nama_siswa,
@@ -812,6 +914,8 @@ function buildUpsertSiswaStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
          tanggal_lahir = excluded.tanggal_lahir,
          nama_ortu = excluded.nama_ortu,
          alamat = excluded.alamat,
+         angkatan_masuk = COALESCE(excluded.angkatan_masuk, students.angkatan_masuk),
+         kelas_terakhir = CASE WHEN students.status = 'aktif' THEN excluded.kelas ELSE students.kelas_terakhir END,
          updated_at = datetime('now')`
     )
     .bind(
@@ -825,7 +929,15 @@ function buildUpsertSiswaStmt(db: D1Database, madrasahId: MadrasahId, item: AnyR
       asNullableStr(item.tempat_lahir),
       asNullableStr(item.tanggal_lahir),
       asNullableStr(item.nama_ortu),
-      asNullableStr(item.alamat)
+      asNullableStr(item.alamat),
+      status,
+      asNullableStr(item.angkatan_masuk),
+      asNullableStr(item.tahun_lulus),
+      asNullableStr(item.tanggal_keluar),
+      asNullableStr(item.alasan_keluar),
+      asNullableStr(item.sekolah_tujuan),
+      asNullableStr(item.no_ijazah),
+      kelas
     );
 }
 
@@ -1494,8 +1606,8 @@ async function handleHealth(db: D1Database): Promise<Response> {
 async function handlePublicSummary(db: D1Database): Promise<Response> {
   const res = await db.batch([
     db.prepare("SELECT id, nama_yayasan, nama_madrasah, jenjang, alamat, logo_url, tahun_ajaran_aktif, semester_aktif, tanggal_rapor FROM school_config WHERE id IN ('mts', 'ma')"),
-    db.prepare("SELECT madrasah_id, COUNT(*) AS cnt FROM students GROUP BY madrasah_id"),
-    db.prepare("SELECT madrasah_id, COUNT(DISTINCT UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', ''))) AS cnt FROM students GROUP BY madrasah_id"),
+    db.prepare("SELECT madrasah_id, COUNT(*) AS cnt FROM students WHERE COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif' GROUP BY madrasah_id"),
+    db.prepare("SELECT madrasah_id, COUNT(DISTINCT UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', ''))) AS cnt FROM students WHERE COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif' GROUP BY madrasah_id"),
   ]);
   const configs: Record<string, AnyRecord> = {};
   for (const r of res[0].results) {
@@ -1737,6 +1849,16 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
     const configRows = results[0].results.map(mapSchoolConfigRow);
     const integrationRows = admin ? results[18].results.map((r) => mapApiIntegrationRow(r, false)) : [];
 
+    const allSiswaRows = results[8].results.map(mapSiswaRow);
+    const activeSiswaRows = allSiswaRows.filter((s) => !s.status || s.status === "aktif");
+    const lifecycleSiswaRows = admin ? allSiswaRows.filter((s) => s.status && s.status !== "aktif") : [];
+    const studentStatusCounts = {
+      aktif: activeSiswaRows.length,
+      lulus: allSiswaRows.filter((s) => s.status === "lulus").length,
+      mutasi_keluar: allSiswaRows.filter((s) => s.status === "mutasi_keluar").length,
+      terhapus: allSiswaRows.filter((s) => s.status === "terhapus").length,
+    };
+
     return ok({
       madrasah_id: mid,
       config: configRows[0] || null,
@@ -1747,7 +1869,9 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
       status_kirim: results[5].results.map(mapStatusKirimRow),
       upload_locks: results[6].results.map(mapUploadLockRow),
       kktp: results[7].results.map(mapKktpRow),
-      siswa: results[8].results.map(mapSiswaRow),
+      siswa: activeSiswaRows,
+      siswa_lifecycle: lifecycleSiswaRows,
+      student_status_counts: studentStatusCounts,
       mapel: results[9].results.map(mapSubjectRow),
       ekskul: results[10].results.map(mapEkskulRow),
       nilai: results[11].results.map(mapNilaiRow),
@@ -1897,16 +2021,27 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
   return fail("Method tidak didukung pada /api/bootstrap", 405);
 }
 
-async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<Response> {
+async function handleSiswa(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
   if (request.method === "GET") {
     const mid = requireMadrasahId(url);
     if (!mid) return fail("madrasah_id wajib diisi");
     const kelas = url.searchParams.get("kelas");
     const nis = url.searchParams.get("nis");
     const q = url.searchParams.get("q");
+    const statusParam = (url.searchParams.get("status") || "aktif").trim().toLowerCase();
 
-    const clauses = ["madrasah_id = ?"];
+    const clauses: string[] = ["madrasah_id = ?"];
     const binds: unknown[] = [mid];
+
+    if (statusParam === "aktif") {
+      clauses.push("COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif'");
+    } else if (statusParam === "lulus" || statusParam === "mutasi_keluar" || statusParam === "terhapus") {
+      clauses.push("status = ?");
+      binds.push(statusParam);
+    } else if (statusParam === "nonaktif" || statusParam === "arsip") {
+      clauses.push("status IN ('mutasi_keluar', 'terhapus')");
+    }
+
     if (kelas && kelas !== "all" && kelas !== "Semua") {
       clauses.push("UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', '')) = ?");
       binds.push(normalizeKelas(kelas).replace(/[\s\-_.]+/g, ""));
@@ -1935,30 +2070,758 @@ async function handleSiswa(request: Request, db: D1Database, url: URL): Promise<
   if (request.method === "POST" || request.method === "PUT") {
     const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [body];
     const stmts: D1PreparedStatement[] = [];
+    const activePeriod = await getActivePeriodForMadrasah(db, mid);
+    const actor = asStr(session.username || "admin");
+
     for (const item of items) {
-      if (!asStr(item.nis).trim() || !asStr(item.nama_siswa ?? item.nama_lengkap).trim()) continue;
+      const nisVal = asStr(item.nis).trim();
+      const namaVal = asStr(item.nama_siswa ?? item.nama_lengkap).trim();
+      if (!nisVal || !namaVal) continue;
       stmts.push(buildUpsertSiswaStmt(db, mid, item));
+
+      if (request.method === "POST" && !Array.isArray(body.items)) {
+        const sid = asStr(item.id).trim();
+        const kls = normalizeKelas(asStr(item.kelas));
+        if (sid && kls) {
+          stmts.push(
+            buildInsertStudentHistoryStmt(db, {
+              id: `sch-new-${sid}`,
+              madrasahId: mid,
+              studentId: sid,
+              nis: nisVal,
+              tahun: activePeriod.tahun,
+              semester: activePeriod.semester,
+              kelasAsal: null,
+              kelasTujuan: kls,
+              statusSebelum: null,
+              statusSesudah: "aktif",
+              eventType: "masuk_baru",
+              alasan: "Penambahan siswa baru",
+              createdBy: actor,
+            })
+          );
+        }
+      }
     }
     if (stmts.length === 0) return fail("Data siswa (nis & nama_siswa) tidak valid atau kosong.");
     await runBatchChunked(db, stmts);
-    return ok({ count: stmts.length }, `${stmts.length} data siswa berhasil disimpan ke D1.`);
+    return ok({ count: items.length }, `${items.length} data siswa berhasil disimpan ke D1.`);
   }
 
   if (request.method === "DELETE") {
+    // SOFT DELETE WAJIB: data siswa & nilai TIDAK pernah dihapus permanen agar rekam didik tetap 100% utuh
     const id = url.searchParams.get("id") || asStr(body.id);
     const nis = url.searchParams.get("nis") || asStr(body.nis);
-    if (id) {
-      await db.prepare("DELETE FROM students WHERE id = ? AND madrasah_id = ?").bind(id, mid).run();
-      return ok({ deleted: id }, "Siswa berhasil dihapus.");
+    if (!id && !nis) {
+      return fail("Parameter id atau nis wajib diisi untuk menonaktifkan siswa.");
     }
-    if (nis) {
-      await db.prepare("DELETE FROM students WHERE nis = ? AND madrasah_id = ?").bind(nis, mid).run();
-      return ok({ deleted: nis }, "Siswa berhasil dihapus.");
-    }
-    return fail("Parameter id atau nis wajib diisi untuk menghapus siswa.");
+    const modeRaw = asStr(body.mode || url.searchParams.get("mode") || "mutasi_keluar").toLowerCase();
+    const targetStatus = modeRaw === "terhapus" ? "terhapus" : "mutasi_keluar";
+    const eventType = targetStatus === "terhapus" ? "hapus_lunak" : "mutasi_keluar";
+    const alasan = asStr(body.alasan || body.alasan_keluar).trim() || (targetStatus === "terhapus" ? "Dihapus dari daftar aktif (dapat dipulihkan)" : "Mutasi keluar");
+    const tanggalKeluar = asStr(body.tanggal_keluar).trim() || new Date().toISOString().slice(0, 10);
+    const sekolahTujuan = asNullableStr(body.sekolah_tujuan);
+    const actor = asStr(session.username || "admin");
+
+    const row = id
+      ? await db.prepare("SELECT * FROM students WHERE id = ? AND madrasah_id = ? LIMIT 1").bind(id, mid).first<AnyRecord>()
+      : await db.prepare("SELECT * FROM students WHERE nis = ? AND madrasah_id = ? LIMIT 1").bind(nis, mid).first<AnyRecord>();
+    if (!row) return fail("Data siswa tidak ditemukan.", 404);
+
+    const student = mapSiswaRow(row);
+    const activePeriod = await getActivePeriodForMadrasah(db, mid);
+    const stmts: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE students
+           SET status = ?,
+               kelas_terakhir = COALESCE(NULLIF(TRIM(kelas), ''), kelas_terakhir),
+               tanggal_keluar = ?,
+               alasan_keluar = ?,
+               sekolah_tujuan = ?,
+               deleted_at = datetime('now'),
+               deleted_by = ?,
+               updated_by = ?,
+               updated_at = datetime('now')
+           WHERE id = ? AND madrasah_id = ?`
+        )
+        .bind(targetStatus, tanggalKeluar, alasan, sekolahTujuan, actor, actor, student.id, mid),
+      buildInsertStudentHistoryStmt(db, {
+        madrasahId: mid,
+        studentId: student.id,
+        nis: student.nis,
+        tahun: activePeriod.tahun,
+        semester: activePeriod.semester,
+        kelasAsal: student.kelas,
+        kelasTujuan: student.kelas,
+        statusSebelum: student.status || "aktif",
+        statusSesudah: targetStatus,
+        eventType,
+        alasan,
+        catatan: sekolahTujuan ? `Sekolah tujuan: ${sekolahTujuan}` : null,
+        createdBy: actor,
+      }),
+    ];
+    await runBatchChunked(db, stmts);
+    return ok(
+      { id: student.id, nis: student.nis, status: targetStatus },
+      targetStatus === "terhapus"
+        ? `Siswa ${student.nama_siswa} dipindahkan ke arsip Terhapus dan dapat dipulihkan kapan saja.`
+        : `Siswa ${student.nama_siswa} dicatat sebagai Mutasi Keluar. Seluruh nilai & rapor tetap tersimpan.`
+    );
   }
 
   return fail("Method tidak didukung pada /api/siswa", 405);
+}
+
+async function handleSiswaRestore(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/siswa/restore", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+
+  const id = asStr(body.id || body.student_id).trim();
+  const nis = asStr(body.nis).trim();
+  if (!id && !nis) return fail("Parameter id atau nis wajib diisi.");
+
+  const row = id
+    ? await db.prepare("SELECT * FROM students WHERE id = ? AND madrasah_id = ? LIMIT 1").bind(id, mid).first<AnyRecord>()
+    : await db.prepare("SELECT * FROM students WHERE nis = ? AND madrasah_id = ? LIMIT 1").bind(nis, mid).first<AnyRecord>();
+  if (!row) return fail("Siswa tidak ditemukan.", 404);
+
+  const student = mapSiswaRow(row);
+  const kelasTujuan = normalizeKelas(asStr(body.kelas_tujuan || body.kelas || student.kelas_terakhir || student.kelas));
+  const alasan = asStr(body.alasan).trim() || "Pemulihan data siswa ke daftar aktif";
+  const actor = asStr(session.username || "admin");
+  const activePeriod = await getActivePeriodForMadrasah(db, mid);
+
+  await runBatchChunked(db, [
+    db
+      .prepare(
+        `UPDATE students
+         SET status = 'aktif',
+             kelas = ?,
+             kelas_terakhir = ?,
+             deleted_at = NULL,
+             deleted_by = NULL,
+             alasan_keluar = NULL,
+             tanggal_keluar = NULL,
+             updated_by = ?,
+             updated_at = datetime('now')
+         WHERE id = ? AND madrasah_id = ?`
+      )
+      .bind(kelasTujuan, kelasTujuan, actor, student.id, mid),
+    buildInsertStudentHistoryStmt(db, {
+      madrasahId: mid,
+      studentId: student.id,
+      nis: student.nis,
+      tahun: activePeriod.tahun,
+      semester: activePeriod.semester,
+      kelasAsal: student.kelas_terakhir || student.kelas,
+      kelasTujuan,
+      statusSebelum: student.status || "terhapus",
+      statusSesudah: "aktif",
+      eventType: "restore",
+      alasan,
+      createdBy: actor,
+    }),
+  ]);
+
+  return ok(
+    { id: student.id, nis: student.nis, kelas: kelasTujuan, status: "aktif" },
+    `Siswa ${student.nama_siswa} berhasil dipulihkan ke Kelas ${kelasTujuan}.`
+  );
+}
+
+async function handleSiswaHistory(request: Request, db: D1Database, url: URL): Promise<Response> {
+  if (request.method !== "GET") return fail("Method tidak didukung pada /api/siswa/history", 405);
+  const mid = requireMadrasahId(url);
+  if (!mid) return fail("madrasah_id wajib diisi");
+  const id = (url.searchParams.get("student_id") || url.searchParams.get("id") || "").trim();
+  const nis = (url.searchParams.get("nis") || "").trim();
+  if (!id && !nis) return fail("Parameter student_id atau nis wajib diisi.");
+
+  const row = id
+    ? await db.prepare("SELECT * FROM students WHERE id = ? AND madrasah_id = ? LIMIT 1").bind(id, mid).first<AnyRecord>()
+    : await db.prepare("SELECT * FROM students WHERE nis = ? AND madrasah_id = ? LIMIT 1").bind(nis, mid).first<AnyRecord>();
+  if (!row) return fail("Siswa tidak ditemukan.", 404);
+  const student = mapSiswaRow(row);
+
+  const [histRes, gradeSummaryRes, raporRes] = await db.batch([
+    db
+      .prepare(
+        `SELECT * FROM student_class_history
+         WHERE madrasah_id = ? AND (student_id = ? OR nis = ?)
+         ORDER BY created_at DESC`
+      )
+      .bind(mid, student.id, student.nis),
+    db
+      .prepare(
+        `SELECT tahun_ajaran, semester, COUNT(*) AS mapel_count,
+                ROUND(AVG(CASE WHEN nilai_akhir > 0 THEN nilai_akhir END), 1) AS rata_na
+         FROM subject_grades
+         WHERE madrasah_id = ? AND nis = ?
+         GROUP BY tahun_ajaran, semester
+         ORDER BY tahun_ajaran DESC, semester DESC`
+      )
+      .bind(mid, student.nis),
+    db
+      .prepare(
+        `SELECT tahun_ajaran, semester, kelas, sakit, izin, tanpa_keterangan, keputusan, catatan_wali
+         FROM homeroom_reports
+         WHERE madrasah_id = ? AND nis = ?
+         ORDER BY tahun_ajaran DESC, semester DESC`
+      )
+      .bind(mid, student.nis),
+  ]);
+
+  return ok({
+    student,
+    history: histRes.results.map((r) => ({
+      id: asStr(r.id),
+      madrasah_id: asStr(r.madrasah_id),
+      student_id: asStr(r.student_id),
+      nis: asStr(r.nis),
+      tahun_ajaran: asStr(r.tahun_ajaran),
+      semester: asStr(r.semester),
+      kelas_asal: r.kelas_asal ? asStr(r.kelas_asal) : undefined,
+      kelas_tujuan: r.kelas_tujuan ? asStr(r.kelas_tujuan) : undefined,
+      tingkat: r.tingkat !== null && r.tingkat !== undefined ? asNum(r.tingkat) : undefined,
+      status_sebelum: r.status_sebelum ? asStr(r.status_sebelum) : undefined,
+      status_sesudah: asStr(r.status_sesudah),
+      event_type: asStr(r.event_type),
+      alasan: r.alasan ? asStr(r.alasan) : undefined,
+      catatan: r.catatan ? asStr(r.catatan) : undefined,
+      batch_id: r.batch_id ? asStr(r.batch_id) : undefined,
+      created_by: r.created_by ? asStr(r.created_by) : undefined,
+      created_at: r.created_at ? asStr(r.created_at) : undefined,
+    })),
+    period_summaries: gradeSummaryRes.results.map((r) => ({
+      tahun_ajaran: asStr(r.tahun_ajaran),
+      semester: asStr(r.semester),
+      mapel_count: asNum(r.mapel_count, 0),
+      rata_na: r.rata_na !== null && r.rata_na !== undefined ? asNum(r.rata_na, 0) : null,
+    })),
+    rapor_records: raporRes.results.map((r) => ({
+      tahun_ajaran: asStr(r.tahun_ajaran),
+      semester: asStr(r.semester),
+      kelas: r.kelas ? asStr(r.kelas) : undefined,
+      sakit: asNum(r.sakit, 0),
+      izin: asNum(r.izin, 0),
+      tanpa_keterangan: asNum(r.tanpa_keterangan, 0),
+      keputusan: asStr(r.keputusan, "-"),
+      catatan_wali: r.catatan_wali ? asStr(r.catatan_wali) : undefined,
+    })),
+  });
+}
+
+async function handleSiswaPindahKelas(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/siswa/pindah-kelas", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+
+  const studentIds = Array.isArray(body.student_ids)
+    ? body.student_ids.map((x) => asStr(x).trim()).filter(Boolean)
+    : asStr(body.student_id).trim()
+    ? [asStr(body.student_id).trim()]
+    : [];
+  const kelasTujuan = normalizeKelas(asStr(body.kelas_tujuan));
+  const alasan = asStr(body.alasan).trim();
+  const moveActivePeriodData = body.carry_grades !== false;
+
+  if (studentIds.length === 0) return fail("Pilih minimal satu siswa untuk dipindahkan.");
+  if (!kelasTujuan) return fail("Kelas tujuan wajib diisi.");
+  if (!alasan) return fail("Alasan pindah kelas wajib diisi untuk jejak audit.");
+
+  const activePeriod = await getActivePeriodForMadrasah(db, mid);
+  const tahun = asStr(body.tahun_ajaran).trim() || activePeriod.tahun;
+  const semester = asStr(body.semester).trim() === "2" ? "2" : activePeriod.semester;
+  const actor = asStr(session.username || "admin");
+  const batchId = studentIds.length > 1 ? makeId("batch-pk") : null;
+
+  const placeholders = studentIds.map(() => "?").join(", ");
+  const studentsRes = await db
+    .prepare(
+      `SELECT * FROM students
+       WHERE madrasah_id = ? AND id IN (${placeholders})
+         AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif'`
+    )
+    .bind(mid, ...studentIds)
+    .all();
+
+  const targets = studentsRes.results
+    .map(mapSiswaRow)
+    .filter((s) => normalizeKelas(s.kelas) !== kelasTujuan);
+
+  if (targets.length === 0) {
+    return fail("Tidak ada siswa aktif yang berpindah (semua sudah berada di kelas tujuan).");
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const s of targets) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE students
+           SET kelas = ?, kelas_terakhir = ?, updated_by = ?, updated_at = datetime('now')
+           WHERE id = ? AND madrasah_id = ? AND kelas != ?`
+        )
+        .bind(kelasTujuan, kelasTujuan, actor, s.id, mid, kelasTujuan),
+      buildInsertStudentHistoryStmt(db, {
+        madrasahId: mid,
+        studentId: s.id,
+        nis: s.nis,
+        tahun,
+        semester,
+        kelasAsal: s.kelas,
+        kelasTujuan,
+        statusSebelum: s.status || "aktif",
+        statusSesudah: "aktif",
+        eventType: "pindah_kelas",
+        alasan,
+        batchId,
+        createdBy: actor,
+      })
+    );
+    if (moveActivePeriodData) {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE homeroom_reports
+             SET kelas = ?, updated_at = datetime('now')
+             WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND nis = ? AND COALESCE(kelas, '') != ?`
+          )
+          .bind(kelasTujuan, mid, tahun, semester, s.nis, kelasTujuan),
+        db
+          .prepare(
+            `UPDATE extracurricular_grades
+             SET kelas = ?, updated_at = datetime('now')
+             WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ? AND nis = ? AND COALESCE(kelas, '') != ?`
+          )
+          .bind(kelasTujuan, mid, tahun, semester, s.nis, kelasTujuan)
+      );
+    }
+  }
+
+  if (batchId) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO student_lifecycle_batches (
+             id, madrasah_id, action_type, source_tahun, source_semester,
+             target_tahun, target_semester, affected_count, summary_json,
+             snapshot_json, status, created_by
+           ) VALUES (?, ?, 'pindah_kelas_massal', ?, ?, ?, ?, ?, ?, ?, 'applied', ?)`
+        )
+        .bind(
+          batchId,
+          mid,
+          tahun,
+          semester,
+          tahun,
+          semester,
+          targets.length,
+          JSON.stringify({ kelas_tujuan: kelasTujuan, alasan }),
+          JSON.stringify(targets.map((t) => ({ id: t.id, nis: t.nis, kelas: t.kelas, kelas_terakhir: t.kelas_terakhir || t.kelas, status: t.status || "aktif" }))),
+          actor
+        )
+    );
+  }
+
+  await runBatchChunked(db, stmts);
+  return ok(
+    { moved: targets.length, kelas_tujuan: kelasTujuan, batch_id: batchId },
+    `${targets.length} siswa berhasil dipindahkan ke Kelas ${kelasTujuan}.`
+  );
+}
+
+async function handleSiswaNaikKelasPreview(request: Request, db: D1Database, url: URL): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/siswa/naik-kelas/preview", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+
+  const activePeriod = await getActivePeriodForMadrasah(db, mid);
+  const sourceTahun = asStr(body.source_tahun || activePeriod.tahun).trim();
+  const sourceSemester = asStr(body.source_semester || "2").trim() === "1" ? "1" : "2";
+  const targetTahun = asStr(body.target_tahun).trim();
+  const mapping = (body.class_mapping && typeof body.class_mapping === "object" ? body.class_mapping : {}) as Record<string, string>;
+
+  const [studentsRes, raporRes, existingBatchRes] = await db.batch([
+    db
+      .prepare("SELECT * FROM students WHERE madrasah_id = ? AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif' ORDER BY kelas ASC, nama_siswa ASC")
+      .bind(mid),
+    db
+      .prepare("SELECT nis, keputusan FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
+      .bind(mid, sourceTahun, sourceSemester),
+    targetTahun
+      ? db
+          .prepare("SELECT id, created_at, affected_count FROM student_lifecycle_batches WHERE madrasah_id = ? AND action_type = 'naik_kelas' AND source_tahun = ? AND target_tahun = ? AND status = 'applied' LIMIT 1")
+          .bind(mid, sourceTahun, targetTahun)
+      : db.prepare("SELECT 1 WHERE 0"),
+  ]);
+
+  const keputusanMap = new Map<string, string>();
+  for (const r of raporRes.results) {
+    keputusanMap.set(asStr(r.nis), asStr(r.keputusan, "-"));
+  }
+
+  const items = studentsRes.results.map(mapSiswaRow).map((s) => {
+    const rec = getNextKelasRecommendation(s.kelas, mid);
+    const keputusan = keputusanMap.get(s.nis) || "-";
+    let action: "naik_kelas" | "tinggal_kelas" | "lulus" | "tidak_lulus" = rec.action;
+    let kelasTujuan = mapping[s.kelas] || mapping[normalizeKelas(s.kelas)] || rec.targetKelas;
+
+    if (keputusan === "Tinggal Kelas") {
+      action = "tinggal_kelas";
+      kelasTujuan = s.kelas;
+    } else if (keputusan === "Tidak Lulus") {
+      action = "tidak_lulus";
+      kelasTujuan = s.kelas;
+    } else if (rec.action === "lulus") {
+      action = "lulus";
+      kelasTujuan = s.kelas;
+    }
+
+    return {
+      student_id: s.id,
+      nis: s.nis,
+      nama_siswa: s.nama_siswa,
+      kelas_asal: s.kelas,
+      kelas_tujuan: normalizeKelas(kelasTujuan),
+      action,
+      keputusan_wali: keputusan,
+    };
+  });
+
+  const alreadyApplied = existingBatchRes.results.length > 0 ? existingBatchRes.results[0] : null;
+  return ok({
+    source_tahun: sourceTahun,
+    source_semester: sourceSemester,
+    target_tahun: targetTahun,
+    already_applied: alreadyApplied,
+    items,
+    summary: {
+      naik_kelas: items.filter((i) => i.action === "naik_kelas").length,
+      tinggal_kelas: items.filter((i) => i.action === "tinggal_kelas").length,
+      lulus: items.filter((i) => i.action === "lulus").length,
+      tidak_lulus: items.filter((i) => i.action === "tidak_lulus").length,
+    },
+  });
+}
+
+async function handleSiswaNaikKelasExecute(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/siswa/naik-kelas/execute", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+
+  const sourceTahun = asStr(body.source_tahun).trim();
+  const sourceSemester = asStr(body.source_semester || "2").trim() === "1" ? "1" : "2";
+  const targetTahun = asStr(body.target_tahun).trim();
+  const targetSemester = asStr(body.target_semester || "1").trim() === "2" ? "2" : "1";
+  const items = Array.isArray(body.items) ? (body.items as AnyRecord[]) : [];
+  const actor = asStr(session.username || "admin");
+
+  if (!sourceTahun || !targetTahun) return fail("Tahun ajaran asal dan tujuan wajib diisi.");
+  if (items.length === 0) return fail("Daftar siswa kosong.");
+
+  const dupBatch = await db
+    .prepare(
+      `SELECT id FROM student_lifecycle_batches
+       WHERE madrasah_id = ? AND action_type = 'naik_kelas'
+         AND source_tahun = ? AND target_tahun = ? AND status = 'applied' LIMIT 1`
+    )
+    .bind(mid, sourceTahun, targetTahun)
+    .first<AnyRecord>();
+  if (dupBatch && !body.allow_repeat) {
+    return fail(`Promosi dari ${sourceTahun} ke ${targetTahun} sudah pernah dijalankan (Batch ${asStr(dupBatch.id)}). Batalkan batch lama terlebih dahulu bila ingin mengulang.`);
+  }
+
+  const currentRes = await db
+    .prepare("SELECT * FROM students WHERE madrasah_id = ? AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif'")
+    .bind(mid)
+    .all();
+  const currentMap = new Map<string, ReturnType<typeof mapSiswaRow>>();
+  for (const r of currentRes.results) {
+    const s = mapSiswaRow(r);
+    currentMap.set(s.id, s);
+  }
+
+  const batchId = makeId("batch-nk");
+  const snapshot: Array<{ id: string; nis: string; kelas: string; kelas_terakhir: string; status: string; tahun_lulus: string | null }> = [];
+  const stmts: D1PreparedStatement[] = [];
+  const counts = { naik_kelas: 0, tinggal_kelas: 0, lulus: 0, tidak_lulus: 0 };
+  const tanggalSekarang = new Date().toISOString().slice(0, 10);
+
+  for (const raw of items) {
+    const sid = asStr(raw.student_id).trim();
+    const s = currentMap.get(sid);
+    if (!s) continue;
+    const action = asStr(raw.action) as "naik_kelas" | "tinggal_kelas" | "lulus" | "tidak_lulus";
+    const kelasTujuan = normalizeKelas(asStr(raw.kelas_tujuan || s.kelas));
+    const alasan = asStr(raw.alasan).trim();
+
+    snapshot.push({
+      id: s.id,
+      nis: s.nis,
+      kelas: s.kelas,
+      kelas_terakhir: s.kelas_terakhir || s.kelas,
+      status: s.status || "aktif",
+      tahun_lulus: s.tahun_lulus || null,
+    });
+
+    if (action === "lulus") {
+      counts.lulus++;
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE students
+             SET status = 'lulus',
+                 kelas_terakhir = ?,
+                 tahun_lulus = ?,
+                 tanggal_keluar = ?,
+                 alasan_keluar = ?,
+                 updated_by = ?,
+                 updated_at = datetime('now')
+             WHERE id = ? AND madrasah_id = ?`
+          )
+          .bind(s.kelas, sourceTahun, tanggalSekarang, alasan || `Lulus Tahun Pelajaran ${sourceTahun}`, actor, s.id, mid),
+        buildInsertStudentHistoryStmt(db, {
+          madrasahId: mid,
+          studentId: s.id,
+          nis: s.nis,
+          tahun: sourceTahun,
+          semester: sourceSemester,
+          kelasAsal: s.kelas,
+          kelasTujuan: s.kelas,
+          statusSebelum: "aktif",
+          statusSesudah: "lulus",
+          eventType: "lulus",
+          alasan: alasan || `Lulus Tahun Pelajaran ${sourceTahun}`,
+          batchId,
+          createdBy: actor,
+        })
+      );
+    } else if (action === "naik_kelas") {
+      counts.naik_kelas++;
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE students
+             SET kelas = ?,
+                 kelas_terakhir = ?,
+                 updated_by = ?,
+                 updated_at = datetime('now')
+             WHERE id = ? AND madrasah_id = ? AND kelas != ?`
+          )
+          .bind(kelasTujuan, kelasTujuan, actor, s.id, mid, kelasTujuan),
+        buildInsertStudentHistoryStmt(db, {
+          madrasahId: mid,
+          studentId: s.id,
+          nis: s.nis,
+          tahun: targetTahun,
+          semester: targetSemester,
+          kelasAsal: s.kelas,
+          kelasTujuan,
+          statusSebelum: "aktif",
+          statusSesudah: "aktif",
+          eventType: "naik_kelas",
+          alasan: alasan || `Naik kelas dari ${s.kelas} ke ${kelasTujuan}`,
+          batchId,
+          createdBy: actor,
+        })
+      );
+    } else {
+      if (action === "tidak_lulus") counts.tidak_lulus++;
+      else counts.tinggal_kelas++;
+      stmts.push(
+        buildInsertStudentHistoryStmt(db, {
+          madrasahId: mid,
+          studentId: s.id,
+          nis: s.nis,
+          tahun: targetTahun,
+          semester: targetSemester,
+          kelasAsal: s.kelas,
+          kelasTujuan: s.kelas,
+          statusSebelum: "aktif",
+          statusSesudah: "aktif",
+          eventType: "tinggal_kelas",
+          alasan: alasan || (action === "tidak_lulus" ? "Tidak lulus — mengulang di tingkat akhir" : "Tinggal kelas"),
+          batchId,
+          createdBy: actor,
+        })
+      );
+    }
+  }
+
+  stmts.push(
+    db
+      .prepare(
+        `INSERT INTO student_lifecycle_batches (
+           id, madrasah_id, action_type, source_tahun, source_semester,
+           target_tahun, target_semester, affected_count, summary_json,
+           snapshot_json, status, created_by
+         ) VALUES (?, ?, 'naik_kelas', ?, ?, ?, ?, ?, ?, ?, 'applied', ?)`
+      )
+      .bind(
+        batchId,
+        mid,
+        sourceTahun,
+        sourceSemester,
+        targetTahun,
+        targetSemester,
+        snapshot.length,
+        JSON.stringify(counts),
+        JSON.stringify(snapshot),
+        actor
+      )
+  );
+
+  await runBatchChunked(db, stmts);
+  return ok(
+    { batch_id: batchId, affected_count: snapshot.length, summary: counts },
+    `Proses Naik Kelas selesai: ${counts.naik_kelas} naik, ${counts.lulus} lulus (alumni), ${counts.tinggal_kelas + counts.tidak_lulus} tinggal kelas.`
+  );
+}
+
+async function handleSiswaNaikKelasBatches(request: Request, db: D1Database, url: URL): Promise<Response> {
+  if (request.method !== "GET") return fail("Method tidak didukung", 405);
+  const mid = requireMadrasahId(url);
+  if (!mid) return fail("madrasah_id wajib diisi");
+  const res = await db
+    .prepare(
+      `SELECT id, madrasah_id, action_type, source_tahun, source_semester,
+              target_tahun, target_semester, affected_count, summary_json,
+              status, created_by, created_at, rolled_back_at, rolled_back_by
+       FROM student_lifecycle_batches
+       WHERE madrasah_id = ?
+       ORDER BY created_at DESC
+       LIMIT 30`
+    )
+    .bind(mid)
+    .all();
+  return ok(res.results);
+}
+
+async function handleSiswaNaikKelasRollback(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+  const batchId = asStr(body.batch_id).trim();
+  if (!batchId) return fail("batch_id wajib diisi.");
+
+  const batchRow = await db
+    .prepare("SELECT * FROM student_lifecycle_batches WHERE id = ? AND madrasah_id = ? LIMIT 1")
+    .bind(batchId, mid)
+    .first<AnyRecord>();
+  if (!batchRow) return fail("Batch tidak ditemukan.", 404);
+  if (asStr(batchRow.status) === "rolled_back") {
+    return fail("Batch ini sudah pernah dibatalkan.");
+  }
+
+  let snapshot: Array<{ id: string; nis: string; kelas: string; kelas_terakhir?: string; status?: string; tahun_lulus?: string | null }> = [];
+  try {
+    snapshot = JSON.parse(asStr(batchRow.snapshot_json, "[]"));
+  } catch {
+    return fail("Snapshot batch rusak dan tidak dapat dipulihkan.");
+  }
+  const actor = asStr(session.username || "admin");
+  const sourceTahun = asStr(batchRow.source_tahun);
+  const sourceSemester = asStr(batchRow.source_semester, "2");
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const snap of snapshot) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE students
+           SET kelas = ?,
+               kelas_terakhir = ?,
+               status = ?,
+               tahun_lulus = ?,
+               deleted_at = NULL,
+               deleted_by = NULL,
+               updated_by = ?,
+               updated_at = datetime('now')
+           WHERE id = ? AND madrasah_id = ?`
+        )
+        .bind(
+          snap.kelas,
+          snap.kelas_terakhir || snap.kelas,
+          snap.status || "aktif",
+          snap.tahun_lulus || null,
+          actor,
+          snap.id,
+          mid
+        ),
+      buildInsertStudentHistoryStmt(db, {
+        madrasahId: mid,
+        studentId: snap.id,
+        nis: snap.nis,
+        tahun: sourceTahun,
+        semester: sourceSemester,
+        kelasAsal: null,
+        kelasTujuan: snap.kelas,
+        statusSebelum: null,
+        statusSesudah: snap.status || "aktif",
+        eventType: "rollback",
+        alasan: `Pembatalan batch ${batchId}`,
+        batchId,
+        createdBy: actor,
+      })
+    );
+  }
+  stmts.push(
+    db
+      .prepare(
+        `UPDATE student_lifecycle_batches
+         SET status = 'rolled_back', rolled_back_at = datetime('now'), rolled_back_by = ?
+         WHERE id = ? AND madrasah_id = ?`
+      )
+      .bind(actor, batchId, mid)
+  );
+
+  await runBatchChunked(db, stmts);
+  return ok({ batch_id: batchId, restored: snapshot.length }, `Batch berhasil dibatalkan. ${snapshot.length} siswa dikembalikan ke kondisi semula.`);
+}
+
+async function handleSiswaAlumni(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
+  if (request.method !== "PATCH" && request.method !== "PUT") {
+    return fail("Method tidak didukung pada /api/siswa/alumni", 405);
+  }
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+  const id = asStr(body.id).trim();
+  if (!id) return fail("ID siswa alumni wajib diisi.");
+  const actor = asStr(session.username || "admin");
+
+  await db
+    .prepare(
+      `UPDATE students
+       SET no_ijazah = ?,
+           sekolah_tujuan = ?,
+           tahun_lulus = COALESCE(NULLIF(TRIM(?), ''), tahun_lulus),
+           angkatan_masuk = ?,
+           updated_by = ?,
+           updated_at = datetime('now')
+       WHERE id = ? AND madrasah_id = ?`
+    )
+    .bind(
+      asNullableStr(body.no_ijazah),
+      asNullableStr(body.sekolah_tujuan),
+      asNullableStr(body.tahun_lulus),
+      asNullableStr(body.angkatan_masuk),
+      actor,
+      id,
+      mid
+    )
+    .run();
+
+  return ok({ id }, "Data alumni berhasil diperbarui.");
 }
 
 async function handleProfiles(request: Request, db: D1Database, url: URL, session: AuthSession): Promise<Response> {
@@ -3200,12 +4063,38 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
   if (!kelas) return fail("Parameter kelas wajib diisi");
 
   const kelasKey = kelas.replace(/[\s\-_.]+/g, "");
-  const [siswaRes, mapelRes, kktpRes] = await db.batch([
+  const activePeriod = await getActivePeriodForMadrasah(db, mid);
+  const isHistoricalPeriod = tahun !== activePeriod.tahun || semester !== activePeriod.semester;
+
+  const [siswaRes, histSiswaRes, mapelRes, kktpRes] = await db.batch([
     db
       .prepare(
-        `SELECT * FROM students WHERE madrasah_id = ? AND UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', '')) = ? ORDER BY nama_siswa ASC`
+        `SELECT * FROM students
+         WHERE madrasah_id = ?
+           AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif'
+           AND UPPER(REPLACE(REPLACE(kelas, ' ', ''), '-', '')) = ?
+         ORDER BY nama_siswa ASC`
       )
       .bind(mid, kelasKey),
+    isHistoricalPeriod
+      ? db
+          .prepare(
+            `SELECT s.* FROM students s
+             WHERE s.madrasah_id = ?
+               AND UPPER(REPLACE(REPLACE(COALESCE(
+                 (SELECT h.kelas_tujuan FROM student_class_history h
+                  WHERE h.madrasah_id = s.madrasah_id
+                    AND h.student_id = s.id
+                    AND h.tahun_ajaran = ?
+                    AND h.semester = ?
+                  ORDER BY h.created_at DESC, h.rowid DESC
+                  LIMIT 1),
+                 ''
+               ), ' ', ''), '-', '')) = ?
+             ORDER BY s.nama_siswa ASC`
+          )
+          .bind(mid, tahun, semester, kelasKey)
+      : db.prepare("SELECT 1 WHERE 0"),
     db.prepare("SELECT * FROM subjects WHERE madrasah_id = ? ORDER BY urutan ASC, kode_mapel ASC").bind(mid),
     db
       .prepare(
@@ -3214,7 +4103,8 @@ async function handleLegger(request: Request, db: D1Database, url: URL): Promise
       .bind(mid, kelas, tahun, semester),
   ]);
 
-  const siswaList = siswaRes.results.map(mapSiswaRow);
+  const rawSiswaResults = isHistoricalPeriod && histSiswaRes.results.length > 0 ? histSiswaRes.results : siswaRes.results;
+  const siswaList = rawSiswaResults.map(mapSiswaRow);
   const mapelList = mapelRes.results.map(mapSubjectRow);
   const legerMapelList = mapelList.filter((m) => !isLanguageDevSubject(m.kode_mapel, m.nama_mapel));
 
@@ -4188,6 +5078,12 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     // Pembatasan RBAC Admin-only untuk mutasi sensitif & endpoint audit
     const adminOnlyMutationRoutes = new Set([
       "siswa",
+      "siswa/restore",
+      "siswa/pindah-kelas",
+      "siswa/naik-kelas/preview",
+      "siswa/naik-kelas/execute",
+      "siswa/naik-kelas/rollback",
+      "siswa/alumni",
       "school-config",
       "periods",
       "mapel",
@@ -4201,7 +5097,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (isMutating && adminOnlyMutationRoutes.has(route) && !admin) {
       return fail("Hanya Admin Madrasah yang berwenang melakukan perubahan ini.", 403);
     }
-    if ((route === "api-integrations" || route === "admin/sync-to-si-nusa" || route === "login-logs" || route === "sync-logs") && !admin) {
+    if ((route === "siswa/history" || route === "siswa/naik-kelas/batches" || route === "api-integrations" || route === "admin/sync-to-si-nusa" || route === "login-logs" || route === "sync-logs") && !admin) {
       return fail("Endpoint ini hanya dapat diakses oleh Admin Madrasah.", 403);
     }
 
@@ -4209,7 +5105,23 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       case "bootstrap":
         return await handleBootstrap(request, env.DB, url, session);
       case "siswa":
-        return await handleSiswa(request, env.DB, url);
+        return await handleSiswa(request, env.DB, url, session);
+      case "siswa/restore":
+        return await handleSiswaRestore(request, env.DB, url, session);
+      case "siswa/history":
+        return await handleSiswaHistory(request, env.DB, url);
+      case "siswa/pindah-kelas":
+        return await handleSiswaPindahKelas(request, env.DB, url, session);
+      case "siswa/naik-kelas/preview":
+        return await handleSiswaNaikKelasPreview(request, env.DB, url);
+      case "siswa/naik-kelas/execute":
+        return await handleSiswaNaikKelasExecute(request, env.DB, url, session);
+      case "siswa/naik-kelas/batches":
+        return await handleSiswaNaikKelasBatches(request, env.DB, url);
+      case "siswa/naik-kelas/rollback":
+        return await handleSiswaNaikKelasRollback(request, env.DB, url, session);
+      case "siswa/alumni":
+        return await handleSiswaAlumni(request, env.DB, url, session);
       case "guru":
       case "profiles":
         return await handleProfiles(request, env.DB, url, session);
