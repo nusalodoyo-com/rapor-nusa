@@ -421,6 +421,9 @@ export default function AdminDashboard({
   const [plotKelasTarget, setPlotKelasTarget] = useState("");
   const [plotFilterKelas, setPlotFilterKelas] = useState("all");
   const [plotSearch, setPlotSearch] = useState("");
+  const [plotViewMode, setPlotViewMode] = useState<"terplot" | "belum">("terplot");
+  const [plotSortBy, setPlotSortBy] = useState<"kelas_asc" | "kelas_desc" | "mapel_asc" | "guru_asc">("kelas_asc");
+  const [plotClassSort, setPlotClassSort] = useState<"missing_desc" | "kelas_asc" | "filled_desc">("missing_desc");
 
   // Tab 4: Penugasan Wali Kelas State
   const [waliKelasTarget, setWaliKelasTarget] = useState("");
@@ -1909,6 +1912,54 @@ export default function AdminDashboard({
     return filteredTeachers.slice(start, start + TEACHERS_PER_PAGE);
   }, [filteredTeachers, teacherPage, totalTeacherPages]);
 
+  const plottingClassStats = useMemo(() => {
+    const plottedSet = new Set(
+      assignments.map(a => `${a.kelas.trim().toUpperCase()}__${a.kode_mapel.trim().toUpperCase()}`)
+    );
+    return sortedKelas.map(kelas => {
+      const kKey = kelas.trim().toUpperCase();
+      const missingMapels = mapelList.filter(
+        m => !plottedSet.has(`${kKey}__${m.kode_mapel.trim().toUpperCase()}`)
+      );
+      const total = mapelList.length;
+      const filled = Math.max(0, total - missingMapels.length);
+      const missing = missingMapels.length;
+      const pct = total > 0 ? Math.round((filled / total) * 100) : 0;
+      return { kelas, total, filled, missing, pct, missingMapels };
+    });
+  }, [sortedKelas, mapelList, assignments]);
+
+  const filteredPlottingClassStats = useMemo(() => {
+    let list = plottingClassStats;
+    if (plotFilterKelas !== "all") {
+      list = list.filter(item => item.kelas.trim().toUpperCase() === plotFilterKelas.trim().toUpperCase());
+    }
+    const q = plotSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        item =>
+          item.kelas.toLowerCase().includes(q) ||
+          item.missingMapels.some(
+            m => m.nama_mapel.toLowerCase().includes(q) || m.kode_mapel.toLowerCase().includes(q)
+          )
+      );
+    }
+    const copy = [...list];
+    if (plotClassSort === "missing_desc") {
+      copy.sort((a, b) => b.missing - a.missing || a.kelas.localeCompare(b.kelas, "id", { numeric: true }));
+    } else if (plotClassSort === "filled_desc") {
+      copy.sort((a, b) => b.pct - a.pct || a.kelas.localeCompare(b.kelas, "id", { numeric: true }));
+    } else {
+      copy.sort((a, b) => a.kelas.localeCompare(b.kelas, "id", { numeric: true }));
+    }
+    return copy;
+  }, [plottingClassStats, plotFilterKelas, plotSearch, plotClassSort]);
+
+  const incompletePlotClassesCount = useMemo(
+    () => plottingClassStats.filter(c => c.missing > 0).length,
+    [plottingClassStats]
+  );
+
   const filteredAssignments = useMemo(() => {
     let list = assignments;
     if (plotFilterKelas !== "all") {
@@ -1924,8 +1975,18 @@ export default function AdminDashboard({
           a.kelas.toLowerCase().includes(q)
       );
     }
-    return list;
-  }, [assignments, plotFilterKelas, plotSearch]);
+    const copy = [...list];
+    if (plotSortBy === "kelas_asc") {
+      copy.sort((a, b) => a.kelas.localeCompare(b.kelas, "id", { numeric: true }) || a.nama_mapel.localeCompare(b.nama_mapel, "id"));
+    } else if (plotSortBy === "kelas_desc") {
+      copy.sort((a, b) => b.kelas.localeCompare(a.kelas, "id", { numeric: true }) || a.nama_mapel.localeCompare(b.nama_mapel, "id"));
+    } else if (plotSortBy === "mapel_asc") {
+      copy.sort((a, b) => a.nama_mapel.localeCompare(b.nama_mapel, "id") || a.kelas.localeCompare(b.kelas, "id", { numeric: true }));
+    } else if (plotSortBy === "guru_asc") {
+      copy.sort((a, b) => a.guru_nama.localeCompare(b.guru_nama, "id") || a.kelas.localeCompare(b.kelas, "id", { numeric: true }));
+    }
+    return copy;
+  }, [assignments, plotFilterKelas, plotSearch, plotSortBy]);
 
   const filteredSiswaList = useMemo(() => {
     let list = allSiswa;
@@ -4053,33 +4114,140 @@ export default function AdminDashboard({
               }
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--mcm-border)]">
-              <div className="relative">
-                <Search className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={plotSearch}
-                  onChange={e => setPlotSearch(e.target.value)}
-                  placeholder="Cari nama guru atau mata pelajaran..."
-                  className={getFormInputClass(false, "pl-9")}
+            <div className="pt-2 border-t border-[var(--mcm-border)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Tabs
+                  ariaLabel="Mode tampilan daftar plotting mengajar"
+                  activeId={plotViewMode}
+                  onChange={id => setPlotViewMode(id as "terplot" | "belum")}
+                  items={[
+                    { id: "terplot", label: "Sudah Diplot", badge: filteredAssignments.length },
+                    { id: "belum", label: "Belum Terisi per Kelas", badge: incompletePlotClassesCount },
+                  ]}
                 />
               </div>
-              <select
-                aria-label="Filter kelas plotting"
-                value={plotFilterKelas}
-                onChange={e => setPlotFilterKelas(e.target.value)}
-                className={getFormInputClass(false)}
-              >
-                <option value="all">Semua Kelas ({sortedKelas.length})</option>
-                {sortedKelas.map(k => (
-                  <option key={k} value={k}>
-                    Kelas {k}
-                  </option>
-                ))}
-              </select>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[var(--mcm-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={plotSearch}
+                    onChange={e => setPlotSearch(e.target.value)}
+                    placeholder={plotViewMode === "belum" ? "Cari kelas atau mapel belum diplot..." : "Cari guru, mapel, atau kelas..."}
+                    className={getFormInputClass(false, "pl-9")}
+                  />
+                </div>
+                <select
+                  aria-label="Filter kelas plotting"
+                  value={plotFilterKelas}
+                  onChange={e => setPlotFilterKelas(e.target.value)}
+                  className={getFormInputClass(false)}
+                >
+                  <option value="all">Semua Kelas ({sortedKelas.length})</option>
+                  {plottingClassStats.map(item => (
+                    <option key={item.kelas} value={item.kelas}>
+                      Kelas {item.kelas} ({item.missing > 0 ? `${item.missing} belum diplot` : "Lengkap"})
+                    </option>
+                  ))}
+                </select>
+                {plotViewMode === "belum" ? (
+                  <select
+                    aria-label="Urutkan kelas belum diplot"
+                    value={plotClassSort}
+                    onChange={e => setPlotClassSort(e.target.value as "missing_desc" | "kelas_asc" | "filled_desc")}
+                    className={getFormInputClass(false)}
+                  >
+                    <option value="missing_desc">Urutkan: Belum Terisi Terbanyak</option>
+                    <option value="kelas_asc">Urutkan: Nama Kelas (A–Z)</option>
+                    <option value="filled_desc">Urutkan: Paling Lengkap</option>
+                  </select>
+                ) : (
+                  <select
+                    aria-label="Urutkan daftar plotting"
+                    value={plotSortBy}
+                    onChange={e => setPlotSortBy(e.target.value as "kelas_asc" | "kelas_desc" | "mapel_asc" | "guru_asc")}
+                    className={getFormInputClass(false)}
+                  >
+                    <option value="kelas_asc">Urutkan: Kelas (A–Z)</option>
+                    <option value="kelas_desc">Urutkan: Kelas (Z–A)</option>
+                    <option value="mapel_asc">Urutkan: Mata Pelajaran (A–Z)</option>
+                    <option value="guru_asc">Urutkan: Guru Pengampu (A–Z)</option>
+                  </select>
+                )}
+              </div>
             </div>
 
-            {filteredAssignments.length === 0 ? (
+            {plotViewMode === "belum" ? (
+              filteredPlottingClassStats.length === 0 ? (
+                <EmptyState
+                  icon={<ClipboardList className="w-5 h-5" />}
+                  title="Tidak Ada Kelas Sesuai Filter"
+                  description="Coba ubah kata kunci pencarian atau pilih 'Semua Kelas'."
+                />
+              ) : (
+                <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                  {filteredPlottingClassStats.map(item => (
+                    <div
+                      key={item.kelas}
+                      className={`p-3.5 rounded-[var(--mcm-radius-sm)] border space-y-2.5 transition-colors ${
+                        item.missing > 0
+                          ? "border-[var(--mcm-cream-border)] bg-[var(--mcm-cream)]/40"
+                          : "border-[var(--mcm-border)] bg-[var(--mcm-surface)]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[14px] font-bold text-[var(--mcm-text)]">
+                            Kelas {item.kelas}
+                          </span>
+                          <Badge kind="status" tone={item.missing === 0 ? "success" : item.filled === 0 ? "neutral" : "warning"}>
+                            {item.missing === 0
+                              ? "Lengkap"
+                              : item.filled === 0
+                              ? "Belum Diplot"
+                              : `${item.missing} Belum Diplot`}
+                          </Badge>
+                        </div>
+                        <span className="text-[12px] font-medium text-[var(--mcm-text-muted)] tabular-nums">
+                          {item.filled}/{item.total} mapel ({item.pct}%)
+                        </span>
+                      </div>
+                      <ProgressBar
+                        value={item.pct}
+                        tone={item.missing === 0 ? "success" : item.pct > 0 ? "warning" : "neutral"}
+                      />
+                      {item.missingMapels.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] text-[var(--mcm-text-muted)]">
+                            Klik mapel di bawah untuk langsung memilihnya di formulir kiri:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {item.missingMapels.map(m => (
+                              <button
+                                key={m.kode_mapel}
+                                type="button"
+                                onClick={() => {
+                                  setPlotKodeMapel(m.kode_mapel);
+                                  setPlotSelectedClasses([item.kelas]);
+                                  setMessage({
+                                    type: "success",
+                                    text: `Siap diplot: [${m.kode_mapel}] ${m.nama_mapel} — Kelas ${item.kelas}. Pilih guru di formulir kiri lalu simpan.`,
+                                  });
+                                }}
+                                className="px-2 py-1 text-[11px] font-medium rounded border border-[var(--mcm-border)] bg-[var(--mcm-surface)] hover:border-[var(--mcm-primary)] hover:bg-[var(--mcm-primary-soft)] text-[var(--mcm-text)] transition-colors"
+                              >
+                                + [{m.kode_mapel}] {m.nama_mapel}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : filteredAssignments.length === 0 ? (
               <EmptyState
                 icon={<ClipboardList className="w-5 h-5" />}
                 title="Belum Ada Plotting Mengajar"
