@@ -33,6 +33,8 @@ import {
   fetchServerSession,
   logoutServerSession,
   getPendingD1WriteCount,
+  getLastD1HydrateError,
+  type D1HydrateErrorInfo,
 } from "@/lib/storage";
 import Navbar, { type NavbarNotification } from "@/components/Navbar";
 import { RoleOnboardingModal, InteractiveOnboardingTour, Toast, type OnboardingRoleKey } from "@/components/ui";
@@ -241,6 +243,8 @@ export default function HomePage() {
 
   // 2. Auth state
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [d1HydrateError, setD1HydrateError] = useState<D1HydrateErrorInfo | null>(null);
+  const [isRetryingHydrate, setIsRetryingHydrate] = useState(false);
   const [usernameInput, setUsernameInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -326,6 +330,22 @@ export default function HomePage() {
     setLoginError("");
 
     return opts;
+  }, []);
+
+  // Pantau status error / pemulihan koneksi database D1 agar data tidak terlihat "hilang" saat limit tercapai
+  useEffect(() => {
+    setD1HydrateError(getLastD1HydrateError());
+    const onErr = (ev: Event) => {
+      const detail = (ev as CustomEvent<D1HydrateErrorInfo | null>).detail ?? getLastD1HydrateError();
+      setD1HydrateError(detail);
+    };
+    const onHydrated = () => setD1HydrateError(null);
+    window.addEventListener("rapor-d1-error", onErr);
+    window.addEventListener("rapor-d1-hydrated", onHydrated);
+    return () => {
+      window.removeEventListener("rapor-d1-error", onErr);
+      window.removeEventListener("rapor-d1-hydrated", onHydrated);
+    };
   }, []);
 
   // Inisialisasi awal: pakai /api/public/summary & /api/auth/me (hindari dump 2 madrasah penuh sebelum login!)
@@ -562,6 +582,11 @@ export default function HomePage() {
           getLeggerDataByKelas(selectedMadrasah, res.period.tahun, res.period.semester, filterKelas)
         );
       }
+      void hydrateFromD1(selectedMadrasah, {
+        force: true,
+        tahun: res.period.tahun,
+        semester: res.period.semester,
+      });
     }
   };
 
@@ -1396,6 +1421,47 @@ export default function HomePage() {
       </div>
 
       <main className="no-print flex-1 w-full flex flex-col">
+        {/* Peringatan Jujur jika D1 mencapai batas kuota harian / gagal memuat data */}
+        {d1HydrateError && (
+          <div
+            role="alert"
+            className="bg-amber-50 dark:bg-amber-950/60 border-b-2 border-amber-400 dark:border-amber-600 px-4 sm:px-6 py-3.5 text-amber-950 dark:text-amber-100"
+          >
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 text-xs sm:text-sm max-w-4xl">
+                <p className="font-bold">
+                  {d1HydrateError.isQuotaLimit
+                    ? "⚠️ Batas Baca Harian Database (Cloudflare D1) Tercapai — Data Anda 100% AMAN & TIDAK HILANG"
+                    : "⚠️ Gagal Memuat Data dari Server Database — Data Anda Aman di Server"}
+                </p>
+                <p className="text-amber-900/90 dark:text-amber-200/90">
+                  {d1HydrateError.isQuotaLimit
+                    ? "Tampilan yang terlihat kosong/0 saat ini HANYA karena server sementara membatasi pembacaan hingga reset otomatis pukul 07:00 WIB (atau langsung pulih setelah upgrade Cloudflare Workers Paid). Seluruh nilai guru, plotting mengajar, dan tugas wali kelas tetap utuh di server. Hindari menekan tombol Reset/Simpan sampai koneksi pulih."
+                    : d1HydrateError.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isRetryingHydrate}
+                onClick={async () => {
+                  setIsRetryingHydrate(true);
+                  try {
+                    const ok = await hydrateFromD1(selectedMadrasah, { force: true });
+                    if (ok) {
+                      loadMadrasahContext(selectedMadrasah);
+                    }
+                  } finally {
+                    setIsRetryingHydrate(false);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition shrink-0"
+              >
+                {isRetryingHydrate ? "Memuat Ulang..." : "Coba Muat Ulang Data"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Bilah Navigasi Audit Admin saat meninjau Ruang Guru atau Ruang Wali */}
         {isAdmin && adminViewMode !== "admin" && (
           <div className="bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-6 py-2">

@@ -789,9 +789,38 @@ function applyBootstrapPayloadToMemory(mid: MadrasahId, rawPayload: Record<strin
   }
 }
 
+export interface D1HydrateErrorInfo {
+  madrasahId: MadrasahId;
+  status: number;
+  message: string;
+  isQuotaLimit: boolean;
+  timestamp: string;
+}
+
+let lastD1HydrateError: D1HydrateErrorInfo | null = null;
+
+export function getLastD1HydrateError(): D1HydrateErrorInfo | null {
+  return lastD1HydrateError;
+}
+
+export function isD1Hydrated(madrasahId: MadrasahId): boolean {
+  return Boolean(d1HydratedMap.get(madrasahId));
+}
+
+function reportD1HydrateError(info: D1HydrateErrorInfo | null): void {
+  lastD1HydrateError = info;
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent("rapor-d1-error", { detail: info }));
+    } catch {
+      // Abaikan
+    }
+  }
+}
+
 export async function hydrateFromD1(
   madrasahId?: MadrasahId,
-  options?: { force?: boolean }
+  options?: { force?: boolean; tahun?: string; semester?: string }
 ): Promise<boolean> {
   if (!isD1Configured) return false;
   const targets: MadrasahId[] = madrasahId ? [madrasahId] : ["mts", "ma"];
@@ -810,9 +839,25 @@ export async function hydrateFromD1(
           }
           const res = await d1Client.get<Record<string, any>>("/api/bootstrap", {
             madrasah_id: mid,
+            ...(options?.tahun ? { tahun: options.tahun } : {}),
+            ...(options?.semester ? { semester: options.semester } : {}),
           });
-          if (!res.success || !res.data) return false;
+          if (!res.success || !res.data) {
+            const msg = res.message || `Gagal memuat data dari server (HTTP ${res.status || 0}).`;
+            const isQuota = res.status === 503 || /exceeded d1|kuota harian|row read|row write|7500/i.test(msg);
+            if (res.status !== 401 && res.status !== 404) {
+              reportD1HydrateError({
+                madrasahId: mid,
+                status: res.status || 500,
+                message: msg,
+                isQuotaLimit: isQuota,
+                timestamp: new Date().toISOString(),
+              });
+            }
+            return false;
+          }
 
+          reportD1HydrateError(null);
           const payload = res.data;
           const usersArr = payload.profiles || payload.users;
           const studentsArr = payload.students || payload.siswa;
@@ -898,10 +943,9 @@ export function initializeLocalStorage(): void {
     legacySessionCleaned = true;
   }
 
-  if (isD1Configured) {
-    void hydrateFromD1("mts");
-    void hydrateFromD1("ma");
-  }
+  // JANGAN memanggil hydrateFromD1("mts") & hydrateFromD1("ma") di sini:
+  // Selain boros 2x kuota baca D1 pada setiap muat halaman, pengguna belum login pun akan memicu request.
+  // Hidrasi dijalankan tepat 1x di page.tsx hanya untuk madrasah aktif setelah sesi terverifikasi.
 }
 
 // Helper deteksi perangkat user

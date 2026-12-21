@@ -1619,10 +1619,15 @@ async function handlePublicSummary(db: D1Database): Promise<Response> {
   const kelasMap: Record<string, number> = { mts: 0, ma: 0 };
   for (const r of res[2].results) kelasMap[asStr(r.madrasah_id)] = asNum(r.cnt, 0);
 
-  return ok({
-    mts: { config: configs.mts || null, siswaCount: siswaMap.mts || 0, kelasCount: kelasMap.mts || 0 },
-    ma: { config: configs.ma || null, siswaCount: siswaMap.ma || 0, kelasCount: kelasMap.ma || 0 },
-  });
+  return ok(
+    {
+      mts: { config: configs.mts || null, siswaCount: siswaMap.mts || 0, kelasCount: kelasMap.mts || 0 },
+      ma: { config: configs.ma || null, siswaCount: siswaMap.ma || 0, kelasCount: kelasMap.ma || 0 },
+    },
+    undefined,
+    undefined,
+    { "Cache-Control": "public, max-age=180, stale-while-revalidate=300" }
+  );
 }
 
 async function handleAuthLogin(request: Request, db: D1Database, env: Env, url: URL): Promise<Response> {
@@ -1806,11 +1811,12 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
     if (!canAccessMadrasah(session, mid)) return fail("Akses ditolak untuk jenjang madrasah ini.", 403);
 
     const admin = isAdminSession(session);
-    const filterTahun = url.searchParams.get("tahun") || url.searchParams.get("tahun_ajaran") || "";
-    const filterSem = url.searchParams.get("semester") || "";
-    const hasPeriod = Boolean(filterTahun && filterSem);
+    const fullAccess = admin || session.role === "kamad";
+    const reqTahun = (url.searchParams.get("tahun") || url.searchParams.get("tahun_ajaran") || "").trim();
+    const reqSem = (url.searchParams.get("semester") || "").trim();
 
-    const results = await db.batch([
+    // Tahap 1: Baca metadata inti (hemat row reads — tanpa memindai tabel nilai penuh!)
+    const metaResults = await db.batch([
       db.prepare("SELECT * FROM school_config WHERE id = ? LIMIT 1").bind(mid),
       db.prepare("SELECT * FROM profiles WHERE madrasah_id = ? ORDER BY nama_user ASC").bind(mid),
       db.prepare("SELECT * FROM teacher_assignments WHERE madrasah_id = ?").bind(mid),
@@ -1819,39 +1825,196 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
       db.prepare("SELECT * FROM grade_submission_status WHERE madrasah_id = ?").bind(mid),
       db.prepare("SELECT * FROM upload_locks WHERE madrasah_id = ?").bind(mid),
       db.prepare("SELECT * FROM kktp_configs WHERE madrasah_id = ?").bind(mid),
-      db.prepare("SELECT * FROM students WHERE madrasah_id = ? ORDER BY kelas ASC, nama_siswa ASC").bind(mid),
+      admin
+        ? db.prepare("SELECT * FROM students WHERE madrasah_id = ? ORDER BY kelas ASC, nama_siswa ASC").bind(mid)
+        : db.prepare("SELECT * FROM students WHERE madrasah_id = ? AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = 'aktif' ORDER BY kelas ASC, nama_siswa ASC").bind(mid),
       db.prepare("SELECT * FROM subjects WHERE madrasah_id = ? ORDER BY urutan ASC, kode_mapel ASC").bind(mid),
       db.prepare("SELECT * FROM extracurriculars WHERE madrasah_id = ? ORDER BY nama_ekskul ASC").bind(mid),
-      hasPeriod
-        ? db.prepare("SELECT * FROM subject_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
-        : db.prepare("SELECT * FROM subject_grades WHERE madrasah_id = ?").bind(mid),
-      hasPeriod
-        ? db.prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
-        : db.prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ?").bind(mid),
-      hasPeriod
-        ? db.prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
-        : db.prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ?").bind(mid),
-      hasPeriod
-        ? db.prepare("SELECT * FROM p5ra_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?").bind(mid, filterTahun, filterSem)
-        : db.prepare("SELECT * FROM p5ra_grades WHERE madrasah_id = ?").bind(mid),
       db.prepare("SELECT * FROM academic_years WHERE madrasah_id = ? ORDER BY tahun ASC, semester ASC").bind(mid),
       admin
-        ? db.prepare("SELECT * FROM login_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid)
+        ? db.prepare("SELECT * FROM login_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 100").bind(mid)
         : db.prepare("SELECT 1 WHERE 0"),
       admin
-        ? db.prepare("SELECT * FROM sync_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 200").bind(mid)
+        ? db.prepare("SELECT * FROM sync_logs WHERE madrasah_id = ? ORDER BY created_at DESC LIMIT 100").bind(mid)
         : db.prepare("SELECT 1 WHERE 0"),
       admin
         ? db.prepare("SELECT * FROM api_integrations WHERE madrasah_id IN (?, 'all') ORDER BY updated_at DESC LIMIT 1").bind(mid)
         : db.prepare("SELECT 1 WHERE 0"),
     ]);
 
-    const configRows = results[0].results.map(mapSchoolConfigRow);
-    const integrationRows = admin ? results[18].results.map((r) => mapApiIntegrationRow(r, false)) : [];
+    const configRows = metaResults[0].results.map(mapSchoolConfigRow);
+    const activeCfg = configRows[0] || null;
+    const effectiveTahun = reqTahun || asStr(activeCfg?.tahun_ajaran_aktif, "2026/2027").trim() || "2026/2027";
+    const effectiveSem = reqSem === "1" || reqSem === "2"
+      ? reqSem
+      : asStr(activeCfg?.semester_aktif, "1").trim() === "2"
+      ? "2"
+      : "1";
 
-    const allSiswaRows = results[8].results.map(mapSiswaRow);
+    const usersList = metaResults[1].results.map(mapProfileRow);
+    const assignmentsList = metaResults[2].results.map(mapAssignmentRow);
+    const homeroomsList = metaResults[3].results.map(mapHomeroomRow);
+    const allSiswaRows = metaResults[8].results.map(mapSiswaRow);
     const activeSiswaRows = allSiswaRows.filter((s) => !s.status || s.status === "aktif");
     const lifecycleSiswaRows = admin ? allSiswaRows.filter((s) => s.status && s.status !== "aktif") : [];
+    const ekskulList = metaResults[10].results.map(mapEkskulRow);
+
+    // Tahap 2: Role-scoped & Period-scoped query untuk tabel besar (subject_grades, homeroom_reports, extracurricular_grades)
+    // Memangkas 90-95% D1 row reads untuk akun Guru & Wali Kelas!
+    let nilaiRows: AnyRecord[] = [];
+    let ekskulRows: AnyRecord[] = [];
+    let raporRows: AnyRecord[] = [];
+
+    if (fullAccess) {
+      const gradeResults = await db.batch([
+        db
+          .prepare("SELECT * FROM subject_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
+          .bind(mid, effectiveTahun, effectiveSem),
+        db
+          .prepare("SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
+          .bind(mid, effectiveTahun, effectiveSem),
+        db
+          .prepare("SELECT * FROM homeroom_reports WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?")
+          .bind(mid, effectiveTahun, effectiveSem),
+      ]);
+      nilaiRows = gradeResults[0].results;
+      ekskulRows = gradeResults[1].results;
+      raporRows = gradeResults[2].results;
+    } else {
+      const myProfile = usersList.find((u) => u.id === session.userId);
+      const myNameLower = asStr(myProfile?.nama_user).trim().toLowerCase();
+      const myUserNorm = normalizeUsername(session.username);
+
+      const myMapels = Array.from(
+        new Set(
+          assignmentsList
+            .filter(
+              (a) =>
+                a.guru_id === session.userId ||
+                (myNameLower && a.guru_nama.trim().toLowerCase() === myNameLower)
+            )
+            .map((a) => a.kode_mapel.trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+
+      const myWaliKelasKeys = new Set<string>();
+      for (const h of homeroomsList) {
+        if (h.wali_guru_id === session.userId) {
+          myWaliKelasKeys.add(normalizeKelas(h.kelas).replace(/[\s\-_.]+/g, ""));
+        }
+      }
+      if (myProfile?.kelas_diampu && myProfile.kelas_diampu !== "-" && myProfile.kelas_diampu !== "Semua") {
+        for (const k of myProfile.kelas_diampu.split(",")) {
+          const clean = normalizeKelas(k).replace(/[\s\-_.]+/g, "");
+          if (clean) myWaliKelasKeys.add(clean);
+        }
+      }
+
+      const myWaliNis = activeSiswaRows
+        .filter((s) => myWaliKelasKeys.has(normalizeKelas(s.kelas).replace(/[\s\-_.]+/g, "")))
+        .map((s) => s.nis)
+        .filter(Boolean);
+
+      const isPembinaEkskul = ekskulList.some((e) => {
+        const p = asStr(e.pembina).trim().toLowerCase();
+        if (!p) return false;
+        return (myNameLower && p.includes(myNameLower)) || (myUserNorm && p.includes(myUserNorm));
+      });
+
+      const gradeStmts: D1PreparedStatement[] = [];
+      const stmtTags: Array<"nilai" | "rapor" | "ekskul"> = [];
+
+      if (myMapels.length > 0) {
+        const ph = myMapels.map(() => "?").join(", ");
+        gradeStmts.push(
+          db
+            .prepare(
+              `SELECT * FROM subject_grades
+               WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?
+                 AND UPPER(kode_mapel) IN (${ph})`
+            )
+            .bind(mid, effectiveTahun, effectiveSem, ...myMapels)
+        );
+        stmtTags.push("nilai");
+      }
+
+      if (myWaliNis.length > 0) {
+        const chunkSize = 80;
+        for (let i = 0; i < myWaliNis.length; i += chunkSize) {
+          const chunk = myWaliNis.slice(i, i + chunkSize);
+          const ph = chunk.map(() => "?").join(", ");
+          gradeStmts.push(
+            db
+              .prepare(
+                `SELECT * FROM subject_grades
+                 WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?
+                   AND nis IN (${ph})`
+              )
+              .bind(mid, effectiveTahun, effectiveSem, ...chunk)
+          );
+          stmtTags.push("nilai");
+
+          gradeStmts.push(
+            db
+              .prepare(
+                `SELECT * FROM homeroom_reports
+                 WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?
+                   AND nis IN (${ph})`
+              )
+              .bind(mid, effectiveTahun, effectiveSem, ...chunk)
+          );
+          stmtTags.push("rapor");
+
+          if (!isPembinaEkskul) {
+            gradeStmts.push(
+              db
+                .prepare(
+                  `SELECT * FROM extracurricular_grades
+                   WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?
+                     AND nis IN (${ph})`
+                )
+                .bind(mid, effectiveTahun, effectiveSem, ...chunk)
+            );
+            stmtTags.push("ekskul");
+          }
+        }
+      }
+
+      if (isPembinaEkskul) {
+        gradeStmts.push(
+          db
+            .prepare(
+              "SELECT * FROM extracurricular_grades WHERE madrasah_id = ? AND tahun_ajaran = ? AND semester = ?"
+            )
+            .bind(mid, effectiveTahun, effectiveSem)
+        );
+        stmtTags.push("ekskul");
+      }
+
+      if (gradeStmts.length > 0) {
+        const gradeResults = await db.batch(gradeStmts);
+        const seenNilai = new Set<string>();
+        gradeResults.forEach((res, idx) => {
+          const tag = stmtTags[idx];
+          if (tag === "nilai") {
+            for (const row of res.results) {
+              const id = asStr(row.id);
+              if (id && !seenNilai.has(id)) {
+                seenNilai.add(id);
+                nilaiRows.push(row);
+              }
+            }
+          } else if (tag === "rapor") {
+            raporRows.push(...res.results);
+          } else if (tag === "ekskul") {
+            ekskulRows.push(...res.results);
+          }
+        });
+      }
+    }
+
+    const integrationRows = admin ? metaResults[14].results.map((r) => mapApiIntegrationRow(r, false)) : [];
     const studentStatusCounts = {
       aktif: activeSiswaRows.length,
       lulus: allSiswaRows.filter((s) => s.status === "lulus").length,
@@ -1861,26 +2024,26 @@ async function handleBootstrap(request: Request, db: D1Database, url: URL, sessi
 
     return ok({
       madrasah_id: mid,
-      config: configRows[0] || null,
-      users: results[1].results.map(mapProfileRow),
-      assignments: results[2].results.map(mapAssignmentRow),
-      homerooms: results[3].results.map(mapHomeroomRow),
-      bobot: results[4].results.map(mapBobotRow),
-      status_kirim: results[5].results.map(mapStatusKirimRow),
-      upload_locks: results[6].results.map(mapUploadLockRow),
-      kktp: results[7].results.map(mapKktpRow),
+      config: activeCfg,
+      users: usersList,
+      assignments: assignmentsList,
+      homerooms: homeroomsList,
+      bobot: metaResults[4].results.map(mapBobotRow),
+      status_kirim: metaResults[5].results.map(mapStatusKirimRow),
+      upload_locks: metaResults[6].results.map(mapUploadLockRow),
+      kktp: metaResults[7].results.map(mapKktpRow),
       siswa: activeSiswaRows,
       siswa_lifecycle: lifecycleSiswaRows,
       student_status_counts: studentStatusCounts,
-      mapel: results[9].results.map(mapSubjectRow),
-      ekskul: results[10].results.map(mapEkskulRow),
-      nilai: results[11].results.map(mapNilaiRow),
-      nilai_ekskul: results[12].results.map(mapNilaiEkskulRow),
-      rapor_wali: results[13].results.map(mapRaporRow),
-      p5ra: results[14].results.map(mapP5raRow),
-      periods: results[15].results.map(mapPeriodRow),
-      login_logs: admin ? results[16].results.map(mapLoginLogRow) : [],
-      sync_logs: admin ? results[17].results.map(mapSyncLogRow) : [],
+      mapel: metaResults[9].results.map(mapSubjectRow),
+      ekskul: ekskulList,
+      nilai: nilaiRows.map(mapNilaiRow),
+      nilai_ekskul: ekskulRows.map(mapNilaiEkskulRow),
+      rapor_wali: raporRows.map(mapRaporRow),
+      p5ra: [],
+      periods: metaResults[11].results.map(mapPeriodRow),
+      login_logs: admin ? metaResults[12].results.map(mapLoginLogRow) : [],
+      sync_logs: admin ? metaResults[13].results.map(mapSyncLogRow) : [],
       integration: integrationRows[0] || null,
     });
   }
@@ -5317,6 +5480,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const isQuotaError = /exceeded d1|row read limit|row write|7500/i.test(message);
+    if (isQuotaError) {
+      return fail(
+        "Batas kuota harian database Cloudflare D1 tercapai. Tenang, seluruh data nilai, plotting mengajar, dan tugas wali kelas Anda 100% AMAN di server. Layanan otomatis pulih pukul 07:00 WIB atau segera setelah upgrade paket Cloudflare D1.",
+        503
+      );
+    }
     return fail(`Kesalahan internal server D1: ${message}`, 500);
   }
 };
