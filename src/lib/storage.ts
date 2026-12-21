@@ -3258,11 +3258,34 @@ export async function restoreSiswa(
   return { success: true, message: `Siswa ${target.nama_siswa} berhasil dipulihkan ke Kelas ${finalKelas}.` };
 }
 
+export interface StudentHistoryGradeDetail extends NilaiMapelItem {
+  nama_mapel?: string;
+}
+
+export interface StudentHistoryEkskulRecord {
+  tahun_ajaran: string;
+  semester: string;
+  nis?: string;
+  kelas?: string;
+  nama_ekskul: string;
+  predikat: string;
+  keterangan?: string;
+}
+
 export interface StudentHistoryPayload {
   student: Siswa;
   history: StudentClassHistory[];
   period_summaries: Array<{ tahun_ajaran: string; semester: string; mapel_count: number; rata_na: number | null }>;
-  rapor_records: Array<{ tahun_ajaran: string; semester: string; kelas?: string; sakit: number; izin: number; tanpa_keterangan: number; keputusan: string; catatan_wali?: string }>;
+  rapor_records: Array<{ tahun_ajaran: string; semester: string; nis?: string; kelas?: string; sakit: number; izin: number; tanpa_keterangan: number; keputusan: string; catatan_wali?: string }>;
+  grade_details?: StudentHistoryGradeDetail[];
+  ekskul_records?: StudentHistoryEkskulRecord[];
+}
+
+export interface BulkHistoryGradesPayload {
+  students: Siswa[];
+  grades: StudentHistoryGradeDetail[];
+  rapor_records: Array<{ tahun_ajaran: string; semester: string; nis: string; kelas?: string; sakit: number; izin: number; tanpa_keterangan: number; keputusan: string; catatan_wali?: string }>;
+  ekskul_records: StudentHistoryEkskulRecord[];
 }
 
 export async function fetchStudentHistory(
@@ -3306,6 +3329,18 @@ export async function fetchStudentHistory(
       keputusan: r.keputusan,
       catatan_wali: r.catatan_wali,
     }));
+  const mapelNameMap = new Map(getMapelList(madrasahId).map((m) => [m.kode_mapel.toUpperCase(), m.nama_mapel]));
+  const ekskulAll = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, [])
+    .filter((e) => e.nis === student.nis)
+    .map((e) => ({
+      tahun_ajaran: e.tahun_ajaran || getActivePeriod(madrasahId).tahun,
+      semester: e.semester || getActivePeriod(madrasahId).semester,
+      nis: e.nis,
+      kelas: (e as NilaiEkskulItem & { kelas?: string }).kelas,
+      nama_ekskul: e.nama_ekskul,
+      predikat: e.predikat,
+      keterangan: e.keterangan,
+    }));
   return {
     success: true,
     data: {
@@ -3318,8 +3353,74 @@ export async function fetchStudentHistory(
         rata_na: p.scores.length > 0 ? Math.round((p.scores.reduce((a, b) => a + b, 0) / p.scores.length) * 10) / 10 : null,
       })),
       rapor_records: raporAll,
+      grade_details: allNilai.map((n) => ({
+        ...n,
+        nama_mapel: mapelNameMap.get(n.kode_mapel.toUpperCase()) || n.kode_mapel,
+      })),
+      ekskul_records: ekskulAll,
     },
   };
+}
+
+export async function fetchStudentsHistoryGrades(
+  madrasahId: MadrasahId,
+  params: { student_ids?: string[]; status?: string }
+): Promise<{ success: boolean; data?: BulkHistoryGradesPayload; message?: string }> {
+  if (isD1Configured) {
+    const res = await d1Client.post<BulkHistoryGradesPayload>("/api/siswa/history/grades", {
+      madrasah_id: madrasahId,
+      ...params,
+    });
+    if (res.success && res.data) {
+      return { success: true, data: res.data };
+    }
+    if (!res.success && res.status !== 0) {
+      return { success: false, message: res.message || "Gagal mengambil data nilai riwayat siswa dari server." };
+    }
+  }
+  const all = getAllSiswaIncludingLifecycle(madrasahId);
+  const idSet = params.student_ids && params.student_ids.length > 0 ? new Set(params.student_ids) : null;
+  const students = all.filter((s) => {
+    if (idSet) return idSet.has(s.id);
+    const st = s.status || "aktif";
+    if (!params.status || params.status === "all") return true;
+    if (params.status === "nonaktif" || params.status === "arsip") return st !== "aktif";
+    return st === params.status;
+  });
+  const nisSet = new Set(students.map((s) => s.nis));
+  const keys = getStorageKeys(madrasahId);
+  const mapelNameMap = new Map(getMapelList(madrasahId).map((m) => [m.kode_mapel.toUpperCase(), m.nama_mapel]));
+  const grades = getStoreData<NilaiMapelItem[]>(keys.NILAI, [])
+    .filter((n) => nisSet.has(n.nis))
+    .map((n) => ({
+      ...n,
+      nama_mapel: mapelNameMap.get(n.kode_mapel.toUpperCase()) || n.kode_mapel,
+    }));
+  const rapor_records = getStoreData<RaporWaliItem[]>(keys.RAPOR_WALI, [])
+    .filter((r) => nisSet.has(r.nis))
+    .map((r) => ({
+      tahun_ajaran: r.tahun_ajaran || getActivePeriod(madrasahId).tahun,
+      semester: r.semester || getActivePeriod(madrasahId).semester,
+      nis: r.nis,
+      kelas: (r as RaporWaliItem & { kelas?: string }).kelas,
+      sakit: r.sakit,
+      izin: r.izin,
+      tanpa_keterangan: r.tanpa_keterangan,
+      keputusan: r.keputusan,
+      catatan_wali: r.catatan_wali,
+    }));
+  const ekskul_records = getStoreData<NilaiEkskulItem[]>(keys.NILAI_EKSKUL, [])
+    .filter((e) => nisSet.has(e.nis))
+    .map((e) => ({
+      tahun_ajaran: e.tahun_ajaran || getActivePeriod(madrasahId).tahun,
+      semester: e.semester || getActivePeriod(madrasahId).semester,
+      nis: e.nis,
+      kelas: (e as NilaiEkskulItem & { kelas?: string }).kelas,
+      nama_ekskul: e.nama_ekskul,
+      predikat: e.predikat,
+      keterangan: e.keterangan,
+    }));
+  return { success: true, data: { students, grades, rapor_records, ekskul_records } };
 }
 
 export async function pindahKelasSiswa(

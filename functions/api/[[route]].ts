@@ -2247,7 +2247,7 @@ async function handleSiswaHistory(request: Request, db: D1Database, url: URL): P
   if (!row) return fail("Siswa tidak ditemukan.", 404);
   const student = mapSiswaRow(row);
 
-  const [histRes, gradeSummaryRes, raporRes] = await db.batch([
+  const [histRes, gradeSummaryRes, raporRes, gradeDetailRes, ekskulRes] = await db.batch([
     db
       .prepare(
         `SELECT * FROM student_class_history
@@ -2271,6 +2271,23 @@ async function handleSiswaHistory(request: Request, db: D1Database, url: URL): P
          FROM homeroom_reports
          WHERE madrasah_id = ? AND nis = ?
          ORDER BY tahun_ajaran DESC, semester DESC`
+      )
+      .bind(mid, student.nis),
+    db
+      .prepare(
+        `SELECT sg.*, sub.nama_mapel, sub.urutan AS mapel_urutan
+         FROM subject_grades sg
+         LEFT JOIN subjects sub ON sub.madrasah_id = sg.madrasah_id AND UPPER(sub.kode_mapel) = UPPER(sg.kode_mapel)
+         WHERE sg.madrasah_id = ? AND sg.nis = ?
+         ORDER BY sg.tahun_ajaran DESC, sg.semester DESC, COALESCE(sub.urutan, 999) ASC, sg.kode_mapel ASC`
+      )
+      .bind(mid, student.nis),
+    db
+      .prepare(
+        `SELECT tahun_ajaran, semester, kelas, nama_ekskul, predikat, keterangan
+         FROM extracurricular_grades
+         WHERE madrasah_id = ? AND nis = ?
+         ORDER BY tahun_ajaran DESC, semester DESC, nama_ekskul ASC`
       )
       .bind(mid, student.nis),
   ]);
@@ -2312,6 +2329,133 @@ async function handleSiswaHistory(request: Request, db: D1Database, url: URL): P
       keputusan: asStr(r.keputusan, "-"),
       catatan_wali: r.catatan_wali ? asStr(r.catatan_wali) : undefined,
     })),
+    grade_details: gradeDetailRes.results.map((r) => ({
+      ...mapNilaiRow(r),
+      nama_mapel: r.nama_mapel ? asStr(r.nama_mapel) : asStr(r.kode_mapel),
+    })),
+    ekskul_records: ekskulRes.results.map((r) => ({
+      tahun_ajaran: asStr(r.tahun_ajaran),
+      semester: asStr(r.semester),
+      kelas: r.kelas ? asStr(r.kelas) : undefined,
+      nama_ekskul: asStr(r.nama_ekskul),
+      predikat: asStr(r.predikat, "Baik"),
+      keterangan: r.keterangan ? asStr(r.keterangan) : undefined,
+    })),
+  });
+}
+
+async function handleSiswaHistoryGrades(request: Request, db: D1Database, url: URL): Promise<Response> {
+  if (request.method !== "POST") return fail("Method tidak didukung pada /api/siswa/history/grades", 405);
+  const body = await readJsonBody(request);
+  const mid = requireMadrasahId(url, body, true);
+  if (!mid) return fail("madrasah_id wajib diisi");
+
+  const studentIds = Array.isArray(body.student_ids)
+    ? body.student_ids.map((x) => asStr(x).trim()).filter(Boolean)
+    : [];
+  const statusFilter = asStr(body.status, "").trim().toLowerCase();
+
+  let siswaRes;
+  if (studentIds.length > 0) {
+    const ph = studentIds.map(() => "?").join(", ");
+    siswaRes = await db
+      .prepare(`SELECT * FROM students WHERE madrasah_id = ? AND id IN (${ph}) ORDER BY kelas ASC, nama_siswa ASC`)
+      .bind(mid, ...studentIds)
+      .all();
+  } else if (statusFilter === "aktif" || statusFilter === "lulus" || statusFilter === "mutasi_keluar" || statusFilter === "terhapus") {
+    siswaRes = await db
+      .prepare("SELECT * FROM students WHERE madrasah_id = ? AND COALESCE(NULLIF(TRIM(status), ''), 'aktif') = ? ORDER BY kelas ASC, nama_siswa ASC")
+      .bind(mid, statusFilter)
+      .all();
+  } else if (statusFilter === "nonaktif" || statusFilter === "arsip") {
+    siswaRes = await db
+      .prepare("SELECT * FROM students WHERE madrasah_id = ? AND status IN ('lulus', 'mutasi_keluar', 'terhapus') ORDER BY kelas ASC, nama_siswa ASC")
+      .bind(mid)
+      .all();
+  } else {
+    siswaRes = await db
+      .prepare("SELECT * FROM students WHERE madrasah_id = ? ORDER BY kelas ASC, nama_siswa ASC")
+      .bind(mid)
+      .all();
+  }
+
+  const students = siswaRes.results.map(mapSiswaRow);
+  if (students.length === 0) {
+    return ok({ students: [], grades: [], rapor_records: [], ekskul_records: [] });
+  }
+
+  // Ambil data nilai per potongan NIS agar aman terhadap batas bind D1
+  const nisList = Array.from(new Set(students.map((s) => s.nis).filter(Boolean)));
+  const grades: AnyRecord[] = [];
+  const raporRecords: AnyRecord[] = [];
+  const ekskulRecords: AnyRecord[] = [];
+  const chunkSize = 80;
+
+  for (let i = 0; i < nisList.length; i += chunkSize) {
+    const chunk = nisList.slice(i, i + chunkSize);
+    const ph = chunk.map(() => "?").join(", ");
+    const [gRes, rRes, eRes] = await db.batch([
+      db
+        .prepare(
+          `SELECT sg.*, sub.nama_mapel, sub.urutan AS mapel_urutan
+           FROM subject_grades sg
+           LEFT JOIN subjects sub ON sub.madrasah_id = sg.madrasah_id AND UPPER(sub.kode_mapel) = UPPER(sg.kode_mapel)
+           WHERE sg.madrasah_id = ? AND sg.nis IN (${ph})
+           ORDER BY sg.tahun_ajaran DESC, sg.semester DESC, sg.nis ASC, COALESCE(sub.urutan, 999) ASC, sg.kode_mapel ASC`
+        )
+        .bind(mid, ...chunk),
+      db
+        .prepare(
+          `SELECT * FROM homeroom_reports
+           WHERE madrasah_id = ? AND nis IN (${ph})
+           ORDER BY tahun_ajaran DESC, semester DESC, nis ASC`
+        )
+        .bind(mid, ...chunk),
+      db
+        .prepare(
+          `SELECT * FROM extracurricular_grades
+           WHERE madrasah_id = ? AND nis IN (${ph})
+           ORDER BY tahun_ajaran DESC, semester DESC, nis ASC, nama_ekskul ASC`
+        )
+        .bind(mid, ...chunk),
+    ]);
+    for (const r of gRes.results) {
+      grades.push({
+        ...mapNilaiRow(r),
+        nama_mapel: r.nama_mapel ? asStr(r.nama_mapel) : asStr(r.kode_mapel),
+      });
+    }
+    for (const r of rRes.results) {
+      raporRecords.push({
+        tahun_ajaran: asStr(r.tahun_ajaran),
+        semester: asStr(r.semester),
+        nis: asStr(r.nis),
+        kelas: r.kelas ? asStr(r.kelas) : undefined,
+        sakit: asNum(r.sakit, 0),
+        izin: asNum(r.izin, 0),
+        tanpa_keterangan: asNum(r.tanpa_keterangan, 0),
+        keputusan: asStr(r.keputusan, "-"),
+        catatan_wali: r.catatan_wali ? asStr(r.catatan_wali) : undefined,
+      });
+    }
+    for (const r of eRes.results) {
+      ekskulRecords.push({
+        tahun_ajaran: asStr(r.tahun_ajaran),
+        semester: asStr(r.semester),
+        nis: asStr(r.nis),
+        kelas: r.kelas ? asStr(r.kelas) : undefined,
+        nama_ekskul: asStr(r.nama_ekskul),
+        predikat: asStr(r.predikat, "Baik"),
+        keterangan: r.keterangan ? asStr(r.keterangan) : undefined,
+      });
+    }
+  }
+
+  return ok({
+    students,
+    grades,
+    rapor_records: raporRecords,
+    ekskul_records: ekskulRecords,
   });
 }
 
@@ -5079,6 +5223,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const adminOnlyMutationRoutes = new Set([
       "siswa",
       "siswa/restore",
+      "siswa/history/grades",
       "siswa/pindah-kelas",
       "siswa/naik-kelas/preview",
       "siswa/naik-kelas/execute",
@@ -5110,6 +5255,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         return await handleSiswaRestore(request, env.DB, url, session);
       case "siswa/history":
         return await handleSiswaHistory(request, env.DB, url);
+      case "siswa/history/grades":
+        return await handleSiswaHistoryGrades(request, env.DB, url);
       case "siswa/pindah-kelas":
         return await handleSiswaPindahKelas(request, env.DB, url, session);
       case "siswa/naik-kelas/preview":

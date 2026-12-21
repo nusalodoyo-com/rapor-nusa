@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useMemo, useState, useEffect } from "react";
-import { MadrasahId, Siswa, StudentStatus } from "@/types";
+import { MadrasahId, SchoolConfig, Siswa, StudentStatus } from "@/types";
 import {
   fetchStudentHistory,
+  fetchStudentsHistoryGrades,
   getAllSiswaIncludingLifecycle,
   type StudentHistoryPayload,
 } from "@/lib/storage";
+import { downloadRiwayatNilaiExcel } from "@/lib/excel/alumniExcel";
 import {
   Card,
   CardHeader,
@@ -25,14 +27,19 @@ import {
   RotateCcw,
   BookOpen,
   UserX,
+  FileSpreadsheet,
+  Download,
 } from "lucide-react";
 
 interface Props {
   madrasahId: MadrasahId;
+  config: SchoolConfig;
   initialStudentId?: string | null;
   refreshTick?: number;
   onJumpToPindah?: (student: Siswa) => void;
   onJumpToRestore?: (student: Siswa) => void;
+  onSuccess?: (message: string) => void;
+  onError?: (message: string) => void;
 }
 
 const EVENT_LABELS: Record<string, { label: string; tone: "neutral" | "info" | "success" | "warning" | "danger" }> = {
@@ -57,38 +64,101 @@ const STATUS_BADGE: Record<StudentStatus, { label: string; tone: "success" | "in
 
 export default function RiwayatSiswaPanel({
   madrasahId,
+  config,
   initialStudentId,
   refreshTick = 0,
   onJumpToPindah,
   onJumpToRestore,
+  onSuccess,
+  onError,
 }: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | StudentStatus>("all");
   const [selectedId, setSelectedId] = useState<string | null>(initialStudentId || null);
   const [detail, setDetail] = useState<StudentHistoryPayload | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
+  const [exportingOne, setExportingOne] = useState(false);
 
   const allRecords = useMemo(() => {
     void refreshTick;
     return getAllSiswaIncludingLifecycle(madrasahId);
   }, [madrasahId, refreshTick]);
 
-  const filtered = useMemo(() => {
+  const allFilteredRecords = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return allRecords
-      .filter((s) => {
-        const st: StudentStatus = s.status || "aktif";
-        if (statusFilter !== "all" && st !== statusFilter) return false;
-        if (!q) return true;
-        return (
-          s.nama_siswa.toLowerCase().includes(q) ||
-          s.nis.toLowerCase().includes(q) ||
-          (s.nisn || "").toLowerCase().includes(q) ||
-          (s.kelas_terakhir || s.kelas || "").toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 60);
+    return allRecords.filter((s) => {
+      const st: StudentStatus = s.status || "aktif";
+      if (statusFilter !== "all" && st !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        s.nama_siswa.toLowerCase().includes(q) ||
+        s.nis.toLowerCase().includes(q) ||
+        (s.nisn || "").toLowerCase().includes(q) ||
+        (s.kelas_terakhir || s.kelas || "").toLowerCase().includes(q)
+      );
+    });
   }, [allRecords, query, statusFilter]);
+
+  const filtered = useMemo(() => allFilteredRecords.slice(0, 60), [allFilteredRecords]);
+
+  const handleDownloadFilteredGrades = async () => {
+    if (exportingAll || allFilteredRecords.length === 0) return;
+    setExportingAll(true);
+    try {
+      const res = await fetchStudentsHistoryGrades(madrasahId, {
+        student_ids: query.trim() ? allFilteredRecords.map((s) => s.id) : undefined,
+        status: query.trim() ? undefined : statusFilter,
+      });
+      if (!res.success || !res.data) {
+        onError?.(res.message || "Gagal mengambil data nilai siswa.");
+        return;
+      }
+      const slug =
+        statusFilter === "all"
+          ? "RIWAYAT_SISWA"
+          : `RIWAYAT_${statusFilter.toUpperCase()}`;
+      const fileName = await downloadRiwayatNilaiExcel(config, res.data, slug);
+      onSuccess?.(
+        `Berhasil mengunduh ${fileName} (${res.data.students.length} siswa • ${res.data.grades.length} baris nilai mapel).`
+      );
+    } catch (err: any) {
+      onError?.("Gagal mengekspor nilai riwayat siswa: " + (err?.message || String(err)));
+    } finally {
+      setExportingAll(false);
+    }
+  };
+
+  const handleDownloadSingleStudentGrades = async () => {
+    if (!detail || exportingOne) return;
+    setExportingOne(true);
+    try {
+      const payload = {
+        students: [detail.student],
+        grades: detail.grade_details || [],
+        rapor_records: detail.rapor_records.map((r) => ({
+          ...r,
+          nis: r.nis || detail.student.nis,
+        })),
+        ekskul_records: (detail.ekskul_records || []).map((e) => ({
+          ...e,
+          nis: e.nis || detail.student.nis,
+        })),
+      };
+      const fileName = await downloadRiwayatNilaiExcel(
+        config,
+        payload,
+        `${detail.student.nis}_${detail.student.nama_siswa}`
+      );
+      onSuccess?.(
+        `Berhasil mengunduh ${fileName} (${payload.grades.length} baris nilai mapel).`
+      );
+    } catch (err: any) {
+      onError?.("Gagal mengunduh nilai siswa: " + (err?.message || String(err)));
+    } finally {
+      setExportingOne(false);
+    }
+  };
 
   useEffect(() => {
     if (initialStudentId) setSelectedId(initialStudentId);
@@ -120,9 +190,21 @@ export default function RiwayatSiswaPanel({
           title="Riwayat Siswa & Jejak Kelas"
           description="Cari siswa lintas status (aktif, alumni, mutasi keluar, arsip terhapus) untuk melihat perpindahan kelas dan ringkasan nilai per semester."
           action={
-            <Badge kind="count" tone="neutral">
-              {allRecords.length} total rekam didik
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge kind="count" tone="neutral">
+                {allFilteredRecords.length} siswa cocok
+              </Badge>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={exportingAll}
+                disabled={allFilteredRecords.length === 0}
+                onClick={handleDownloadFilteredGrades}
+                leftIcon={<FileSpreadsheet className="w-4 h-4" />}
+              >
+                Unduh Nilai (.xlsx)
+              </Button>
+            </div>
           }
         />
         <div className="mt-4 pt-4 border-t border-[var(--mcm-border)] grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
@@ -251,6 +333,15 @@ export default function RiwayatSiswaPanel({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={exportingOne}
+                    onClick={handleDownloadSingleStudentGrades}
+                    leftIcon={<Download className="w-4 h-4" />}
+                  >
+                    Unduh Nilai Siswa Ini
+                  </Button>
                   {selectedStatus === "aktif" && onJumpToPindah && (
                     <Button
                       size="sm"
@@ -264,7 +355,7 @@ export default function RiwayatSiswaPanel({
                   {selectedStatus !== "aktif" && onJumpToRestore && (
                     <Button
                       size="sm"
-                      variant="primary"
+                      variant="secondary"
                       onClick={() => onJumpToRestore(detail.student)}
                       leftIcon={<RotateCcw className="w-4 h-4" />}
                     >
@@ -319,6 +410,48 @@ export default function RiwayatSiswaPanel({
                   </div>
                 )}
               </div>
+
+              {/* Rincian Nilai Mapel Tersimpan */}
+              {detail.grade_details && detail.grade_details.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-[14px] font-semibold text-[var(--mcm-text)] flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-[var(--mcm-primary)]" />
+                    Rincian Nilai Mapel ({detail.grade_details.length})
+                  </h4>
+                  <div className="max-h-60 overflow-auto rounded-[var(--mcm-radius-sm)] border border-[var(--mcm-border)]">
+                    <table className="w-full text-[12px]">
+                      <thead className="sticky top-0 bg-[var(--mcm-surface-muted)] border-b border-[var(--mcm-border)] text-left">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Mata Pelajaran</th>
+                          <th className="px-2 py-2 font-semibold text-center">Periode</th>
+                          <th className="px-2 py-2 font-semibold text-center">Harian</th>
+                          <th className="px-2 py-2 font-semibold text-center">STS</th>
+                          <th className="px-2 py-2 font-semibold text-center">SAS</th>
+                          <th className="px-2 py-2 font-semibold text-center">NA</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--mcm-border)]">
+                        {detail.grade_details.map((g, idx) => (
+                          <tr key={`${g.tahun_ajaran}-${g.semester}-${g.kode_mapel}-${idx}`} className="hover:bg-[var(--mcm-surface-muted)]/60">
+                            <td className="px-3 py-1.5 font-medium text-[var(--mcm-text)]">
+                              {g.nama_mapel || g.kode_mapel}
+                            </td>
+                            <td className="px-2 py-1.5 text-center text-[var(--mcm-text-muted)] tabular-nums">
+                              {g.tahun_ajaran} S{g.semester}
+                            </td>
+                            <td className="px-2 py-1.5 text-center tabular-nums">{g.rata_harian_murni || "-"}</td>
+                            <td className="px-2 py-1.5 text-center tabular-nums">{g.nilai_uts || "-"}</td>
+                            <td className="px-2 py-1.5 text-center tabular-nums">{g.nilai_uas || "-"}</td>
+                            <td className="px-2 py-1.5 text-center font-semibold text-[var(--mcm-primary)] tabular-nums">
+                              {g.nilai_akhir || "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {/* Linimasa Riwayat Kelas */}
               <div className="space-y-2.5">

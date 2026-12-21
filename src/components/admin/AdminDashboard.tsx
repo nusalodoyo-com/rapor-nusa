@@ -4775,6 +4775,7 @@ export default function AdminDashboard({
       {activeTab === "riwayat" && (
         <RiwayatSiswaPanel
           madrasahId={madrasahId}
+          config={config}
           initialStudentId={selectedHistoryStudentId}
           refreshTick={kesiswaanRefreshTick}
           onJumpToPindah={(s) => {
@@ -4785,6 +4786,8 @@ export default function AdminDashboard({
             setSelectedRestoreStudent(s);
             setActiveTab("restore");
           }}
+          onSuccess={(text) => setMessage({ type: "success", text })}
+          onError={(text) => setMessage({ type: "error", text })}
         />
       )}
 
